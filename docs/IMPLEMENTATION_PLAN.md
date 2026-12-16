@@ -1,0 +1,820 @@
+# onda implementation plan
+
+Status: implementation specification (v1, locked), December 16, 2026.
+Name: onda. Application ID: `org.aqueous.Onda`.
+
+This document is the build contract for a coding model. Every interface, option,
+property, event, sequence and signature below is either verified against the
+installed system / libpearl source, or explicitly marked **[PROBE]** as a Phase 1
+verification task. Do not invent APIs that are not listed here; see §14.
+
+---
+
+## 1. Guiding principle — fidelity first
+
+onda is **only an mpv wrapper**. It embeds libmpv in-process and presents a
+libpearl (Pearl) interface. It holds **no playback logic**.
+
+- **mpv owns all playback semantics**: decoding, hwdec, subtitles, audio sync,
+  seeking, playlist behaviour, key/mouse bindings, scripts, user configuration.
+- **onda is a projection + command sender**: the GUI reads mpv state (read-only
+  cache) and issues *standard mpv commands*. It never reimplements or alters what
+  mpv does.
+- **Support all mpv functionality**: the wrapper exposes a generic
+  command/property/option passthrough, so any mpv capability is reachable — through
+  the GUI projection, through mpv's own console/scripts (kept loaded), or through
+  the user's `input.conf`. The GUI is a *phased projection*, not a ceiling on
+  capability. Unprojected features remain available via mpv itself.
+- **Never create new player functionality**: no seekbar previews, no chapter
+  auto-skip, no resume-position logic, no custom playlist semantics, no Haruna/
+  Celluloid extras. If mpv does not do it, onda does not do it.
+
+### 1.1 The only deliberate deviations (all documented)
+
+| Class | Deviation | Why |
+| --- | --- | --- |
+| Embedding essentials | `idle=yes`, `terminal=no`, vo=libmpv (render context) | A GUI player must survive EOF/no-file and has no terminal; render API requires the libmpv VO. |
+| Presentation substitution | `osc=no`, `osd-level=0`; libpearl chrome + Pearl feedback toasts | "Pragmatic Pearl": replace mpv's drawn-in-video OSC/OSD with Pearl widgets. |
+| GUI-only accelerators | Tiny reserved key set (§7.4) | mpv binds nothing for open/prefs/quit-GUI; these are onda's own GUI actions. |
+| GUI lifecycle | Single instance, CLI forwarding, pending queue (§10) | Process/window management is the embedder's job, not mpv's. |
+
+Everything else — playback, bindings, scripts, `mpv.conf`, `input.conf`, hwdec
+policy, keep-open, volume-max, ytdl — stays at **upstream defaults** and is loaded
+as upstream loads it. User configuration may change anything.
+
+### 1.2 Visual identity boundary (Pragmatic Pearl)
+
+| Surface | Drawn by | Styled by | Input |
+| --- | --- | --- | --- |
+| Transport bar, seekbar, volume, play/pause, track menus, playlist panel, dialogs, error/loading, feedback toasts | **GTK (libpearl widgets)** | **libpearl** | GTK when focused/hovered; sends mpv commands |
+| Video frame | mpv render API | mpv | mpv bindings when video focused |
+| Subtitles | mpv (into video) | mpv / user sub options | — (content; never restyled) |
+| mpv console (`), stats (i), select (g-…), their OSD | **mpv (kept loaded)** | **mpv** | mpv (passthrough) |
+
+Video and subtitles are **content**, not player identity — they stay mpv-rendered.
+mpv's console/stats/select are kept as mpv-styled power tools (Pragmatic Pearl);
+reimplementing them in Pearl is **out of scope** (deferred, would be new UI +
+fidelity cost). `osc=no` + `osd-level=0` remove mpv's OSC and OSD text so the
+persistent chrome and common feedback are Pearl.
+
+---
+
+## 2. Verified environment (do not re-guess)
+
+- Zig **0.17.1**, distro pin `zig=0.17.1`.
+- GTK **4.24.2**, GLib **2.90.2**, `glib-compile-resources` present.
+- mpv **0.42.0**, libmpv client API **2.6.0**; headers `/usr/include/mpv/{client,render,render_gl}.h`.
+- **gpu-next is the default VO since mpv 0.41** — the earlier "0.43 switches to
+  gpu-next" risk is stale. The render spike runs against 0.42 now. **[PROBE]** which
+  renderer vo=libmpv uses on 0.42 (see §6.1).
+- libpearl **0.1.1-1** installed (seafoam-labs repo):
+  - core: `/usr/lib/libpearl-1.so.0.1.0` (soname `libpearl-1.so.0`)
+  - data: `/usr/share/libpearl/1/{style.css,icons}`
+  - **facade source tree (path-dep target): `/usr/share/zig/libpearl/`**
+- libpearl pins (its `build.zig.zon`, reuse **exactly**):
+  - gobject: `https://github.com/ghostty-org/zig-gobject/releases/download/0.11.0-zig-0.17.0-2026-10-02-38-1/ghostty-gobject-0.11.0-zig-0.17.0-2026-10-02-38-1.tar.gz`
+    hash `gobject-0.3.2-Skun7LuIogBbEh-6WrLeEzMaRCnOMB3eOf__RaPYSMCZ`
+  - translate_c: `https://codeberg.org/ziglang/translate-c/archive/2.0.2.tar.gz`
+    hash `translate_c-2.0.2-Q_BUWvBNBwBgPKQJPblip6M7AHNK_IPNPmyv4rSIQMQc`
+- epoxy **1.5.10**. Exports `epoxy_eglGetProcAddress`, `epoxy_glXGetProcAddress`,
+  `epoxy_glXGetProcAddressARB`. **Does NOT export `epoxy_glGetProcAddress`.**
+- GTK4 `GdkGLContext` has **no** public `get_proc_address`. `GtkGLArea` **does**
+  have `gtk_gl_area_set_allowed_apis` / `gtk_gl_area_get_context` /
+  `gtk_gl_area_queue_render`. `GdkGLAPI`: `GDK_GL_API_GL = 1<<0`, `GDK_GL_API_GLES = 1<<1`.
+- App-ID pattern on this system: `org.aqueous.{Coral,Dome,Phyto,Pearl.Settings}`.
+  Shelly is the outlier (`com.shellyorg.shelly`). onda follows `org.aqueous.Onda`.
+
+---
+
+## 3. Decision ledger (locked)
+
+1. Consume installed libpearl via **path dep on `/usr/share/zig/libpearl`**,
+   `-Dsystem-core=true`; reuse its exact gobject + translate_c pins.
+2. **Fidelity principle** (§1). Supersedes the earlier Celluloid-baseline framing.
+3. **Load everything upstream loads**: `config` stays default (yes); `mpv.conf`,
+   `input.conf`, user scripts active.
+4. **Minimal option overrides** (§5.1) + presentation overrides (`osc=no`,
+   `osd-level=0`). Everything else upstream default. (Supersedes locked Celluloid bundle.)
+5. **Render path**: port Celluloid's GtkGLArea + render-API mechanics (§6).
+6. **Sync commands** + Zig error-set mapping; failures via libpearl `status(.failure)`;
+   `log-message` observer for diagnostics.
+7. **Seekbar**: drag latch, seek on release, ~4–10 Hz `time-pos` throttle, disabled
+   when duration unknown.
+8. **Input**: mpv owns all playback bindings + mouse; forward everything when video
+   focused; focus-guard for GTK widgets; tiny reserved GUI key set (§7).
+   (Supersedes locked onda-owned shortcuts.)
+9. **Playlist**: mpv is truth via NODE observers; open replaces, drop appends;
+   custom GListModel + own row factory.
+10. **File chooser**: `GtkFileChooserNative` (portal; avoids the known GVFS abort).
+11. **Instance/lifecycle**: single instance, `HANDLES_COMMAND_LINE`, second launch
+    forwards files; pending FIFO until first realize; audio-only/context-failure
+    exempt from the load gate.
+12. **App ID** `org.aqueous.Onda`; desktop/icon derive; MPRIS Phase 5.
+13. **Pragmatic Pearl** identity (§1.2).
+14. **URLs**: direct http(s) media URLs work in MVP (mpv handles them). `ytdl` stays
+    upstream default (yes); site extraction depends on upstream ytdl + yt-dlp
+    availability — not onda's concern, not overridden.
+15. **i18n**: route user-facing strings through libpearl-i18n catalogs from day one;
+    ship English only initially. (Proposed default; cheap now, expensive to retrofit.)
+16. **Settings storage**: Phase 5; discover Pearl's convention then **[PROBE]**.
+
+---
+
+## 4. Architecture & thread zones
+
+One process, two thread zones (see `docs/ONDA.mmd`). Modules:
+
+- **Bootstrap** — GApplication, window, CLI, libpearl init/Style.
+- **Player** — libmpv wrapper: options, sync commands, property observers, event drain.
+- **Surface** — GtkGLArea + mpv render context lifecycle.
+- **Controller** — read-only state cache; bridge UI ↔ Player; playlist mirror;
+  feedback toasts; property bridges (fullscreen/window-scale/etc.).
+- **UI modules** — controls, playlist, track menus, dialogs, settings, error/loading,
+  input forwarding.
+- **MPRIS** — Phase 5, D-Bus.
+
+### Rules (hold in every phase)
+
+1. All GTK, libpearl and libmpv calls happen on the **main thread**.
+2. The two mpv notification callbacks (`wakeup`, render `update`) run on **mpv's
+   threads**. They never call any API; they only schedule work on the main loop
+   (§8).
+3. The render context is created only once the GL area is **realized** and GTK's GL
+   context is **current**. The update callback is registered immediately after.
+4. No **video** file is loaded until the render context exists; earlier files stay
+   pending (§10.3). Audio-only and context-creation-failure are exempt.
+5. On unrealize, the render context is freed and recreated on next realize (§6.4),
+   with pending-callback invalidation.
+6. The event queue is drained on every wakeup with a **bounded** loop (§8.2);
+   rendering happens only when `mpv_render_context_update()` reports
+   `MPV_RENDER_UPDATE_FRAME`.
+
+---
+
+## 5. mpv contract
+
+### 5.1 Option overrides (the complete set)
+
+Set via `mpv_set_option_string` **before** `mpv_initialize`. Nothing else is
+overridden; user config loads normally and may change anything.
+
+| Option | Value | Class |
+| --- | --- | --- |
+| `idle` | `yes` | embedding |
+| `terminal` | `no` | embedding |
+| `osc` | `no` | presentation |
+| `osd-level` | `0` | presentation |
+
+vo=libmpv is implied by creating the render context (§6); do not set `vo` to a
+standalone driver. **Do not** set `config=no`, `input-default-bindings=no`,
+`hwdec`, `keep-open`, `ytdl`, `volume-max`, `input-cursor`, `load-scripts=no` —
+these stay upstream. (hwdec default is `no`; Phase 1 enables it temporarily to
+verify interop, §6.6.)
+
+### 5.2 Command API (sync)
+
+```
+// Player wrapper — main thread only. args is a NULL-terminated string array.
+fn command(args: []const [:0]const u8) MpvError!void
+```
+- Backed by `int mpv_command(mpv_handle*, const char** args)` (client.h:908).
+- Return `mpv_error` maps to a Zig error set (§5.5). `MPV_ERROR_SUCCESS == 0`.
+- **Sync only** for MVP. No `mpv_command_async` / reply correlation needed.
+  (`MPV_EVENT_COMMAND_REPLY` may still arrive from scripts; handle generically,
+  do not block on it.)
+
+Standard commands onda issues (exact syntax from `mpv --input-cmdlist`):
+
+| GUI action | Command args |
+| --- | --- |
+| Open (CLI/chooser) | `loadfile <url> replace` |
+| Drop (append, don't interrupt) | `loadfile <url> append` |
+| CLI extra files | `loadfile <url> append` |
+| Play/pause | `cycle pause` |
+| Seek (release) | `seek <fraction*100> absolute-percent` (or `seek <sec> absolute`) |
+| Volume slider | `set volume <value>` |
+| Mute | `cycle mute` |
+| Next / prev | `playlist-next` / `playlist-prev` |
+| Play index | `playlist-play-index <n>` |
+| Select track | `set vid <id>` / `set aid <id>` / `set sid <id>` |
+| Fullscreen (GUI) | `cycle fullscreen` (mpv property → GTK bridge, §7.5) |
+| Stop | `stop` |
+| Quit (GUI) | `quit` |
+
+Generic passthrough: the wrapper must allow **any** mpv command string (for future
+GUI/console use). Do not hard-code a closed command enum.
+
+### 5.3 Property observers
+
+Register with `mpv_observe_property(ctx, reply_userdata, name, format)` after
+`mpv_initialize`, before first load. Seed initial values with sync
+`mpv_get_property`. Formats from client.h: `MPV_FORMAT_FLAG=3`, `INT64=4`,
+`DOUBLE=5`, `STRING=1`, `NODE=6`.
+
+| Property | Format | Use |
+| --- | --- | --- |
+| `pause` | FLAG | play/pause button |
+| `time-pos` | DOUBLE | seekbar position (throttled, §9.2) |
+| `duration` | DOUBLE | seekbar range; unknown → disable |
+| `eof-reached` | FLAG | end-of-file UI |
+| `idle-active` | FLAG | idle state |
+| `seekable` | FLAG | enable/disable seekbar |
+| `volume` | DOUBLE | volume slider |
+| `mute` | FLAG | mute icon (`widgets.volumeSymbol`) |
+| `speed` | DOUBLE | feedback toast |
+| `playlist` | NODE | playlist mirror (§9.3) |
+| `playlist-pos` | INT64 | current highlight |
+| `playlist-count` | INT64 | playlist size |
+| `track-list` | NODE | audio/sub/video menus |
+| `chapter-list` | NODE | chapter menu (projection; no auto-skip) |
+| `chapter` | INT64 | current chapter |
+| `fullscreen` | FLAG | GTK fullscreen bridge (§7.5) |
+| `window-scale` | DOUBLE | GTK resize bridge |
+| `window-minimized` / `window-maximized` | FLAG | GTK bridges |
+| `ontop` | FLAG | bridge where possible (§7.6 ceiling) |
+| `hwdec-current` | STRING | diagnostics / Phase 1 criterion |
+| `video-params` | NODE | initial window sizing (w/h/dw/dh) |
+| `width` / `height` | INT64 | video dimensions |
+| `filename` / `path` / `media-title` | STRING | title, playlist labels |
+| `metadata` | NODE | title/artist (MPRIS Phase 5) |
+| `demuxer-cache-state` | NODE | buffering feedback (optional) |
+
+NODE properties arrive as `mpv_node` trees (§5.4). `MPV_EVENT_PROPERTY_CHANGE`
+carries `mpv_event_property{name, format, data}`; `data` is `mpv_node*` for NODE,
+else a pointer to the scalar. `format==MPV_FORMAT_NONE` means the property is
+unavailable — clear the cache field, do not read `data`.
+
+### 5.4 mpv_node parsing & ownership (hallucination hotspot)
+
+```
+typedef struct mpv_node { mpv_format format; union { char *string; int flag;
+  int64_t int64; double double_; mpv_node_list *list; } u; } mpv_node;
+typedef struct mpv_node_list { int num; mpv_node *values; char **keys; } mpv_node_list;
+```
+- `MPV_FORMAT_NODE_ARRAY=7`: `list.values[0..num]`, `keys==NULL`.
+- `MPV_FORMAT_NODE_MAP=8`: `list.values[i]` paired with `list.keys[i]` (sentinel strings).
+- Write a **recursive** parser into a Zig tagged union. Copy strings into owned
+  memory (allocator, §5.6).
+- After parsing a node returned by mpv, call **`mpv_free_node_contents(&node)`**
+  (client.h:857). Never free mpv strings with the Zig allocator; never double-free.
+- For nodes onda constructs to *send* (e.g. `mpv_command_node`), onda owns the
+  memory and must **not** call `mpv_free_node_contents` on them.
+
+### 5.5 Error mapping
+
+`mpv_error` (client.h) → Zig error set, at minimum:
+`SUCCESS=0`, `NOMEM=-2`, `UNINITIALIZED=-3`, `INVALID_PARAMETER=-4`,
+`PROPERTY_NOT_FOUND=-8`, `PROPERTY_FORMAT=-9`, `PROPERTY_UNAVAILABLE=-10`,
+`PROPERTY_ERROR=-11`, `COMMAND=-12`. Use `mpv_error_string(err)` for human text.
+- A rejected GUI command → log + Pearl feedback toast / `status(.failure)` (§9.4).
+- A failed file → `MPV_EVENT_END_FILE` reason `ERROR`, `mpv_event_end_file.error`
+  → `status(.failure)` with `mpv_error_string`. Player stays usable (idle/next).
+
+### 5.6 Allocators
+
+- Use `std.heap.c_allocator` for GTK/libpearl interop (matches libpearl demo).
+- mpv-allocated strings: free with `mpv_free`. mpv nodes: `mpv_free_node_contents`.
+- libpearl-returned allocated strings (`widgets.readable`): the facade already
+  copies into the passed allocator and `g_free`s the boundary string — caller owns
+  the returned slice per its allocator. Static strings (icon names): never free.
+- GTK objects from libpearl constructors are **floating refs**; the parent widget
+  takes ownership on append. Do not unref them manually after parenting.
+
+### 5.7 Event map
+
+Drain `mpv_wait_event(ctx, 0)`; dispatch by `mpv_event_id` (client.h:1250+):
+
+| Event | id | onda action |
+| --- | --- | --- |
+| `MPV_EVENT_SHUTDOWN` | 1 | begin teardown (§10.4) |
+| `MPV_EVENT_LOG_MESSAGE` | 2 | `mpv_event_log_message{prefix,level,text}`; warn/error → diagnostics; error text may feed status |
+| `MPV_EVENT_START_FILE` | 6 | loading state (`status(.pending)`) |
+| `MPV_EVENT_END_FILE` | 7 | `mpv_event_end_file{reason,error}`; EOF→eof UI; ERROR→failure; STOP/QUIT→idle; REDIRECT→follow |
+| `MPV_EVENT_FILE_LOADED` | 8 | loaded; seed props; size window from video-params |
+| `MPV_EVENT_IDLE` | 11 | idle state |
+| `MPV_EVENT_VIDEO_RECONFIG` | 17 | re-read dimensions; resize |
+| `MPV_EVENT_SEEK` | 20 | seeking feedback |
+| `MPV_EVENT_PLAYBACK_RESTART` | 21 | resume UI after seek |
+| `MPV_EVENT_PROPERTY_CHANGE` | 22 | update cache (§5.3) |
+| `MPV_EVENT_QUEUE_OVERFLOW` | 24 | log warning (drain too slow, §8.2) |
+| `MPV_EVENT_CLIENT_MESSAGE` | 16 | scripts (e.g. osc visibility); handle/ignore per fidelity |
+| `MPV_EVENT_COMMAND_REPLY` | 5 | generic; not used for sync MVP |
+
+`MPV_END_FILE_REASON_{EOF=0,STOP=2,QUIT=3,ERROR=4,REDIRECT=5}`.
+Request log messages: `mpv_request_log_messages(ctx, "warn")` **[PROBE]** exact
+min level; "warn" is the intended default.
+
+---
+
+## 6. Render contract (Surface)
+
+Reference: **port Celluloid's GtkGLArea + render-API mechanics**. Verified facts
+below; anything unverified is **[PROBE]**.
+
+### 6.1 Backend & VO
+
+- Render API type string: `MPV_RENDER_API_TYPE_OPENGL` (`"opengl"`), via
+  `MPV_RENDER_PARAM_API_TYPE=1`. OpenGL only (`render_gl.h`); no software fallback.
+- Creating the render context switches mpv to **vo=libmpv**. **[PROBE]** confirm
+  which GPU renderer (gpu vs gpu-next) vo=libmpv uses on 0.42 and whether any
+  option must pin it; the earlier gpu-next risk is stale (§2).
+- `MPV_RENDER_PARAM_ADVANCED_CONTROL=10` stays **off** (default). With it off,
+  `mpv_render_context_update()` is optional but onda calls it to check
+  `MPV_RENDER_UPDATE_FRAME` before rendering.
+
+### 6.2 GL area setup
+
+- `gtk_gl_area_set_allowed_apis(area, GDK_GL_API_GL)` to force desktop GL **[PROBE]**
+  (mpv's GL backend requirements on this machine; GLES may also work — verify).
+  `gtk_gl_area_set_use_es` is deprecated in 4.12 for `set_allowed_apis`.
+- `gtk_gl_area_set_auto_render(area, FALSE)` — onda drives renders from mpv's
+  update callback, not GTK's auto-render.
+- Connect `realize`, `unrealize`, `render` (and `create-context` if needed).
+
+### 6.3 Context creation (on realize, GL current)
+
+`mpv_render_context_create(&rc, mpv, params[])` with:
+- `MPV_RENDER_PARAM_API_TYPE` → `"opengl"`.
+- `MPV_RENDER_PARAM_OPENGL_INIT_PARAMS=2` → `mpv_opengl_init_params{
+  .get_proc_address = cb, .get_proc_address_ctx = ... }`.
+  - **cb backs onto `epoxy_eglGetProcAddress(name)`** (GTK4 is EGL-based;
+    `epoxy_glGetProcAddress` does not exist here, §2). **[PROBE]** verify all
+    mpv-required procs resolve; if a core function returns NULL, add a
+    `dlsym`/`epoxy_glXGetProcAddressARB` fallback.
+- `MPV_RENDER_PARAM_WL_DISPLAY=9` (Wayland) or `MPV_RENDER_PARAM_X11_DISPLAY=8`
+  (X11) — native display handle for hwdec interop. Detect backend at runtime
+  (`GDK_IS_WAYLAND_DISPLAY` / `GDK_IS_X11_DISPLAY`); obtain via
+  `gdk_wayland_display_get_wl_display` / `gdk_x11_display_get_xdisplay`.
+  **[PROBE]** exact zig-gobject module / extern wiring for these backend getters
+  (gtk4-wayland / gtk4-x11). The display must stay valid for the context lifetime.
+- Immediately after create: `mpv_render_context_set_update_callback(rc, cb, ctx)`.
+- Then release pending files (§10.3).
+
+### 6.4 Render signal
+
+On `GtkGLArea::render` (main thread, GTK GL context current):
+1. If shutting down / no context → return FALSE.
+2. `flags = mpv_render_context_update(rc)`; if `!(flags & MPV_RENDER_UPDATE_FRAME)`
+   → still redraw last frame if needed, else skip.
+3. Query the **current FBO**: `glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo)` — GTK4
+   renders into its **own FBO, not 0**. Do not assume 0.
+4. Viewport in **physical pixels**: `w = allocation.width * scale_factor`,
+   `h = allocation.height * scale_factor` (`gtk_widget_get_scale_factor`).
+5. `mpv_render_context_render(rc, params[])` with:
+   - `MPV_RENDER_PARAM_OPENGL_FBO=3` → `mpv_opengl_fbo{ .fbo=fbo, .w=w, .h=h,
+     .internal_format=GL_RGBA8 (or queried) }`.
+   - `MPV_RENDER_PARAM_FLIP_Y=4` → `int 1` (GL origin bottom-left).
+6. Return TRUE (handled).
+
+### 6.5 Unrealize / recreate (lifecycle)
+
+- On `unrealize`: invalidate pending update-callback idles (generation counter or
+  remove sources, §8.4) **before** `mpv_render_context_free(rc)`. Set `rc=null`.
+- Only **one** render context per mpv handle; never create a second before freeing.
+- On next `realize`: recreate (§6.3). hwdec interop re-inits with the new context.
+- Audio continues while unrealized (mpv keeps playing) — intended.
+- **Use-after-free guard**: an update-callback idle scheduled before free must
+  no-op after free (check generation / `rc==null`).
+
+### 6.6 Failure & scaling paths
+
+- Context creation fails (no GL / driver blocklist): **exempt from load gate** —
+  load pending files anyway (audio plays), show `status(.failure)` for video,
+  log the error. No crash, no stranded pending file.
+- Fractional scaling / monitor move: scale factor changes → recompute viewport;
+  GTK may unrealize/realize → §6.5 must survive mid-playback. **[PROBE]** Phase 1
+  fractional-scale setup + pass definition.
+- hwdec: upstream default `no`. Phase 1 temporarily sets `hwdec=auto-safe` (via
+  option/config) to verify interop on each GPU; criterion is **conditional** on
+  GPU/codec support (§12). NVIDIA nvdec + render API may not interop — accept
+  fallback, document.
+
+---
+
+## 7. Input contract
+
+mpv owns all playback bindings + mouse. onda is a transparent forwarder plus GUI
+buttons that issue standard mpv commands.
+
+### 7.1 Forwarding mechanics (verified from mpv input.c)
+
+- **Keys**: GDK press → `keydown <name>`; GDK release → `keyup <name>`
+  (`keyup` with no name = release all). **Drop GDK autorepeat events** — mpv
+  generates its own repeats from held state (`input-ar-delay`/`input-ar-rate`)
+  and ignores repeated downs for the same key.
+- **Mouse buttons**: forward raw down/up via `mouse <x> <y> <button> <mode>`.
+  **Do not** forward GDK double-click as a dbl event — mpv synthesizes
+  double-clicks from two left-downs within `input-doubleclick-time` (300ms) and
+  ignores system dbl events. **[PROBE]** exact `mouse` mode choices
+  (`--input-cmdlist` shows `[mode=Choice]`; confirm down/up/click values).
+- **Mouse motion**: `mouse <x> <y>` (no button). Coordinates in **VO-space
+  physical pixels**; convert GDK logical → physical (× scale factor) and verify
+  against the render viewport **[PROBE]** Phase 1.
+- **Wheel**: `keypress WHEEL_UP|WHEEL_DOWN|WHEEL_LEFT|WHEEL_RIGHT [scale=<delta>]`.
+  `keypress` carries `scale` (verified), so smooth touchpad scroll forwards
+  faithfully; mpv's wheel preprocessor (deadzone/accumulation) applies.
+- **keyval → mpv key-name table**: onda owns an explicit mapping (modifiers
+  `Ctrl+/Alt+/Shift+/Meta+`, special keys, keypad, printable unicode). Unmapped
+  keys: forward as unicode keypress where possible, else drop + log. **[PROBE]**
+  IME/dead-key commit forwarding (console typing); preedit is out of scope.
+
+### 7.2 Focus guard (mandatory)
+
+- Keys/mouse go to **mpv only when the video surface has focus/pointer**.
+- When an interactive GTK widget has focus (button, scale, playlist row, popover,
+  entry), GTK consumes the events; **do not forward**. Otherwise mpv's defaults
+  (`SPACE cycle pause`, `ENTER playlist-next`, `ESC set fullscreen no`, `q quit`)
+  would fire alongside GTK activation.
+- Overlay hit-testing: the control bar captures input only on its widget bounds;
+  empty/transparent areas pass through to the video (§9.1).
+
+### 7.3 Cursor autohide
+
+- mpv's `cursor-autohide` policy is VO-side; under libmpv **onda implements** the
+  hide timer using mpv's policy value, **exempting the control region** (cursor
+  stays visible over Pearl controls). Read the option value; do not hard-code.
+
+### 7.4 Reserved GUI key set (the only key-level deviation)
+
+GUI-only actions mpv does not bind. Checked **first** when video focused;
+everything else forwards to mpv. Combos verified unbound in mpv defaults:
+
+| Key | GUI action |
+| --- | --- |
+| `Ctrl+O` | open file (`GtkFileChooserNative`) |
+| `Ctrl+Q` | quit (`quit`) |
+| `Ctrl+,` | preferences (Phase 5) |
+
+- Documented collision risk: a user `input.conf` binding these combos loses them
+  to the GUI. Acceptable, minimal. Keep the set tiny; do not add playback shortcuts.
+- When focus is **not** on the video, GTK handles keys normally (reserved set may
+  still apply as window accelerators). **[PROBE]** exact GTK shortcut controller
+  wiring vs event-controller capture phase.
+
+### 7.5 Property bridges (mpv binding → GTK window action)
+
+mpv bindings change properties; onda observes and drives GTK:
+- `fullscreen` FLAG → `gtk_window_fullscreen` / `unfullscreen`.
+- `window-scale` DOUBLE → resize window.
+- `window-minimized` / `window-maximized` → GTK equivalents.
+- `ontop` → where the compositor allows (§7.6).
+The binding stays mpv's; the window action is onda's projection.
+
+### 7.6 Accepted ceilings (document, do not work around)
+
+| Limit | Cause |
+| --- | --- |
+| `ontop` on Wayland | GTK4 removed keep-above; compositor disallows. X11 works. |
+| Window-dragging from video | mpv `begin-vo-dragging` is a VO feature; vo=libmpv has no window. Titlebar drag still works (GTK). |
+| Touch / tablet | No libmpv input commands for touch points/tablet. Emulate touch as mouse, or drop. |
+| IME preedit | mpv receives unicode key events, not preedit. Commit-only forwarding. |
+| Media keys | Linux routes via MPRIS; work once MPRIS lands (Phase 5). |
+
+---
+
+## 8. Threading & main-loop mechanics
+
+### 8.1 Wakeup scheduling (coalesced)
+
+- `mpv_set_wakeup_callback(ctx, cb, user)` — cb runs on an mpv thread.
+- cb: set an atomic `drain_pending` flag; if it was already set, return (coalesce).
+  Otherwise `g_main_context_invoke(NULL, drain_idle, user)` (thread-safe).
+- cb never calls mpv/GTK APIs; never passes stack pointers across threads.
+
+### 8.2 Bounded drain (livelock guard)
+
+`drain_idle` (main thread):
+1. Clear `drain_pending`.
+2. Loop `mpv_wait_event(ctx, 0)` until `MPV_EVENT_NONE`, **bounded** (e.g. max 256
+   iterations). Dispatch each event (§5.7) to the Controller.
+3. If the bound is hit with events remaining, re-arm (`g_main_context_invoke`)
+   rather than spinning — prevents `time-pos`/command-reply churn from starving
+   render/UI. Log on `MPV_EVENT_QUEUE_OVERFLOW`.
+4. Dispatch may issue sync commands that generate new events; the bound + re-arm
+   keeps this terminating.
+
+### 8.3 Render scheduling
+
+- `mpv_render_context_set_update_callback(rc, cb, user)` — cb on mpv thread.
+- cb: `g_main_context_invoke(NULL, render_idle, user)` (coalesce with a
+  `render_pending` flag). `render_idle` → `gtk_gl_area_queue_render(area)`.
+- The actual `mpv_render_context_update`/`render` happens in the GLArea render
+  signal (§6.4), **not** in the callback.
+- Ordering: drain and render are both main-thread idles; render must no-op when
+  `rc==null` / shutting down (§6.5). No GL calls outside the render signal.
+
+### 8.4 Callback invalidation
+
+- Use a generation counter (or explicit source removal) so idles scheduled before
+  unrealize/free/teardown no-op afterwards. Every idle checks `rc!=null` and
+  `!shutting_down` before touching mpv/GL.
+
+---
+
+## 9. Controller / state cache & UI
+
+### 9.1 Layout
+
+- Window: `GtkApplicationWindow` (libpearl `Style.apply`). Central `GtkOverlay`:
+  main child = `GtkGLArea` (video); overlay = Pearl control bar (bottom) + optional
+  playlist panel (side). Overlay children capture input only on their bounds;
+  the rest passes to the video (§7.2).
+- Control bar: Pearl `iconButton`s (play/pause, next, prev, volume/mute), a
+  **custom `GtkScale` seekbar** (NOT `widgets.slider`, which is fixed 0–100 step 1
+  with a title label — unsuitable for a seekbar), time labels, track menus
+  (`menuItem`/popover), playlist toggle, open button.
+- **[PROBE]** overlay style tokens don't exist in libpearl yet. Fallback: onda-local
+  CSS at APPLICATION priority (≥602, above libpearl component 601). Adopt libpearl
+  overlay tokens when shipped. Phase 3.
+
+### 9.2 Seekbar state machine
+
+- Cache `time-pos`/`duration`; throttle UI updates to ~4–10 Hz (timer or
+  last-update timestamp), not per frame.
+- **Drag latch**: while the user drags, suppress observed `time-pos` → UI updates
+  (avoid feedback fight). On release, `seek <fraction*100> absolute-percent`.
+- `duration` unknown/≤0 or `seekable==false` → disable/hide seekbar.
+- `eof-reached` → end state; seeking back resets it (mpv handles).
+
+### 9.3 Playlist mirror
+
+- mpv playlist is the **single source of truth**. Observe `playlist` (NODE),
+  `playlist-pos`, `playlist-count`.
+- View: custom `GListModel` (e.g. `Gio.ListStore` of a custom item) + **own
+  `GtkSignalListItemFactory`**. libpearl `listSetup`/`listBind` are hardwired to a
+  `GtkStringObject` row with a fixed executable icon — **insufficient** (no
+  highlight/duration/index). Use libpearl row styling primitives, not its listBind.
+- Current item highlight from `playlist-pos` (or `playlist-playing-pos`).
+- Open replaces (`loadfile replace`); drop appends (`loadfile append`); CLI first
+  replace, rest append. View edits (Phase 5) → `playlist-move`/`playlist-remove`;
+  suppress echo (mpv events re-update the view) mid-edit.
+
+### 9.4 Error / loading / feedback
+
+- Loading: `status(.pending)` — libpearl's pending is **deliberately static** (no
+  spinner). Accept that; do not invent a spinner widget.
+- Error: `status(.failure, title, detail)` with `mpv_error_string` /
+  `end_file.error` / log text. Player stays usable (idle or next item).
+- Feedback toasts (Pragmatic Pearl, `osd-level=0`): Pearl transient labels for
+  seek/volume/mute/pause/speed/track changes, driven by the cache/commands.
+  **[PROBE]** libpearl has no toast widget — build a minimal Pearl-styled transient
+  overlay (presentation substitution, bounded). Mirror common mpv OSD feedback;
+  this approximates mpv's internal OSD triggers (documented presentation deviation).
+- Failed playlist item → mpv auto-advances (upstream); onda reports the failure
+  (toast/status) without inventing retry logic.
+
+### 9.5 Appearance (dark/light)
+
+- libpearl `Style` (facade): `Style.init(display) Style` (by value),
+  `Style.apply(widget)`, `Style.setPalette(scope, palette)`, `Style.refresh()`,
+  `Style.deinit()`. Default scope `"pearl-dark"`, palette `theme.dark`.
+- Switch via `Style.setPalette("pearl-light", theme.light)` / dark.
+- `appearance.Snapshot` (read-only) carries `variant: selection.Variant{dark,light}`,
+  `palette`, `style_tokens`, `revision`. **[PROBE]** how a standalone app obtains
+  the committed Snapshot outside the Pearl shell (`selection`/`wire` API); fallback
+  to GTK prefer-dark or default dark. Phase 1/3.
+
+### 9.6 Window sizing & fullscreen
+
+- Initial size from `video-params` (dw/dh) with a sane cap; minimum size; re-read on
+  `VIDEO_RECONFIG`. Aspect on resize handled by mpv's render (panscan/align upstream).
+- Fullscreen owned by GTK via the `fullscreen` property bridge (§7.5); `f`/`ESC`
+  mpv bindings drive it. **[PROBE]** initial-size cap + small-window layout metrics.
+
+---
+
+## 10. Lifecycle
+
+### 10.1 Startup sequence
+
+1. `gtk.init()`; `pearl.init()`; `Style.init(display)`; register icon resource path
+   (`/org/libpearl/icons`) per libpearl demo.
+2. `GApplication` id `org.aqueous.Onda`, **HANDLES_COMMAND_LINE**, single instance.
+   **[PROBE]** exact zig-gobject flags-struct field (demo used `.{ .non_unique = true }`;
+   confirm `handles_command_line` field name against the pinned binding).
+3. `mpv_create` → set overrides (§5.1) → `mpv_initialize`.
+4. `mpv_set_wakeup_callback`; `mpv_observe_property` (§5.3); `mpv_request_log_messages`.
+5. Build UI + GLArea; connect realize/unrealize/render.
+6. On realize: create render context (§6.3), set update callback, release pending.
+7. `command-line` handler: parse files/URLs → pending queue (if not realized) or
+   `loadfile`. Second instance → primary's `command-line` signal forwards files.
+
+### 10.2 CLI contract
+
+- Multiple files: first `loadfile replace`, rest `append`. URLs accepted (direct
+  media; site URLs via upstream ytdl). Relative paths resolved. `--help`/`--version`
+  handled by GApplication. Unknown options → error, still start.
+
+### 10.3 Pending queue (load gate)
+
+- FIFO of files arriving before first realize. Released in order once the render
+  context exists.
+- **Exempt**: audio-only files, and context-creation failure → load anyway (audio
+  plays; video error surfaced). No file is ever stranded.
+
+### 10.4 Teardown sequence (exact order)
+
+1. Set `shutting_down`; stop accepting input.
+2. `mpv_set_wakeup_callback(ctx, NULL, NULL)`.
+3. `mpv_render_context_set_update_callback(rc, NULL, NULL)`.
+4. Invalidate/remove pending drain & render idles (§8.4) so they no-op.
+5. `mpv_render_context_free(rc)` (main thread; **before** core destroy — render.h).
+6. `mpv_terminate_destroy(ctx)` (blocks until mpv threads join; **never** from a
+   callback).
+7. Destroy GTK widgets/window; `Style.deinit()`; release GApplication hold.
+
+Triggers: window close, GUI quit, `MPV_EVENT_SHUTDOWN`, SIGTERM. Closing the window
+during playback exits cleanly via this sequence.
+
+---
+
+## 11. Build contract
+
+### 11.1 `build.zig.zon`
+
+- name `onda`, version `0.0.0`, `minimum_zig_version = "0.17.1"`, fingerprint.
+- dependencies:
+  - `libpearl`: **path** `/usr/share/zig/libpearl`.
+  - `gobject`: identical url+hash to libpearl's (§2) so instances unify.
+  - `translate_c`: identical url+hash to libpearl's (§2).
+
+### 11.2 `build.zig`
+
+- `libpearl_dep = b.dependency("libpearl", .{ .system_core = true })` **[PROBE]**
+  exact dependency-option key for `-Dsystem-core` in Zig 0.17.1.
+- Facade module: `libpearl_dep.module("libpearl")` (import alias e.g. `pearl`).
+- GTK modules from the **same** gobject instance:
+  `b.dependency("gobject", .{...}).module("gtk4"|"gdk4"|"gio2"|"glib2"|"gobject2")`.
+  Add them as imports to onda's root module. Do **not** add a second gobject copy.
+- mpv bindings: translate_c `Translator` over a wrapper header
+  `bindings/mpv.h` including `<mpv/client.h>`, `<mpv/render.h>`, `<mpv/render_gl.h>`;
+  `linkSystemLibrary("mpv", .{ .use_pkg_config = .yes })`.
+  **Do not use `@cImport`** — Zig 0.17.1 uses the translate_c package (libpearl's
+  pattern).
+- epoxy: `linkSystemLibrary("epoxy", pkg-config)`; bind `epoxy_eglGetProcAddress`
+  (translate_c header `<epoxy/gl.h>` or extern decl).
+- GDK backend display getters: gtk4-wayland / gtk4-x11 headers
+  (`gdk/gdkwayland.h`, `gdk/gdkx11.h`) via translate_c/extern **[PROBE]**.
+- The facade already links gtk4 + libpng/libarchive/libcurl; onda inherits those.
+  `glib-compile-resources` runs inside libpearl's build.
+- Executable `onda`; install desktop `org.aqueous.Onda.desktop`, icon
+  `org.aqueous.Onda`, metainfo. `zig build test` (§12.4).
+
+### 11.3 Module import names (verified)
+
+- Facade module name is **`libpearl`** (libpearl `build.zig:88`); the demo aliases it
+  `pearl`. onda chooses the alias explicitly in `build.zig`; do not guess.
+- GTK module names: `gtk4`, `gdk4`, `gio2`, `glib2`, `gobject2` (zig-gobject).
+
+---
+
+## 12. Phases & acceptance criteria (corrected)
+
+### Phase 1 — wiring & render spike
+Build against installed libpearl (`-Dsystem-core=true`) + mpv on Zig 0.17.1; play
+video in a libpearl-styled window with a Pearl control bar overlay.
+- Builds; dependency instances unify (no duplicate gobject).
+- Video renders (correct FBO/flip/viewport); resize, fullscreen toggle, hide/show
+  video area cause no crash; a second file plays afterwards.
+- **hwdec criterion is conditional**: with `hwdec=auto-safe` temporarily enabled,
+  `hwdec-current` non-empty **on GPUs/codecs that support it**; fallback documented
+  where unsupported (VM, NVIDIA nvdec limits).
+- **Key-forwarding probe is observable**: forward a key bound to an observable
+  effect (e.g. `SPACE`→`pause` property flips, or `--input-test`-style log), since
+  default bindings alone give no visible proof.
+- Clean shutdown via §10.4.
+- **[PROBE]** tasks resolved: renderer under vo=libmpv; `epoxy_eglGetProcAddress`
+  resolves all procs; mouse coordinate space; `mouse` mode choices; GL API forcing;
+  appearance Snapshot acquisition; zig-gobject flag/option keys; fractional-scale
+  setup. Record results; raise libpearl gaps with the team.
+- Time-box: 1–2 weeks part-time.
+
+### Phase 2 — playback controls
+Transport, seekbar (§9.2), volume/mute, state cache, input forwarding (§7).
+- Controls always show mpv's actual state; sync commands; rejected commands reported.
+- UI responsive during playback; **long session metric**: ≥60 min playback, no
+  freeze/hang, bounded memory (no growth leak), no `QUEUE_OVERFLOW` spam.
+- Close window during playback → clean exit.
+- Provides measured pace for later estimates.
+
+### Phase 3 — interface
+Window layout, floating Pearl controls that hide on pointer idle, fullscreen, both
+appearances. Overlay styling: libpearl tokens if shipped, else onda-local CSS (§9.1).
+- Light & dark correct; controls readable over bright/dark video.
+- Pointer move / key press restores hidden controls (windowed + fullscreen).
+- Small-window resize and fullscreen transitions leave layout intact.
+- Cursor autohide exempts controls (§7.3).
+
+### Phase 4 — MVP complete
+Basic playlist (list/next/prev/highlight), audio+sub track selection, reserved GUI
+keys + forwarding, loading/error states, open via chooser
+(`GtkFileChooserNative`)/DnD/CLI. `keep-open` stays upstream (`no`); EOF via
+`eof-reached` + `idle-active`. Failed files → `status(.failure)`, player usable.
+- Every named feature works.
+- Unreadable/unsupported file → error state, player usable.
+- Failed playlist item → mpv auto-advances, failure reported.
+- Non-media drop refused **before** touching mpv (MIME/extension pre-check), without
+  disturbing playback.
+
+### Phase 5 — beyond MVP (chosen after review)
+MPRIS (D-Bus; **[PROBE]** binding choice — GDBus via zig-gobject vs libdbus/sd-bus;
+must not add a thread zone violating Rule 1), preferences + settings storage
+(discover Pearl convention), playlist reorder/remove, extra mpv options
+(format/validation/init-vs-runtime; rejected option reported, onda still starts).
+- MPRIS bus name `org.mpris.MediaPlayer2.onda` **[PROBE]** exact suffix convention;
+  remote control + track/state visible to other apps.
+- Preferences survive restart; invalid value refused/corrected.
+- Deferred (not new functionality): seekbar previews, yt-dlp site extraction
+  (upstream ytdl already loads), resume position (upstream watch-later),
+  screenshots/chapters GUI (mpv commands already reachable), audio device selection,
+  translations beyond English, Pearl console/stats/select reimplementation.
+
+### 12.4 Test scope (`zig build test`)
+Unit-test the pure logic that does not need a display: keyval→key-name mapping,
+mpv_node parser (+ ownership/free paths), state-cache reducers, seekbar state
+machine (drag latch/throttle/unknown-duration), CLI parsing, pending-queue gate.
+Render/GL lifecycle and hwdec are manual Phase 1 gates (no headless GL assumption).
+
+---
+
+## 13. Open verification tasks ([PROBE] consolidated)
+
+1. Renderer used by vo=libmpv on mpv 0.42 (gpu vs gpu-next); pin if needed.
+2. `epoxy_eglGetProcAddress` resolves every mpv-required proc; fallback if not.
+3. `mouse` command `mode` choices; VO-space coordinate mapping under fractional scale.
+4. GL API forcing (`gtk_gl_area_set_allowed_apis`) — desktop GL vs GLES requirement.
+5. Appearance Snapshot acquisition outside Pearl shell (`selection`/`wire`); fallback.
+6. zig-gobject `Application` flags field for HANDLES_COMMAND_LINE; dependency-option
+   key for `-Dsystem-core`; backend display-getter module/extern wiring.
+7. `mpv_request_log_messages` min level string.
+8. Overlay style tokens from libpearl (else onda-local CSS fallback).
+9. MPRIS D-Bus binding (Phase 5) — no new thread zone.
+10. Settings storage convention (Phase 5).
+11. Initial window-size cap + small-window layout metrics.
+12. Fractional-scale test setup + pass definition.
+
+---
+
+## 14. Do NOT invent (hallucination traps → correct facts)
+
+- **`@cImport`** on Zig 0.17.1 → use the **translate_c** package (libpearl's pattern).
+- **`epoxy_glGetProcAddress`** → does not exist here; use **`epoxy_eglGetProcAddress`**.
+- **`gdk_gl_context_get_proc_address`** → not public in GTK4; use epoxy.
+- **Render to FBO 0** → GTK4 GLArea uses its **own FBO**; query `GL_FRAMEBUFFER_BINDING`.
+- **Logical-pixel viewport** → use **physical pixels** (× scale factor); set `FLIP_Y`.
+- **`widgets.slider` for the seekbar** → it is fixed 0–100 step 1 with a title; use a
+  **custom GtkScale**.
+- **`widgets.listBind` for the playlist** → hardwired StringObject + executable icon;
+  use a **custom model + factory**.
+- **libpearl toast/snackbar** → none exists; build a minimal Pearl transient overlay.
+- **libpearl settings page / window / menu constructors** → only primitives
+  (disclosure/formRow/section/menuItem); assemble pages yourself.
+- **`config=no` / `input-default-bindings=no` / `hwdec=auto-safe` / `keep-open=always`
+  / `ytdl=no`** → NOT set; upstream defaults load (fidelity). Only §5.1 overrides.
+- **onda shortcut table / onda mouse gestures** → mpv owns bindings; onda forwards
+  (§7) + tiny reserved GUI set only.
+- **GDK autorepeat / double-click forwarded as-is** → drop autorepeat (mpv repeats);
+  forward raw button down/up (mpv synthesizes dbl).
+- **`mpv_render_context_free` after `mpv_terminate_destroy`** → free **before** destroy.
+- **Calling mpv/GTK from wakeup/update callbacks** → callbacks only schedule idles.
+- **Unbounded drain loop** → bound + re-arm (§8.2).
+- **Second gobject dependency instance** → reuse libpearl's exact pin (§11).
+- **`vo=gpu-next` with a render context** → render API uses **vo=libmpv**; don't set a
+  standalone VO.
+- **Restyling subtitles / reimplementing mpv console/stats/select** → out of scope
+  (content / Pragmatic Pearl keeps them mpv-styled).
+- **New player features** (previews, auto-skip, resume logic) → forbidden (§1).
+
+---
+
+## 15. libpearl facade API reference (verified, `/usr/share/zig/libpearl/src/facade.zig`)
+
+```
+pearl.init() void
+pearl.scope(widget: *gtk.Widget, classes: []const [:0]const u8) void
+pearl.styleCss() []const u8            // process-lifetime; do not free
+pearl.Style.init(display: *gdk.Display) Style   // by value
+Style.apply(widget: *gtk.Widget) void
+Style.setPalette(scope: [:0]const u8, palette: theme.Palette) void
+Style.refresh() void ; Style.deinit() void
+pearl.theme.{Palette, dark, light} ; pearl.appearance.Snapshot ; pearl.selection.{Variant,Mode}
+pearl.widgets:
+  label(text: [*:0]const u8, class: ?[*:0]const u8) *gtk.Label
+  column(spacing: c_int) *gtk.Box ; row(spacing: c_int) *gtk.Box
+  icon(symbol: [*:0]const u8) *gtk.Image
+  iconButton(symbol, tooltip: [*:0]const u8) *gtk.Button
+  menuItem(symbol: ?[*:0]const u8, text: [*:0]const u8) MenuItem{button,label}
+  card() *gtk.Box ; section(title,detail,trailing) *gtk.Box
+  disclosure(title, summary: ?[*:0]const u8) Disclosure{expander,heading,summary}
+  formRow(host: *gtk.Box, title: [:0]const u8, description: ?[:0]const u8, control: *gtk.Widget) void
+  formLine(...) *gtk.FlowBox ; clamp(comptime maximum: c_int, child) *gtk.Widget
+  tile(symbol, title, subtitle, active: bool) Tile{button,subtitle}
+  pill(text, active: bool) *gtk.ToggleButton
+  slider(title: *gtk.Label, symbol: [*:0]const u8, value: f64) {box,scale,symbol}  // 0–100 step 1
+  volumeSymbol(muted: bool, percent: u8) [*:0]const u8
+  status(kind: Status{empty,failure,pending}, title, detail: *gtk.Label) *gtk.Box
+  listSetup / listBind   // StringObject-only; NOT for the playlist (§9.3)
+```
+Ownership: constructors return floating GTK refs (parent owns on append);
+`readable` copies into the passed allocator; static icon strings never freed.
+All libpearl calls on the GTK main thread (ABI contract).
