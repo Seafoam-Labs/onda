@@ -8,7 +8,7 @@ const glib = @import("glib2");
 const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const mpv = @import("mpv");
-const player = @import("player.zig");
+const player = @import("../player/player.zig");
 
 extern var epoxy_eglGetProcAddress: *const fn (name: [*:0]const u8) callconv(.c) ?*anyopaque;
 extern var epoxy_glGetIntegerv: *const fn (pname: c_uint, data: [*c]c_int) callconv(.c) void;

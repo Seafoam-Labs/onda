@@ -5,7 +5,7 @@ const gdk = @import("gdk4");
 const gtk = @import("gtk4");
 const pearl = @import("pearl");
 const app = @import("app.zig");
-const i18n = @import("i18n.zig");
+const i18n = @import("bootstrap/i18n.zig");
 
 pub fn main(init: std.process.Init) void {
     gtk.init();
@@ -32,14 +32,15 @@ pub fn main(init: std.process.Init) void {
 }
 
 test {
-    _ = @import("cli.zig");
-    _ = @import("events.zig");
-    _ = @import("i18n.zig");
-    _ = @import("input.zig");
-    _ = @import("mpv_node.zig");
-    _ = @import("pending.zig");
-    _ = @import("player.zig");
-    _ = @import("seekbar.zig");
-    _ = @import("state.zig");
-    _ = @import("surface.zig");
+    _ = @import("bootstrap/cli.zig");
+    _ = @import("bootstrap/i18n.zig");
+    _ = @import("bootstrap/pending.zig");
+    _ = @import("controller/seekbar.zig");
+    _ = @import("controller/state.zig");
+    _ = @import("controller/window_bridge.zig");
+    _ = @import("player/events.zig");
+    _ = @import("player/mpv_node.zig");
+    _ = @import("player/player.zig");
+    _ = @import("ui/input.zig");
+    _ = @import("ui/surface.zig");
 }

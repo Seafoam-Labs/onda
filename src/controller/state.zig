@@ -2,8 +2,8 @@
 
 const std = @import("std");
 const mpv = @import("mpv");
-const events = @import("events.zig");
-const player = @import("player.zig");
+const events = @import("../player/events.zig");
+const player = @import("../player/player.zig");
 
 pub const PropertySpec = struct {
     id: u64,

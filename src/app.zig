@@ -9,16 +9,16 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const mpv = @import("mpv");
 const pearl = @import("pearl");
-const cli = @import("cli.zig");
-const events = @import("events.zig");
-const i18n = @import("i18n.zig");
-const input = @import("input.zig");
-const pending = @import("pending.zig");
-const player = @import("player.zig");
-const seekbar = @import("seekbar.zig");
-const state = @import("state.zig");
-const surface = @import("surface.zig");
-const window_bridge = @import("window_bridge.zig");
+const cli = @import("bootstrap/cli.zig");
+const i18n = @import("bootstrap/i18n.zig");
+const pending = @import("bootstrap/pending.zig");
+const state = @import("controller/state.zig");
+const seekbar = @import("controller/seekbar.zig");
+const window_bridge = @import("controller/window_bridge.zig");
+const events = @import("player/events.zig");
+const player = @import("player/player.zig");
+const input = @import("ui/input.zig");
+const surface = @import("ui/surface.zig");
 
 pub const App = struct {
     allocator: std.mem.Allocator,

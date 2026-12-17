@@ -4,7 +4,7 @@ const std = @import("std");
 const gdk = @import("gdk4");
 const gobject = @import("gobject2");
 const gtk = @import("gtk4");
-const player = @import("player.zig");
+const player = @import("../player/player.zig");
 
 pub const ReservedAction = enum { quit, open, preferences };
 
