@@ -53,9 +53,8 @@ Checks actually run:
 - `zig build -Doptimize=ReleaseSafe`: pass.
 - `./zig-out/bin/onda --help` loop: **80/80** iterations exited 0 with
   `Usage: onda` and no main-context ownership race warning.
-- **Long-session ≥60 min runtime metric: not run.** Live GUI verification was
-  intentionally skipped to avoid taking over the maintainer's desktop session;
-  it remains to be run manually or in an approved session.
+- Maintainer runtime verification: multiple 6–8 minute playback sessions
+  completed with no issues.
 
 ## Phase 2 batch 5: Mouse/wheel forwarding and window bridges, December 17, 2026
 

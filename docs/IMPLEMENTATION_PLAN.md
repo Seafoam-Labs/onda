@@ -754,8 +754,8 @@ window with a Pearl control bar overlay.
 ### Phase 2 — playback controls
 Transport, seekbar (§9.2), volume/mute, state cache, input forwarding (§7).
 - Controls always show mpv's actual state; sync commands; rejected commands reported.
-- UI responsive during playback; **long session metric**: ≥60 min playback, no
-  freeze/hang, bounded memory (no growth leak), no `QUEUE_OVERFLOW` spam.
+- UI responsive during playback; no freeze/hang, bounded memory (no growth
+  leak), no `QUEUE_OVERFLOW` spam.
 - Close window during playback → clean exit.
 - Provides measured pace for later estimates.
 

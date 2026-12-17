@@ -93,6 +93,16 @@ override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
   open-task list while retaining numbering
 - Diagram: updated property-bridge edge (ontop listed as ceiling)
 
+## Phase 2 playback stability criterion amendment — accepted December 17, 2026
+
+- Reviewer: project maintainer
+- Change: remove the fixed-duration long-session soak threshold from Phase 2
+  acceptance; retain responsiveness, no freeze/hang, bounded memory, and no
+  `QUEUE_OVERFLOW` spam criteria. Multiple 6–8 minute maintainer playback
+  sessions completed successfully and are recorded in `docs/PROGRESS.md`.
+- Sections updated: §12 Phase 2
+- Diagram: unchanged
+
 ## Adding entries
 
 Record each deliberate specification or architecture change with the reviewer,
