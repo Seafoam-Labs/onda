@@ -5,8 +5,10 @@ const gdk = @import("gdk4");
 const gio = @import("gio2");
 const glib = @import("glib2");
 const gtk = @import("gtk4");
+const mpv = @import("mpv");
 const pearl = @import("pearl");
 const cli = @import("cli.zig");
+const input = @import("input.zig");
 const player = @import("player.zig");
 const surface = @import("surface.zig");
 
@@ -16,6 +18,7 @@ pub const App = struct {
     style: pearl.Style,
     player: player.Player = undefined,
     surface: surface.Surface = undefined,
+    input: input.Input = undefined,
     window: ?*gtk.Window = null,
     pending: std.ArrayList([:0]u8) = .empty,
     context_ready: bool = false,
@@ -27,11 +30,17 @@ pub const App = struct {
             .style = pearl.Style.init(display),
         };
         self.gtk_app.as(gio.Application).setVersion("0.0.0");
-        self.player.init(self.allocator, null) catch |err| {
+        self.player.init(self.allocator, .{ .context = self, .callback = onPlayerEvent }) catch |err| {
             self.style.deinit();
             self.gtk_app.unref();
             return err;
         };
+        errdefer {
+            self.player.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+        }
+        try self.player.observeProperty(1, "fullscreen", mpv.MPV_FORMAT_FLAG);
         _ = gio.Application.signals.activate.connect(self.gtk_app.as(gio.Application), *App, onActivate, self, .{});
         _ = gio.Application.signals.command_line.connect(self.gtk_app.as(gio.Application), *App, onCommandLine, self, .{});
     }
@@ -41,7 +50,10 @@ pub const App = struct {
     }
 
     pub fn deinit(self: *App) void {
-        if (self.window != null) self.surface.deinit();
+        if (self.window != null) {
+            self.input.deinit();
+            self.surface.deinit();
+        }
         self.player.deinit();
         for (self.pending.items) |file| self.allocator.free(file);
         self.pending.deinit(self.allocator);
@@ -104,12 +116,17 @@ pub const App = struct {
 
         const overlay = gtk.Overlay.new();
         const area = self.surface.init(&self.player, .{ .context = self, .callback = onSurfaceContext });
+        self.input.init(self.allocator, &self.player, window, area);
         overlay.setChild(area.as(gtk.Widget));
         overlay.addOverlay(self.buildControlBar());
         window.setChild(overlay.as(gtk.Widget));
 
         self.window = window;
         window.present();
+        window.setFocus(area.as(gtk.Widget));
+        _ = area.as(gtk.Widget).grabFocus();
+        const initial_fullscreen = self.player.getPropertyFlag("fullscreen") catch null;
+        if (initial_fullscreen orelse false) window.fullscreen();
     }
 
     fn buildControlBar(self: *App) *gtk.Widget {
@@ -186,6 +203,31 @@ pub const App = struct {
         const message = std.fmt.allocPrintSentinel(self.allocator, format, args, 0) catch return;
         defer self.allocator.free(message);
         command_line.printerrLiteral(message);
+    }
+
+    fn onPlayerEvent(context: ?*anyopaque, owner: *player.Player, event: *const mpv.mpv_event) void {
+        _ = owner;
+        const self: *App = @ptrCast(@alignCast(context orelse return));
+        const id: c_int = @intCast(event.*.event_id);
+        if (id == mpv.MPV_EVENT_PROPERTY_CHANGE) {
+            const prop: *const mpv.mpv_event_property = @ptrCast(@alignCast(event.*.data orelse return));
+            if (prop.name == null) return;
+            const name = std.mem.span(@as([*:0]const u8, @ptrCast(prop.name)));
+            if (std.mem.eql(u8, name, "fullscreen") and
+                prop.format == @as(mpv.mpv_format, @intCast(mpv.MPV_FORMAT_FLAG)) and
+                prop.data != null)
+            {
+                const value: *const c_int = @ptrCast(@alignCast(prop.data.?));
+                self.applyFullscreen(value.* != 0);
+            }
+        } else if (id == mpv.MPV_EVENT_SHUTDOWN) {
+            self.gtk_app.as(gio.Application).quit();
+        }
+    }
+
+    fn applyFullscreen(self: *App, fullscreen: bool) void {
+        const window = self.window orelse return;
+        if (fullscreen) window.fullscreen() else window.unfullscreen();
     }
 
     fn onSurfaceContext(context: ?*anyopaque, ready: bool) void {

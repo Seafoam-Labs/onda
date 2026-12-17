@@ -5,6 +5,43 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 1 batch 4: Input and window behavior, December 17, 2026
+
+Added `src/input.zig` and wired it into `App`:
+
+- Explicit keyval→mpv key-name mapping (`keyName`): modifiers, special keys,
+  F1–F24, keypad, printable Unicode text; modifier-only keys and unmappable
+  keys dropped; unit tests for mapping/modifiers/reserved keys.
+- Window-level `GtkEventControllerKey` in capture phase with focus guard
+  (`area.hasFocus()`); GDK key press/release → `keydown`/`keyup`; held-key set
+  drops GDK autorepeat; focus leave sends `keyup` release-all; pointer press on
+  video grabs focus.
+- Reserved GUI keys: `Ctrl+Q` sends mpv `quit` (app exits via
+  `MPV_EVENT_SHUTDOWN`); `Ctrl+O` and `Ctrl+,` are consumed placeholders until
+  Phases 4/5.
+- `Player.observeProperty` / `Player.getPropertyFlag`; `fullscreen` property
+  observer bridged to `gtk_window_fullscreen` / `unfullscreen`.
+- `Surface`: GLArea resize queues render; window retains focus on initial
+  present (`setFocus` + `grabFocus`).
+- Discovered and recorded libmpv API defaults (`config=no`,
+  `input-default-bindings=no`); added `config=yes` and
+  `input-default-bindings=yes` overrides so user config/default bindings load.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass (11/11, including 3 new input tests).
+- Runtime with temporary instrumentation + `wtype`/`wlrctl`:
+  - `SPACE` → `pause` property changed `false`→`true`; key down/up forwarded.
+  - `f` → `fullscreen` property true; `wlrctl toplevel find ... state:fullscreen`
+    returned success; `Escape` reverted fullscreen (find failed).
+  - `Ctrl+Q` exited the app with status 0.
+  - Compositor maximize/unmaximize resize kept the app alive.
+  - Temporary hide/show of the GLArea kept the app alive; focus moved to a
+    control-bar button and `SPACE` activated the button instead of mpv (focus
+    guard).
+  - Mouse/wheel forwarding remains Phase 2 scope (§12).
+
 ## Phase 1 batch 3: Bootstrap, CLI and minimal UI, December 17, 2026
 
 Added `src/app.zig` and `src/cli.zig`; `src/main.zig` now passes the real

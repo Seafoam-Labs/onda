@@ -24,6 +24,16 @@ override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 - Sections updated: §2, §3 item 1, §11.1, §11.2, §12 Phase 1, §13 item 6
 - Diagram: unchanged (build wiring only)
 
+## Phase 1 input/libmpv defaults findings — accepted December 17, 2026
+
+- Reviewer: project maintainer
+- Change: libmpv 0.42 API defaults disable `config` and
+  `input-default-bindings`; onda explicitly sets both to `yes` in §5.1 to
+  restore upstream CLI fidelity and make default key bindings (e.g. `SPACE`)
+  work. `vo=libmpv` note updated as previously recorded.
+- Sections updated: §1.1, §2, §3 items 3–4, §5.1, §14; diagram BOOT edge update
+- Diagram: updated to 7 option overrides
+
 ## Phase 1 bootstrap/CLI findings — accepted December 17, 2026
 
 - Reviewer: project maintainer

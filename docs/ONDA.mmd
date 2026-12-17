@@ -22,7 +22,7 @@ flowchart TB
     U -->|"keyboard, mouse"| IN
     U -->|"dropped files"| UI
     BOOT -->|"builds window + interface"| UI
-    BOOT -->|"mpv_create + 4 overrides<br/>(idle, terminal, osc, osd-level), initialize;<br/>pending FIFO until realize"| P
+    BOOT -->|"mpv_create + 7 overrides<br/>(idle, terminal, osc, osd-level, vo, config, input-default-bindings),<br/>initialize; pending FIFO until realize"| P
     IN -->|"reserved GUI keys<br/>(open, quit, prefs)"| UI
     IN -->|"all other keys + mouse,<br/>forwarded (focus-guarded)"| P
     UI -->|"user actions: open (replace), drop (append),<br/>chooser (GtkFileChooserNative), controls"| C

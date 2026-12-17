@@ -33,14 +33,16 @@ libpearl (Pearl) interface. It holds **no playback logic**.
 
 | Class | Deviation | Why |
 | --- | --- | --- |
-| Embedding essentials | `idle=yes`, `terminal=no`, vo=libmpv (render context) | A GUI player must survive EOF/no-file and has no terminal; render API requires the libmpv VO. |
+| Embedding essentials | `idle=yes`, `terminal=no`, `vo=libmpv`, `config=yes`, `input-default-bindings=yes` | A GUI player must survive EOF/no-file, has no terminal, and the render API requires the libmpv VO. libmpv disables config and default bindings by default; onda restores them to match upstream CLI behavior. |
 | Presentation substitution | `osc=no`, `osd-level=0`; libpearl chrome + Pearl feedback toasts | "Pragmatic Pearl": replace mpv's drawn-in-video OSC/OSD with Pearl widgets. |
 | GUI-only accelerators | Tiny reserved key set (§7.4) | mpv binds nothing for open/prefs/quit-GUI; these are onda's own GUI actions. |
 | GUI lifecycle | Single instance, CLI forwarding, pending queue (§10) | Process/window management is the embedder's job, not mpv's. |
 
 Everything else — playback, bindings, scripts, `mpv.conf`, `input.conf`, hwdec
 policy, keep-open, volume-max, ytdl — stays at **upstream defaults** and is loaded
-as upstream loads it. User configuration may change anything.
+as upstream loads it. User configuration may change anything. (Only `config` and
+`input-default-bindings` are restored to `yes`, undoing libmpv API defaults that
+would otherwise hide upstream behavior.)
 
 ### 1.2 Visual identity boundary (Pragmatic Pearl)
 
@@ -67,6 +69,12 @@ persistent chrome and common feedback are Pearl.
 - **gpu-next is the default standalone VO since mpv 0.41**, but `vo=libmpv`
   must be set explicitly and uses the legacy `gpu` renderer on 0.42 / client API
   2.6; verified in the Phase 1 render probe (see §6.1).
+- libmpv 0.42 API defaults differ from the CLI: `config=no`,
+  `input-default-bindings=no`, `input-vo-keyboard=no`; `hwdec=no`,
+  `keep-open=no`, `ytdl=yes`, `volume-max=130`, `load-scripts=yes`. onda sets
+  `config=yes` and `input-default-bindings=yes` (§5.1) so config files, scripts
+  and default bindings load as upstream expects; default key bindings remain
+  inert without `input-default-bindings=yes`.
 - libpearl **0.1.1-1** installed (seafoam-labs repo):
   - core: `/usr/lib/libpearl-1.so.0.1.0` (soname `libpearl-1.so.0`)
   - data: `/usr/share/libpearl/1/{style.css,icons}`
@@ -96,8 +104,10 @@ persistent chrome and common feedback are Pearl.
    pins. Zig 0.17.1 path dependencies are relative to the build root and reject
    absolute paths, so libpearl is not a `build.zig.zon` path dependency.
 2. **Fidelity principle** (§1). Supersedes the earlier Celluloid-baseline framing.
-3. **Load everything upstream loads**: `config` stays default (yes); `mpv.conf`,
-   `input.conf`, user scripts active.
+3. **Load everything upstream loads**: libmpv defaults `config=no` and
+   `input-default-bindings=no`; onda overrides both to `yes` (§5.1) so
+   `mpv.conf`, `input.conf`, user scripts and default key bindings are active
+   as in the upstream CLI.
 4. **Minimal option overrides** (§5.1) + presentation overrides (`osc=no`,
    `osd-level=0`). Everything else upstream default. (Supersedes locked Celluloid bundle.)
 5. **Render path**: port Celluloid's GtkGLArea + render-API mechanics (§6).
@@ -170,10 +180,14 @@ overridden; user config loads normally and may change anything.
 | `osc` | `no` | presentation |
 | `osd-level` | `0` | presentation |
 | `vo` | `libmpv` | embedding |
+| `config` | `yes` | embedding |
+| `input-default-bindings` | `yes` | embedding |
 
 `vo=libmpv` must be set explicitly: on mpv 0.42, auto-probing skips `libmpv`
 outside macOS and would create a standalone VO even with a render context
-(§6.1). Do not set any other `vo`. **Do not** set `config=no`, `input-default-bindings=no`,
+(§6.1). `config=yes` and `input-default-bindings=yes` restore upstream CLI
+loading behavior disabled by libmpv API defaults (§2, §3.3). Do not set any
+other `vo`, and **do not** set `config=no`, `input-default-bindings=no`,
 `hwdec`, `keep-open`, `ytdl`, `volume-max`, `input-cursor`, `load-scripts=no` —
 these stay upstream. (hwdec default is `no`; Phase 1 enables it temporarily to
 verify interop, §6.6.)
@@ -796,7 +810,8 @@ Render/GL lifecycle and hwdec are manual Phase 1 gates (no headless GL assumptio
 - **libpearl settings page / window / menu constructors** → only primitives
   (disclosure/formRow/section/menuItem); assemble pages yourself.
 - **`config=no` / `input-default-bindings=no` / `hwdec=auto-safe` / `keep-open=always`
-  / `ytdl=no`** → NOT set; upstream defaults load (fidelity). Only §5.1 overrides.
+  / `ytdl=no`** → NOT set; `config=yes` and `input-default-bindings=yes` are set
+  to restore upstream behavior (§5.1). Only §5.1 overrides.
 - **onda shortcut table / onda mouse gestures** → mpv owns bindings; onda forwards
   (§7) + tiny reserved GUI set only.
 - **GDK autorepeat / double-click forwarded as-is** → drop autorepeat (mpv repeats);

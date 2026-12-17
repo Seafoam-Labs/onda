@@ -43,6 +43,8 @@ pub const option_overrides = [_]OptionOverride{
     .{ .name = "osc", .value = "no" },
     .{ .name = "osd-level", .value = "0" },
     .{ .name = "vo", .value = "libmpv" },
+    .{ .name = "config", .value = "yes" },
+    .{ .name = "input-default-bindings", .value = "yes" },
 };
 
 pub fn errorFromCode(code: c_int) ?MpvError {
@@ -133,6 +135,22 @@ pub const Player = struct {
         mpv.mpv_terminate_destroy(handle);
     }
 
+    pub fn observeProperty(self: *Player, reply_userdata: u64, name: [:0]const u8, format: c_int) MpvError!void {
+        const handle = self.handle orelse return error.Uninitialized;
+        if (self.shutting_down.load(.acquire)) return error.Uninitialized;
+        try check(mpv.mpv_observe_property(handle, reply_userdata, name.ptr, @intCast(format)));
+    }
+
+    pub fn getPropertyFlag(self: *Player, name: [:0]const u8) MpvError!?bool {
+        const handle = self.handle orelse return error.Uninitialized;
+        if (self.shutting_down.load(.acquire)) return error.Uninitialized;
+        var value: c_int = 0;
+        const code = mpv.mpv_get_property(handle, name.ptr, @intCast(mpv.MPV_FORMAT_FLAG), @ptrCast(&value));
+        if (code == mpv.MPV_ERROR_PROPERTY_UNAVAILABLE or code == mpv.MPV_ERROR_PROPERTY_NOT_FOUND) return null;
+        try check(code);
+        return value != 0;
+    }
+
     pub fn command(self: *Player, args: []const [:0]const u8) MpvError!void {
         const handle = self.handle orelse return error.Uninitialized;
         if (self.shutting_down.load(.acquire)) return error.Uninitialized;
@@ -193,7 +211,7 @@ pub const Player = struct {
 };
 
 test "option overrides are exactly the spec §5.1 set" {
-    try std.testing.expectEqual(@as(usize, 5), option_overrides.len);
+    try std.testing.expectEqual(@as(usize, 7), option_overrides.len);
     try std.testing.expectEqualStrings("idle", option_overrides[0].name);
     try std.testing.expectEqualStrings("yes", option_overrides[0].value);
     try std.testing.expectEqualStrings("terminal", option_overrides[1].name);
@@ -204,6 +222,10 @@ test "option overrides are exactly the spec §5.1 set" {
     try std.testing.expectEqualStrings("0", option_overrides[3].value);
     try std.testing.expectEqualStrings("vo", option_overrides[4].name);
     try std.testing.expectEqualStrings("libmpv", option_overrides[4].value);
+    try std.testing.expectEqualStrings("config", option_overrides[5].name);
+    try std.testing.expectEqualStrings("yes", option_overrides[5].value);
+    try std.testing.expectEqualStrings("input-default-bindings", option_overrides[6].name);
+    try std.testing.expectEqualStrings("yes", option_overrides[6].value);
 }
 
 test "mpv error codes map to the Zig error set" {

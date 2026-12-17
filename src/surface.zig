@@ -44,6 +44,7 @@ pub const Surface = struct {
         _ = gtk.Widget.signals.realize.connect(widget, *Surface, widgetRealize, self, .{});
         _ = gtk.Widget.signals.unrealize.connect(widget, *Surface, widgetUnrealize, self, .{});
         _ = gtk.GLArea.signals.render.connect(self.area, *Surface, areaRender, self, .{});
+        _ = gtk.GLArea.signals.resize.connect(self.area, *Surface, areaResize, self, .{});
         return self.area;
     }
 
@@ -130,6 +131,11 @@ pub const Surface = struct {
     fn widgetUnrealize(_: *gtk.Widget, self: *Surface) callconv(.c) void {
         self.render_pending.store(false, .release);
         self.freeRenderContext();
+    }
+
+    fn areaResize(_: *gtk.GLArea, _: c_int, _: c_int, self: *Surface) callconv(.c) void {
+        if (self.rc == null or self.shutting_down.load(.acquire)) return;
+        self.area.queueRender();
     }
 
     fn areaRender(_: *gtk.GLArea, _: *gdk.GLContext, self: *Surface) callconv(.c) c_int {
