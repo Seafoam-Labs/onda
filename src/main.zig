@@ -1,12 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 const std = @import("std");
 const gdk = @import("gdk4");
 const gtk = @import("gtk4");
 const pearl = @import("pearl");
 const app = @import("app.zig");
+const i18n = @import("i18n.zig");
 
 pub fn main(init: std.process.Init) void {
     gtk.init();
     pearl.init();
+    i18n.init(std.heap.c_allocator);
+    defer i18n.deinit();
     const display = gdk.Display.getDefault() orelse return;
     gtk.IconTheme.getForDisplay(display).addResourcePath("/org/libpearl/icons");
 
@@ -28,6 +33,7 @@ pub fn main(init: std.process.Init) void {
 
 test {
     _ = @import("cli.zig");
+    _ = @import("i18n.zig");
     _ = @import("input.zig");
     _ = @import("pending.zig");
     _ = @import("player.zig");

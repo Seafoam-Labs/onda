@@ -18,7 +18,7 @@ const GL_RGBA8: c_int = 0x8058;
 
 pub const ContextHandler = struct {
     context: ?*anyopaque = null,
-    callback: *const fn (context: ?*anyopaque, ready: bool) void,
+    callback: *const fn (context: ?*anyopaque, ready: bool, detail: []const u8) void,
 };
 
 pub const Surface = struct {
@@ -53,8 +53,14 @@ pub const Surface = struct {
         self.render_pending.store(false, .release);
     }
 
+    fn makeCurrent(self: *Surface) bool {
+        self.area.makeCurrent();
+        return self.area.getError() == null and self.area.getContext() != null;
+    }
+
     pub fn clearUpdateCallback(self: *Surface) void {
         const rc = self.rc orelse return;
+        if (!self.makeCurrent()) std.log.warn("clearing render update callback without current GL context", .{});
         mpv.mpv_render_context_set_update_callback(rc, null, null);
     }
 
@@ -67,6 +73,7 @@ pub const Surface = struct {
         self.has_frame = false;
         const rc = self.rc orelse return;
         self.rc = null;
+        if (!self.makeCurrent()) std.log.warn("freeing render context without current GL context", .{});
         mpv.mpv_render_context_free(rc);
     }
 
@@ -113,21 +120,22 @@ pub const Surface = struct {
         const code = mpv.mpv_render_context_create(&rc, handle, &params);
         if (code < 0) {
             std.log.err("mpv render context creation failed: {s}", .{player.errorString(code)});
-            self.notifyContext(false);
+            self.notifyContext(false, player.errorString(code));
             return;
         }
         const context = rc orelse {
-            self.notifyContext(false);
+            self.notifyContext(false, "mpv returned no render context");
             return;
         };
         self.rc = context;
         mpv.mpv_render_context_set_update_callback(context, updateCallback, @ptrCast(self));
-        self.notifyContext(true);
+        self.area.queueRender();
+        self.notifyContext(true, "");
     }
 
-    fn notifyContext(self: *Surface, ready: bool) void {
+    fn notifyContext(self: *Surface, ready: bool, detail: []const u8) void {
         if (self.context_handler) |handler| {
-            handler.callback(handler.context, ready);
+            handler.callback(handler.context, ready, detail);
         }
     }
 
@@ -137,7 +145,7 @@ pub const Surface = struct {
         if (self.area.getError()) |err| {
             const message = if (err.f_message) |m| std.mem.span(m) else "unknown";
             std.log.err("GtkGLArea context error: {s}", .{message});
-            self.notifyContext(false);
+            self.notifyContext(false, message);
             return;
         }
         self.createRenderContext();

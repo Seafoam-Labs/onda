@@ -208,7 +208,7 @@ pub const Player = struct {
 
         if (!drained_all) {
             if (!self.drain_pending.swap(true, .acq_rel)) {
-                glib.MainContext.invoke(null, drainIdle, @ptrCast(self));
+                _ = glib.idleAdd(drainIdle, @ptrCast(self));
             }
         }
     }

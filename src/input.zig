@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const gdk = @import("gdk4");
+const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const player = @import("player.zig");
 
@@ -138,6 +139,7 @@ pub fn keyName(out: []u8, keyval: c_uint, state: gdk.ModifierType) ?[]const u8 {
 
 const HeldKey = struct {
     keyval: c_uint,
+    keycode: c_uint,
     name_buf: [64]u8,
     name_len: usize,
 };
@@ -172,6 +174,8 @@ pub const Input = struct {
         click.as(gtk.GestureSingle).setButton(0);
         _ = gtk.GestureClick.signals.pressed.connect(click, *Input, onPointerPressed, self, .{});
         area_widget.addController(click.as(gtk.EventController));
+
+        _ = gobject.Object.signals.notify.connect(window, *Input, onWindowNotify, self, .{});
     }
 
     pub fn shutdown(self: *Input) void {
@@ -191,12 +195,29 @@ pub const Input = struct {
 
     fn onFocusLeave(_: *gtk.EventControllerFocus, self: *Input) callconv(.c) void {
         if (self.shutting_down) return;
+        self.releaseHeld();
+    }
+
+    fn onWindowNotify(window: *gtk.Window, pspec: *gobject.ParamSpec, self: *Input) callconv(.c) void {
+        if (self.shutting_down) return;
+        const name = std.mem.span(pspec.f_name orelse return);
+        if (!std.mem.eql(u8, name, "is-active")) return;
+        if (window.isActive() != 0) return;
+        self.releaseHeld();
+    }
+
+    fn releaseHeld(self: *Input) void {
         if (self.held.items.len == 0) return;
         self.held.clearRetainingCapacity();
         self.sendKeyCommand("keyup", "");
     }
 
-    fn onKeyPressed(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, state: gdk.ModifierType, self: *Input) callconv(.c) c_int {
+    fn matchesKey(held: HeldKey, keyval: c_uint, keycode: c_uint) bool {
+        if (keycode != 0 and held.keycode != 0) return held.keycode == keycode;
+        return held.keyval == keyval;
+    }
+
+    fn onKeyPressed(_: *gtk.EventControllerKey, keyval: c_uint, keycode: c_uint, state: gdk.ModifierType, self: *Input) callconv(.c) c_int {
         if (self.shutting_down) return 0;
         if (reservedAction(keyval, state)) |action| {
             self.handleReserved(action);
@@ -205,13 +226,14 @@ pub const Input = struct {
         if (self.area.as(gtk.Widget).hasFocus() == 0) return 0;
         if (isModifierKey(keyval)) return 1;
         for (self.held.items) |held| {
-            if (held.keyval == keyval) return 1;
+            if (matchesKey(held, keyval, keycode)) return 1;
         }
         var name_buf: [64]u8 = undefined;
         const name = keyName(&name_buf, keyval, state) orelse return 1;
         if (self.held.items.len >= 16) return 1;
         var held: HeldKey = undefined;
         held.keyval = keyval;
+        held.keycode = keycode;
         held.name_len = name.len;
         @memcpy(held.name_buf[0..name.len], name);
         self.held.append(self.allocator, held) catch return 1;
@@ -219,11 +241,11 @@ pub const Input = struct {
         return 1;
     }
 
-    fn onKeyReleased(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, _: gdk.ModifierType, self: *Input) callconv(.c) void {
+    fn onKeyReleased(_: *gtk.EventControllerKey, keyval: c_uint, keycode: c_uint, _: gdk.ModifierType, self: *Input) callconv(.c) void {
         if (self.shutting_down) return;
         var index: ?usize = null;
         for (self.held.items, 0..) |held, i| {
-            if (held.keyval == keyval) {
+            if (matchesKey(held, keyval, keycode)) {
                 index = i;
                 break;
             }
@@ -290,4 +312,12 @@ test "reserved keys are matched before forwarding" {
     try std.testing.expectEqual(ReservedAction.open, reservedAction(gdk.KEY_o, ctrl).?);
     try std.testing.expectEqual(ReservedAction.preferences, reservedAction(gdk.KEY_comma, ctrl).?);
     try std.testing.expect(reservedAction(gdk.KEY_q, .{}) == null);
+}
+
+test "held key matching follows keycode across modifier changes" {
+    var held: HeldKey = undefined;
+    held.keyval = gdk.KEY_1;
+    held.keycode = 10;
+    try std.testing.expect(Input.matchesKey(held, gdk.KEY_exclam, 10));
+    try std.testing.expect(!Input.matchesKey(held, gdk.KEY_1, 11));
 }

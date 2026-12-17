@@ -9,6 +9,7 @@ const gtk = @import("gtk4");
 const mpv = @import("mpv");
 const pearl = @import("pearl");
 const cli = @import("cli.zig");
+const i18n = @import("i18n.zig");
 const input = @import("input.zig");
 const pending = @import("pending.zig");
 const player = @import("player.zig");
@@ -22,6 +23,9 @@ pub const App = struct {
     surface: surface.Surface = undefined,
     input: input.Input = undefined,
     window: ?*gtk.Window = null,
+    overlay: ?*gtk.Overlay = null,
+    status_widget: ?*gtk.Widget = null,
+    status_detail: ?*gtk.Label = null,
     pending: pending.Pending = .{},
     ui_initialized: bool = false,
     shutting_down: bool = false,
@@ -107,7 +111,7 @@ pub const App = struct {
         }
 
         if (cli.wantsHelp(args)) {
-            command_line.printLiteral("Usage: onda [FILES...]\n\n  --help, -h     Show this help\n  --version      Show version\n");
+            command_line.printLiteral(i18n.tr("Usage: onda [FILES...]\n\n  --help, -h     Show this help\n  --version      Show version\n").ptr);
             return 0;
         }
 
@@ -123,7 +127,7 @@ pub const App = struct {
         defer parsed.deinit(self.allocator);
 
         for (parsed.unknown_options) |option| {
-            self.reportCliError(command_line, "onda: unknown option: {s}\n", .{option});
+            reportUnknownOption(command_line, option);
         }
         self.acceptFiles(parsed.files) catch |err| {
             std.log.err("failed to queue files: {s}", .{@errorName(err)});
@@ -153,6 +157,7 @@ pub const App = struct {
         window.setChild(overlay.as(gtk.Widget));
 
         self.window = window;
+        self.overlay = overlay;
         self.ui_initialized = true;
         window.present();
         window.setFocus(area.as(gtk.Widget));
@@ -172,19 +177,19 @@ pub const App = struct {
         bar_widget.setMarginBottom(16);
 
         const row = pearl.widgets.row(8);
-        const previous = pearl.widgets.iconButton("pearl-media-skip-backward-symbolic", "Previous");
+        const previous = pearl.widgets.iconButton("pearl-media-skip-backward-symbolic", i18n.tr("Previous").ptr);
         _ = gtk.Button.signals.clicked.connect(previous, *App, onPreviousClicked, self, .{});
         row.append(previous.as(gtk.Widget));
 
-        const play_pause = pearl.widgets.iconButton("pearl-media-playback-start-symbolic", "Play/Pause");
+        const play_pause = pearl.widgets.iconButton("pearl-media-playback-start-symbolic", i18n.tr("Play/Pause").ptr);
         _ = gtk.Button.signals.clicked.connect(play_pause, *App, onPlayPauseClicked, self, .{});
         row.append(play_pause.as(gtk.Widget));
 
-        const next = pearl.widgets.iconButton("pearl-media-skip-forward-symbolic", "Next");
+        const next = pearl.widgets.iconButton("pearl-media-skip-forward-symbolic", i18n.tr("Next").ptr);
         _ = gtk.Button.signals.clicked.connect(next, *App, onNextClicked, self, .{});
         row.append(next.as(gtk.Widget));
 
-        const stop = pearl.widgets.iconButton("pearl-media-playback-stop-symbolic", "Stop");
+        const stop = pearl.widgets.iconButton("pearl-media-playback-stop-symbolic", i18n.tr("Stop").ptr);
         _ = gtk.Button.signals.clicked.connect(stop, *App, onStopClicked, self, .{});
         row.append(stop.as(gtk.Widget));
 
@@ -218,10 +223,10 @@ pub const App = struct {
         };
     }
 
-    fn reportCliError(self: *App, command_line: *gio.ApplicationCommandLine, comptime format: []const u8, args: anytype) void {
-        const message = std.fmt.allocPrintSentinel(self.allocator, format, args, 0) catch return;
-        defer self.allocator.free(message);
-        command_line.printerrLiteral(message);
+    fn reportUnknownOption(command_line: *gio.ApplicationCommandLine, option: []const u8) void {
+        var buffer: [512]u8 = undefined;
+        const message = i18n.format(&buffer, "onda: unknown option: {option}\n", &.{.{ .name = "option", .value = option }}) catch return;
+        command_line.printerrLiteral(message.ptr);
     }
 
     fn onPlayerEvent(context: ?*anyopaque, owner: *player.Player, event: *const mpv.mpv_event) void {
@@ -267,10 +272,44 @@ pub const App = struct {
         if (fullscreen) window.fullscreen() else window.unfullscreen();
     }
 
-    fn onSurfaceContext(context: ?*anyopaque, ready: bool) void {
-        _ = ready;
+    fn onSurfaceContext(context: ?*anyopaque, ready: bool, detail: []const u8) void {
         const self: *App = @ptrCast(@alignCast(context orelse return));
         self.pending.release(self.allocator, self.pendingLoader());
+        if (ready) {
+            if (self.status_widget) |widget| widget.setVisible(0);
+        } else {
+            self.showContextFailure(detail);
+        }
+    }
+
+    fn showContextFailure(self: *App, detail: []const u8) void {
+        const overlay = self.overlay orelse return;
+        var buffer: [512]u8 = undefined;
+        const fallback = i18n.tr("The render context could not be created; audio playback continues.");
+        const detail_text = if (detail.len > 0)
+            i18n.format(&buffer, "Render context failed: {error}", &.{.{ .name = "error", .value = detail }}) catch fallback
+        else
+            fallback;
+
+        if (self.status_detail) |label| {
+            label.setText(detail_text.ptr);
+            if (self.status_widget) |widget| widget.setVisible(1);
+            return;
+        }
+
+        const title = pearl.widgets.label(i18n.tr("Video output unavailable").ptr, "pearl-card-title");
+        const detail_label = pearl.widgets.label(detail_text.ptr, "pearl-secondary");
+        const status = pearl.widgets.status(.failure, title, detail_label);
+        const status_widget = status.as(gtk.Widget);
+        status_widget.setHalign(.center);
+        status_widget.setValign(.center);
+        status_widget.setMarginStart(16);
+        status_widget.setMarginEnd(16);
+        status_widget.setMarginTop(16);
+        status_widget.setMarginBottom(16);
+        overlay.addOverlay(status_widget);
+        self.status_widget = status_widget;
+        self.status_detail = detail_label;
     }
 
     fn onPreviousClicked(_: *gtk.Button, self: *App) callconv(.c) void {

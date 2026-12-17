@@ -44,6 +44,7 @@ pub fn isAudioOnly(allocator: std.mem.Allocator, file: [:0]const u8) bool {
 pub const Pending = struct {
     files: std.ArrayList([:0]u8) = .empty,
     context_ready: bool = false,
+    exempt_loaded: bool = false,
 
     pub fn deinit(self: *Pending, allocator: std.mem.Allocator) void {
         for (self.files.items) |file| allocator.free(file);
@@ -53,9 +54,12 @@ pub const Pending = struct {
     pub fn accept(self: *Pending, allocator: std.mem.Allocator, files: []const [:0]const u8, loader: Loader) !void {
         var first = true;
         for (files) |file| {
-            if (self.context_ready or isAudioOnly(allocator, file)) {
+            if (self.context_ready) {
                 loader.callback(loader.context, file, first);
                 first = false;
+            } else if (self.files.items.len == 0 and isAudioOnly(allocator, file)) {
+                loader.callback(loader.context, file, !self.exempt_loaded);
+                self.exempt_loaded = true;
             } else {
                 const copy = try allocator.dupeSentinel(u8, file, 0);
                 self.files.append(allocator, copy) catch |err| {
@@ -69,13 +73,14 @@ pub const Pending = struct {
     pub fn release(self: *Pending, allocator: std.mem.Allocator, loader: Loader) void {
         if (self.context_ready) return;
         self.context_ready = true;
-        var first = true;
+        var replace = !self.exempt_loaded;
         for (self.files.items) |file| {
-            loader.callback(loader.context, file, first);
+            loader.callback(loader.context, file, replace);
             allocator.free(file);
-            first = false;
+            replace = false;
         }
         self.files.clearRetainingCapacity();
+        self.exempt_loaded = false;
     }
 };
 
@@ -129,20 +134,38 @@ test "pending queue exempts audio-only and releases FIFO" {
     var log: Recording = .{};
     const loader = log.loader();
 
-    const first_batch = [_][:0]const u8{ "movie.mp4", "song.mp3", "clip.mkv" };
+    const first_batch = [_][:0]const u8{ "song.mp3", "movie.mp4", "clip.mkv" };
     try queue.accept(allocator, &first_batch, loader);
     try std.testing.expectEqual(@as(usize, 1), log.len);
     try log.expect(0, "song.mp3", true);
 
     queue.release(allocator, loader);
     try std.testing.expectEqual(@as(usize, 3), log.len);
-    try log.expect(1, "movie.mp4", true);
+    try log.expect(1, "movie.mp4", false);
     try log.expect(2, "clip.mkv", false);
 
     const second_batch = [_][:0]const u8{"next.mkv"};
     try queue.accept(allocator, &second_batch, loader);
     try std.testing.expectEqual(@as(usize, 4), log.len);
     try log.expect(3, "next.mkv", true);
+}
+
+test "pending queue preserves FIFO when video precedes audio-only" {
+    const allocator = std.testing.allocator;
+    var queue: Pending = .{};
+    defer queue.deinit(allocator);
+    var log: Recording = .{};
+    const loader = log.loader();
+
+    const batch = [_][:0]const u8{ "movie.mp4", "song.mp3", "clip.mkv" };
+    try queue.accept(allocator, &batch, loader);
+    try std.testing.expectEqual(@as(usize, 0), log.len);
+
+    queue.release(allocator, loader);
+    try std.testing.expectEqual(@as(usize, 3), log.len);
+    try log.expect(0, "movie.mp4", true);
+    try log.expect(1, "song.mp3", false);
+    try log.expect(2, "clip.mkv", false);
 }
 
 test "pending queue loads directly once context is ready" {

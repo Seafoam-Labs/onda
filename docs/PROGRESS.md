@@ -5,6 +5,47 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 1 review fixes and localization, December 17, 2026
+
+Applied fixes for the pre-merge review findings:
+
+- `Pending`: preserve FIFO and CLI playlist semantics with audio-only exemption.
+  An audio-only file is loaded immediately only when no earlier file is queued;
+  queued files append after an exempt load, and when a video precedes an
+  audio-only file both stay queued in order. Added mixed-order test.
+- `Player.drain`: re-arm with `glib.idleAdd` instead of `g_main_context_invoke`;
+  the latter calls directly when the main thread owns the default context,
+  defeating the bounded-drain return. Wakeup callback still uses invoke.
+- `Surface`: make the GLArea context current before render API cleanup
+  (`set_update_callback`/`render_context_free`) in unrealize and teardown,
+  queue an initial render after context creation, and log if current context
+  cannot be established.
+- `Surface`/`App`: context-creation failure now passes its error detail to
+  `App`, which shows a Pearl `status(.failure, ...)` overlay with translated
+  title/detail (hidden if a later context creation succeeds).
+- `Input`: held keys store/match hardware `keycode` (with keyval fallback), so
+  modifier changes between press/release do not strand `keyup`; send release-all
+  on toplevel `is-active` loss as well as area focus leave. Added keycode test.
+- Localization: added `src/i18n.zig` using the installed libpearl-i18n module
+  (`pearl_i18n`: `catalog`, `locale`, `format`) wired in `build.zig`; loads
+  `onda.mo` from user/XDG data dirs in locale preference order and falls back
+  to English source strings. Routed CLI help, unknown-option error, control-bar
+  tooltips, and context-failure status strings through `i18n.tr`/`i18n.format`.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **17/17** (including i18n fallback/format and mixed
+  pending-order/keycode tests).
+- Runtime: video/audio playback + `q`/`Ctrl+Q`/window close/SIGTERM exit 0;
+  `SPACE` forwarded and mpv `pause` set to 1; no GL-current warnings.
+- Context failure UI simulated with a temporary patch (removed): app stayed
+  alive and exited cleanly on window close.
+- Localization verified with a temporary pt_BR `.mo` in a temporary
+  `XDG_DATA_DIRS`: `--help` and unknown-option message rendered translated;
+  catalog removed afterwards. English fallback printed original text.
+- Packaging remains deferred by maintainer decision.
+
 ## Phase 1 batch 6: Audio-only pre-realize exemption, December 17, 2026
 
 Implemented the §10.3 load gate in a new display-free module and wired it into `App`:

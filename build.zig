@@ -49,6 +49,13 @@ pub fn build(b: *std.Build) void {
     pearl_module.linkSystemLibrary("gtk4", .{ .use_pkg_config = .yes });
     pearl_module.linkSystemLibrary("pearl-1", .{});
 
+    const i18n_module = b.createModule(.{
+        .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ libpearl_prefix, "i18n/src/root.zig" }) },
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+
     const root_module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
@@ -56,6 +63,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     root_module.addImport("pearl", pearl_module);
+    root_module.addImport("pearl_i18n", i18n_module);
     for ([_][]const u8{ "gtk4", "gdk4", "gio2", "glib2", "gobject2", "gdkwayland4", "gdkx114", "glibunix2" }) |name| {
         root_module.addImport(name, gobject_dep.module(name));
     }
