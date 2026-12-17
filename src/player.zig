@@ -295,7 +295,7 @@ pub const Player = struct {
         const self: *Player = @ptrCast(@alignCast(data orelse return));
         if (self.shutting_down.load(.acquire)) return;
         if (!self.drain_pending.swap(true, .acq_rel)) {
-            glib.MainContext.invoke(null, drainIdle, @ptrCast(self));
+            _ = glib.idleAdd(drainIdle, @ptrCast(self));
         }
     }
 

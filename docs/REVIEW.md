@@ -67,6 +67,19 @@ override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 - Sections updated: §6.4, §6.6, §9.1, §9.5, §13; diagram L node update
 - Probes updated: 3 note, 5, 8, 12 resolved; hwdec evidence in progress log
 
+## Phase 2 GLib scheduling amendment — accepted December 17, 2026
+
+- Reviewer: project maintainer
+- Change: replace `g_main_context_invoke` with `g_idle_add` for mpv wakeup,
+  drain re-arm, and render-update scheduling. `g_main_context_invoke` can call
+  inline on the calling mpv thread or acquire the default main context before
+  `g_application_run` owns it, causing a startup race and violating the
+  main-thread-only rule; `g_idle_add` always attaches an idle source. Document
+  explicit source removal with `g_source_remove_by_user_data`.
+- Sections updated: §8.1–§8.4
+- Diagram: unchanged (`coalesced wakeup, bounded drain` and render/update
+  callback edges already generic)
+
 ## Adding entries
 
 Record each deliberate specification or architecture change with the reviewer,

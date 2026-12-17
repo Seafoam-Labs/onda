@@ -5,6 +5,30 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 2 batch 3: Seekbar state machine, December 17, 2026
+
+- Added `src/seekbar.zig` (display-free pure state machine for §9.2):
+  - Enables only when duration is known/finite/positive and `seekable` is true; disables/cancels drags otherwise.
+  - Throttles observed `time-pos` display updates to 100 ms with `tick(now_ms)` for pending flush; publishes enable/duration/EOF changes immediately.
+  - Drag latch: `beginDrag`/`dragTo` suppress observed time updates and update display fraction/time immediately; `endDrag` returns the release fraction for `seek <percent> absolute-percent`.
+  - Tracks `eof_reached` without disabling seeking; exposes `view()` and `timeForFraction()` for the batch 4 seekbar/viewfinder UI.
+- Added unit tests for enable rules, throttling/tick, drag latch/release, disable-while-dragging, and EOF.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **28/28**.
+
+Follow-up startup race fix: `Player.wakeupCallback` and `Surface.updateCallback`
+now schedule with `glib.idleAdd` instead of `g_main_context_invoke`.
+`g_main_context_invoke` could acquire the default context and run directly on
+the mpv thread before `g_application_run` owned it, producing
+`g_application_run() cannot acquire the default main context because it is
+already acquired by another thread!` (reproduced 12/80 `--help` runs before
+fix; 0/80 after; `zig build run` starts and exits cleanly). Spec §8.1–§8.4
+updated to require `g_idle_add` and record the ownership rationale (see
+`docs/REVIEW.md`).
+
 ## Phase 2 batch 2: State cache and event wiring, December 17, 2026
 
 - Added `src/state.zig`: display-free read-only cache/reducer with Phase 2

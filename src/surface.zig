@@ -205,7 +205,7 @@ pub const Surface = struct {
         const self: *Surface = @ptrCast(@alignCast(data orelse return));
         if (self.shutting_down.load(.acquire)) return;
         if (!self.render_pending.swap(true, .acq_rel)) {
-            glib.MainContext.invoke(null, renderIdle, @ptrCast(self));
+            _ = glib.idleAdd(renderIdle, @ptrCast(self));
         }
     }
 
