@@ -386,6 +386,9 @@ On `GtkGLArea::render` (main thread, GTK GL context current):
    renders into its **own FBO, not 0**. Do not assume 0.
 4. Viewport in **physical pixels**: `w = allocation.width * scale_factor`,
    `h = allocation.height * scale_factor` (`gtk_widget_get_scale_factor`).
+   `gtk_widget_get_scale_factor` returns the next-larger integer (2 on the
+   1.300781-scale test output); GTK's GLArea FBO/resize uses that same integer
+   multiplier, not `gdk.Surface.getScale` (1.3).
 5. `mpv_render_context_render(rc, params[])` with:
    - `MPV_RENDER_PARAM_OPENGL_FBO=3` → `mpv_opengl_fbo{ .fbo=fbo, .w=w, .h=h,
      .internal_format=GL_RGBA8 (or queried) }`.
@@ -408,12 +411,18 @@ On `GtkGLArea::render` (main thread, GTK GL context current):
   load pending files anyway (audio plays), show `status(.failure)` for video,
   log the error. No crash, no stranded pending file.
 - Fractional scaling / monitor move: scale factor changes → recompute viewport;
-  GTK may unrealize/realize → §6.5 must survive mid-playback. **[PROBE]** Phase 1
-  fractional-scale setup + pass definition.
-- hwdec: upstream default `no`. Phase 1 temporarily sets `hwdec=auto-safe` (via
-  option/config) to verify interop on each GPU; criterion is **conditional** on
-  GPU/codec support (§12). NVIDIA nvdec + render API may not interop — accept
-  fallback, document.
+  GTK may unrealize/realize → §6.5 must survive mid-playback. Test setup:
+  local DP-2 at scale 1.0 and HDMI-A-1 at fractional scale 1.300781; move the
+  window between outputs mid-playback and check the viewport matches
+  allocation × GTK scale factor (1409×811 → scale factor 2 → 2818×1622), the
+  frame keeps its aspect without crashing, and mouse coordinates (Phase 2)
+  map into VO-space physical pixels.
+- hwdec: upstream default `no`. Phase 1 verified `hwdec=auto-safe` via user
+  config on the local NVIDIA RTX 4070 SUPER / Wayland / GLES 3.2 setup:
+  `hwdec-current=nvdec`, mpv logged `Using hardware decoding (nvdec)` and
+  `VO: [libmpv] ... cuda[nv12]`, and frames rendered. Criterion remains
+  **conditional** on GPU/codec support (§12); fallback to software is accepted
+  where interop is unavailable.
 
 ---
 
@@ -549,9 +558,11 @@ The binding stays mpv's; the window action is onda's projection.
   **custom `GtkScale` seekbar** (NOT `widgets.slider`, which is fixed 0–100 step 1
   with a title label — unsuitable for a seekbar), time labels, track menus
   (`menuItem`/popover), playlist toggle, open button.
-- **[PROBE]** overlay style tokens don't exist in libpearl yet. Fallback: onda-local
-  CSS at APPLICATION priority (≥602, above libpearl component 601). Adopt libpearl
-  overlay tokens when shipped. Phase 3.
+- libpearl 0.1.1 has no overlay style tokens (`theme/style.zig` Tokens covers
+  component radii/borders/padding/shadow/motion only). Fallback: onda-local CSS
+  at an explicit provider priority above libpearl's component provider 601
+  (note `GTK_STYLE_PROVIDER_PRIORITY_APPLICATION` is 600, below 601). Adopt
+  libpearl overlay tokens when shipped. Phase 3.
 
 ### 9.2 Seekbar state machine
 
@@ -596,9 +607,9 @@ The binding stays mpv's; the window action is onda's projection.
   `Style.deinit()`. Default scope `"pearl-dark"`, palette `theme.dark`.
 - Switch via `Style.setPalette("pearl-light", theme.light)` / dark.
 - `appearance.Snapshot` (read-only) carries `variant: selection.Variant{dark,light}`,
-  `palette`, `style_tokens`, `revision`. **[PROBE]** how a standalone app obtains
-  the committed Snapshot outside the Pearl shell (`selection`/`wire` API); fallback
-  to GTK prefer-dark or default dark. Phase 1/3.
+  `palette`, `style_tokens`, `revision`. libpearl 0.1.1 exports the `Snapshot`
+  type but no committed-appearance accessor in the facade; use the fallback:
+  libpearl default dark via `Style`, or GTK prefer-dark. Phase 3.
 
 ### 9.6 Window sizing & fullscreen
 
@@ -779,19 +790,14 @@ Render/GL lifecycle and hwdec are manual Phase 1 gates (no headless GL assumptio
 
 ## 13. Open verification tasks ([PROBE] consolidated)
 
-1. Renderer used by vo=libmpv on mpv 0.42 (gpu vs gpu-next); pin if needed.
-2. `epoxy_eglGetProcAddress` resolves every mpv-required proc; fallback if not.
+Resolved probes are recorded with evidence in `docs/PROBES.md`; numbering is
+retained.
+
 3. `mouse` command `mode` choices; VO-space coordinate mapping under fractional scale.
-4. GL API forcing (`gtk_gl_area_set_allowed_apis`) — desktop GL vs GLES requirement.
-5. Appearance Snapshot acquisition outside Pearl shell (`selection`/`wire`); fallback.
-6. zig-gobject `Application` flags field for HANDLES_COMMAND_LINE; backend
-   display-getter module/extern wiring.
-7. `mpv_request_log_messages` min level string.
-8. Overlay style tokens from libpearl (else onda-local CSS fallback).
+   (`mode` values verified; coordinate mapping deferred to Phase 2 mouse forwarding.)
 9. MPRIS D-Bus binding (Phase 5) — no new thread zone.
 10. Settings storage convention (Phase 5).
 11. Initial window-size cap + small-window layout metrics.
-12. Fractional-scale test setup + pass definition.
 
 ---
 

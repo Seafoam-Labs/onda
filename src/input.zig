@@ -146,6 +146,7 @@ pub const Input = struct {
     allocator: std.mem.Allocator,
     player: *player.Player,
     area: *gtk.GLArea,
+    shutting_down: bool = false,
     held: std.ArrayList(HeldKey) = .empty,
 
     pub fn init(self: *Input, allocator: std.mem.Allocator, owner: *player.Player, window: *gtk.Window, area: *gtk.GLArea) void {
@@ -173,21 +174,30 @@ pub const Input = struct {
         area_widget.addController(click.as(gtk.EventController));
     }
 
+    pub fn shutdown(self: *Input) void {
+        self.shutting_down = true;
+        self.held.clearRetainingCapacity();
+    }
+
     pub fn deinit(self: *Input) void {
+        self.shutdown();
         self.held.deinit(self.allocator);
     }
 
     fn onPointerPressed(_: *gtk.GestureClick, _: c_int, _: f64, _: f64, self: *Input) callconv(.c) void {
+        if (self.shutting_down) return;
         _ = self.area.as(gtk.Widget).grabFocus();
     }
 
     fn onFocusLeave(_: *gtk.EventControllerFocus, self: *Input) callconv(.c) void {
+        if (self.shutting_down) return;
         if (self.held.items.len == 0) return;
         self.held.clearRetainingCapacity();
         self.sendKeyCommand("keyup", "");
     }
 
     fn onKeyPressed(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, state: gdk.ModifierType, self: *Input) callconv(.c) c_int {
+        if (self.shutting_down) return 0;
         if (reservedAction(keyval, state)) |action| {
             self.handleReserved(action);
             return 1;
@@ -210,6 +220,7 @@ pub const Input = struct {
     }
 
     fn onKeyReleased(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, _: gdk.ModifierType, self: *Input) callconv(.c) void {
+        if (self.shutting_down) return;
         var index: ?usize = null;
         for (self.held.items, 0..) |held, i| {
             if (held.keyval == keyval) {

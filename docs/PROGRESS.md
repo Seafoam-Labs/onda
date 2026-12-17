@@ -5,6 +5,55 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 1 batch 5: Teardown and probe wrap-up, December 17, 2026
+
+Implemented the §10.4 teardown sequence and wired all triggers:
+
+- `Player`: split into `beginShutdown`, `clearWakeupCallback`,
+  `invalidateIdles` (`glib.Source.removeByUserData`), and `terminate`;
+  `deinit` composes them. `Surface` similarly exposes `beginShutdown`,
+  `clearUpdateCallback`, `invalidateIdles`, `releaseRenderContext`, and
+  `deinit`; unrealize clears the update callback and removes pending render
+  idles before freeing the render context (§6.5, §8.4).
+- `App`: added `beginTeardown` (stops input, sets player/surface shutting-down
+  flags), `requestShutdown` for window close/`MPV_EVENT_SHUTDOWN`/SIGTERM
+  (`glibunix2` signal source), and ordered teardown in `deinit`: clear mpv
+  wakeup callback → clear render update callback → remove drain/render idles →
+  free render context → `mpv_terminate_destroy` → destroy window/input, free
+  pending, `Style.deinit`, unref GApplication. Window close-request is
+  cancelled so GTK's window destruction happens at the end of the ordered
+  sequence; a destroy handler clears the window pointer.
+- `Input`: `shutdown` flag/stop; callbacks ignore events after teardown starts.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass (11/11).
+- Runtime trigger checks with `/tmp/opencode/onda-long.mp4` (active playback):
+  window close (`wlrctl toplevel close`), `q`, `Ctrl+Q`, and SIGTERM all
+  exited with status 0. Temporary instrumentation (removed) confirmed the
+  exact order: begin → clear wakeup → clear update callback → invalidate
+  idles → free render context → terminate mpv → destroy window →
+  Style/GApplication release, for SIGTERM, window close, and `q`.
+- `--version`, `--help`, and unknown-option startup still behave as before.
+- hwdec criterion: with `MPV_HOME=/tmp/opencode/mpv-hwdec` containing
+  `hwdec=auto-safe`, log showed `Using hardware decoding (nvdec)`,
+  `VO: [libmpv] 320x240 cuda[nv12]`, and temporary property probe reported
+  `hwdec-current=nvdec`; without it, `hwdec-current=no`. (RTX 4070 SUPER,
+  Wayland/GLES 3.2; no fallback needed here.)
+- Fractional-scale check: moved an actively playing window from DP-2
+  (scale 1.0) to HDMI-A-1 (scale 1.300781) with `aqueousctl window move`.
+  Allocation 1409×811, `gtk_widget_get_scale_factor()=2`,
+  `gdk.Surface.getScale()=1.3`, GtkGLArea resize/GL viewport 2818×1622 =
+  allocation × integer scale factor; frames re-rendered and `q` exited 0.
+- Probe wrap-up: ledger updated (5, 8, 12 resolved; 3 note); spec §6.4, §6.6,
+  §9.1, §9.5, §13 amended and recorded in `docs/REVIEW.md`; diagram L node
+  updated. §9.1 priority conflict reported: GTK APPLICATION priority is 600,
+  below libpearl's component provider 601.
+
+Deferred, not in this batch: §10.3 audio-only pre-realize exemption and mouse/
+wheel forwarding (probe 3 coordinate mapping, Phase 2).
+
 ## Phase 1 batch 4: Input and window behavior, December 17, 2026
 
 Added `src/input.zig` and wired it into `App`:

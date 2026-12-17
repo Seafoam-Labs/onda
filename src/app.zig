@@ -4,6 +4,7 @@ const std = @import("std");
 const gdk = @import("gdk4");
 const gio = @import("gio2");
 const glib = @import("glib2");
+const glibunix = @import("glibunix2");
 const gtk = @import("gtk4");
 const mpv = @import("mpv");
 const pearl = @import("pearl");
@@ -22,6 +23,9 @@ pub const App = struct {
     window: ?*gtk.Window = null,
     pending: std.ArrayList([:0]u8) = .empty,
     context_ready: bool = false,
+    ui_initialized: bool = false,
+    shutting_down: bool = false,
+    signal_source_id: c_uint = 0,
 
     pub fn init(self: *App, display: *gdk.Display) player.InitError!void {
         self.* = .{
@@ -43,6 +47,7 @@ pub const App = struct {
         try self.player.observeProperty(1, "fullscreen", mpv.MPV_FORMAT_FLAG);
         _ = gio.Application.signals.activate.connect(self.gtk_app.as(gio.Application), *App, onActivate, self, .{});
         _ = gio.Application.signals.command_line.connect(self.gtk_app.as(gio.Application), *App, onCommandLine, self, .{});
+        self.signal_source_id = glibunix.signalAdd(@intCast(@backingInt(std.posix.SIG.TERM)), onSigterm, @ptrCast(self));
     }
 
     pub fn run(self: *App, argc: c_int, argv: [*][*:0]u8) c_int {
@@ -50,15 +55,40 @@ pub const App = struct {
     }
 
     pub fn deinit(self: *App) void {
-        if (self.window != null) {
-            self.input.deinit();
-            self.surface.deinit();
+        self.beginTeardown();
+
+        self.player.clearWakeupCallback();
+        if (self.ui_initialized) self.surface.clearUpdateCallback();
+        self.player.invalidateIdles();
+        if (self.ui_initialized) self.surface.deinit();
+        self.player.terminate();
+
+        if (self.signal_source_id != 0) {
+            _ = glib.Source.remove(self.signal_source_id);
+            self.signal_source_id = 0;
         }
-        self.player.deinit();
+        if (self.ui_initialized) self.input.deinit();
+        if (self.window) |window| window.destroy();
+        self.window = null;
         for (self.pending.items) |file| self.allocator.free(file);
         self.pending.deinit(self.allocator);
         self.style.deinit();
         self.gtk_app.unref();
+    }
+
+    fn beginTeardown(self: *App) void {
+        if (self.shutting_down) return;
+        self.shutting_down = true;
+        if (self.ui_initialized) {
+            self.input.shutdown();
+            self.surface.beginShutdown();
+        }
+        self.player.beginShutdown();
+    }
+
+    fn requestShutdown(self: *App) void {
+        self.beginTeardown();
+        self.gtk_app.as(gio.Application).quit();
     }
 
     fn onActivate(_: *gio.Application, self: *App) callconv(.c) void {
@@ -113,6 +143,8 @@ pub const App = struct {
         window.setTitle("onda");
         window.setDefaultSize(800, 450);
         self.style.apply(window.as(gtk.Widget));
+        _ = gtk.Widget.signals.destroy.connect(window.as(gtk.Widget), *App, onWindowDestroy, self, .{});
+        _ = gtk.Window.signals.close_request.connect(window, *App, onCloseRequest, self, .{});
 
         const overlay = gtk.Overlay.new();
         const area = self.surface.init(&self.player, .{ .context = self, .callback = onSurfaceContext });
@@ -122,6 +154,7 @@ pub const App = struct {
         window.setChild(overlay.as(gtk.Widget));
 
         self.window = window;
+        self.ui_initialized = true;
         window.present();
         window.setFocus(area.as(gtk.Widget));
         _ = area.as(gtk.Widget).grabFocus();
@@ -209,6 +242,11 @@ pub const App = struct {
         _ = owner;
         const self: *App = @ptrCast(@alignCast(context orelse return));
         const id: c_int = @intCast(event.*.event_id);
+        if (id == mpv.MPV_EVENT_SHUTDOWN) {
+            self.requestShutdown();
+            return;
+        }
+        if (self.shutting_down) return;
         if (id == mpv.MPV_EVENT_PROPERTY_CHANGE) {
             const prop: *const mpv.mpv_event_property = @ptrCast(@alignCast(event.*.data orelse return));
             if (prop.name == null) return;
@@ -220,9 +258,22 @@ pub const App = struct {
                 const value: *const c_int = @ptrCast(@alignCast(prop.data.?));
                 self.applyFullscreen(value.* != 0);
             }
-        } else if (id == mpv.MPV_EVENT_SHUTDOWN) {
-            self.gtk_app.as(gio.Application).quit();
         }
+    }
+
+    fn onCloseRequest(_: *gtk.Window, self: *App) callconv(.c) c_int {
+        self.requestShutdown();
+        return 1;
+    }
+
+    fn onWindowDestroy(_: *gtk.Widget, self: *App) callconv(.c) void {
+        self.window = null;
+    }
+
+    fn onSigterm(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *App = @ptrCast(@alignCast(data orelse return 0));
+        self.requestShutdown();
+        return @intFromBool(glib.SOURCE_CONTINUE);
     }
 
     fn applyFullscreen(self: *App, fullscreen: bool) void {

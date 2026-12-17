@@ -56,6 +56,17 @@ override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 - Sections updated: §2, §5.1, §5.7, §6.1–§6.3, §10.1, §11.2, §14
 - Diagram: unchanged
 
+## Phase 1 probe wrap-up and teardown findings — accepted December 17, 2026
+
+- Reviewer: project maintainer
+- Change: record resolved probes and evidence (appearance Snapshot fallback,
+  no libpearl overlay tokens and provider-priority conflict, fractional-scale
+  viewport verification, hwdec nvdec interop); prune resolved probes from §13
+  while retaining numbering. Note `GTK_STYLE_PROVIDER_PRIORITY_APPLICATION` is
+  600, below libpearl's component provider 601.
+- Sections updated: §6.4, §6.6, §9.1, §9.5, §13; diagram L node update
+- Probes updated: 3 note, 5, 8, 12 resolved; hwdec evidence in progress log
+
 ## Adding entries
 
 Record each deliberate specification or architecture change with the reviewer,

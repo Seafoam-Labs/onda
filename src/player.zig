@@ -126,13 +126,31 @@ pub const Player = struct {
         try check(mpv.mpv_request_log_messages(handle, "warn"));
     }
 
-    pub fn deinit(self: *Player) void {
+    pub fn beginShutdown(self: *Player) void {
         self.shutting_down.store(true, .release);
+    }
+
+    pub fn clearWakeupCallback(self: *Player) void {
+        const handle = self.handle orelse return;
+        mpv.mpv_set_wakeup_callback(handle, null, null);
+    }
+
+    pub fn invalidateIdles(self: *Player) void {
+        self.drain_pending.store(false, .release);
+        _ = glib.Source.removeByUserData(@ptrCast(self));
+    }
+
+    pub fn terminate(self: *Player) void {
         const handle = self.handle orelse return;
         self.handle = null;
-        self.drain_pending.store(false, .release);
-        mpv.mpv_set_wakeup_callback(handle, null, null);
         mpv.mpv_terminate_destroy(handle);
+    }
+
+    pub fn deinit(self: *Player) void {
+        self.beginShutdown();
+        self.clearWakeupCallback();
+        self.invalidateIdles();
+        self.terminate();
     }
 
     pub fn observeProperty(self: *Player, reply_userdata: u64, name: [:0]const u8, format: c_int) MpvError!void {

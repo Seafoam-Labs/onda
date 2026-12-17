@@ -48,18 +48,33 @@ pub const Surface = struct {
         return self.area;
     }
 
-    pub fn deinit(self: *Surface) void {
+    pub fn beginShutdown(self: *Surface) void {
         self.shutting_down.store(true, .release);
         self.render_pending.store(false, .release);
-        self.freeRenderContext();
     }
 
-    fn freeRenderContext(self: *Surface) void {
-        self.has_frame = false;
+    pub fn clearUpdateCallback(self: *Surface) void {
         const rc = self.rc orelse return;
         mpv.mpv_render_context_set_update_callback(rc, null, null);
+    }
+
+    pub fn invalidateIdles(self: *Surface) void {
+        self.render_pending.store(false, .release);
+        _ = glib.Source.removeByUserData(@ptrCast(self));
+    }
+
+    pub fn releaseRenderContext(self: *Surface) void {
+        self.has_frame = false;
+        const rc = self.rc orelse return;
         self.rc = null;
         mpv.mpv_render_context_free(rc);
+    }
+
+    pub fn deinit(self: *Surface) void {
+        self.beginShutdown();
+        self.clearUpdateCallback();
+        self.invalidateIdles();
+        self.releaseRenderContext();
     }
 
     fn createRenderContext(self: *Surface) void {
@@ -129,8 +144,9 @@ pub const Surface = struct {
     }
 
     fn widgetUnrealize(_: *gtk.Widget, self: *Surface) callconv(.c) void {
-        self.render_pending.store(false, .release);
-        self.freeRenderContext();
+        self.clearUpdateCallback();
+        self.invalidateIdles();
+        self.releaseRenderContext();
     }
 
     fn areaResize(_: *gtk.GLArea, _: c_int, _: c_int, self: *Surface) callconv(.c) void {
