@@ -80,6 +80,19 @@ override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 - Diagram: unchanged (`coalesced wakeup, bounded drain` and render/update
   callback edges already generic)
 
+## Phase 2 ontop ceiling amendment — accepted December 17, 2026
+
+- Reviewer: project maintainer
+- Change: drop the X11-specific `ontop` bridge and make `ontop` an accepted
+  no-op ceiling on all backends. GTK4 removed keep-above; Pearl/Devario target
+  Wayland, and onda adds no backend-specific X11/EWMH path (X11 compatibility
+  otherwise remains intact). Remove the `ontop` observer/bridge entry from the
+  contract and delete the X11 helper/link.
+- Sections updated: §5.3, §7.5, §7.6; also pruned resolved probe 3
+  (`mouse` mode/coordinate mapping, evidence in `docs/PROBES.md`) from the §13
+  open-task list while retaining numbering
+- Diagram: updated property-bridge edge (ontop listed as ceiling)
+
 ## Adding entries
 
 Record each deliberate specification or architecture change with the reviewer,

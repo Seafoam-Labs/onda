@@ -25,6 +25,9 @@ pub const property_specs = [_]PropertySpec{
     .{ .id = 11, .name = "filename", .format = mpv.MPV_FORMAT_STRING },
     .{ .id = 12, .name = "path", .format = mpv.MPV_FORMAT_STRING },
     .{ .id = 13, .name = "media-title", .format = mpv.MPV_FORMAT_STRING },
+    .{ .id = 14, .name = "window-scale", .format = mpv.MPV_FORMAT_DOUBLE },
+    .{ .id = 15, .name = "window-minimized", .format = mpv.MPV_FORMAT_FLAG },
+    .{ .id = 16, .name = "window-maximized", .format = mpv.MPV_FORMAT_FLAG },
 };
 
 pub fn observeAll(player_ref: *player.Player) player.MpvError!void {
@@ -44,6 +47,9 @@ pub const State = struct {
     mute: bool = false,
     speed: ?f64 = null,
     fullscreen: bool = false,
+    window_scale: ?f64 = null,
+    window_minimized: bool = false,
+    window_maximized: bool = false,
     loading: bool = false,
     seeking: bool = false,
     filename: ?[:0]u8 = null,
@@ -68,6 +74,9 @@ pub const State = struct {
         if (player_ref.getPropertyFlag("mute") catch null) |value| self.mute = value;
         if (player_ref.getPropertyDouble("speed") catch null) |value| self.speed = value;
         if (player_ref.getPropertyFlag("fullscreen") catch null) |value| self.fullscreen = value;
+        if (player_ref.getPropertyDouble("window-scale") catch null) |value| self.window_scale = value;
+        if (player_ref.getPropertyFlag("window-minimized") catch null) |value| self.window_minimized = value;
+        if (player_ref.getPropertyFlag("window-maximized") catch null) |value| self.window_maximized = value;
         seedString(allocator, &self.filename, player_ref, "filename");
         seedString(allocator, &self.path, player_ref, "path");
         seedString(allocator, &self.media_title, player_ref, "media-title");
@@ -133,6 +142,12 @@ pub const State = struct {
             applyDouble(&self.speed, change, mpv.MPV_FORMAT_DOUBLE);
         } else if (std.mem.eql(u8, change.name, "fullscreen")) {
             applyFlag(&self.fullscreen, change, mpv.MPV_FORMAT_FLAG);
+        } else if (std.mem.eql(u8, change.name, "window-scale")) {
+            applyDouble(&self.window_scale, change, mpv.MPV_FORMAT_DOUBLE);
+        } else if (std.mem.eql(u8, change.name, "window-minimized")) {
+            applyFlag(&self.window_minimized, change, mpv.MPV_FORMAT_FLAG);
+        } else if (std.mem.eql(u8, change.name, "window-maximized")) {
+            applyFlag(&self.window_maximized, change, mpv.MPV_FORMAT_FLAG);
         } else if (std.mem.eql(u8, change.name, "filename")) {
             try applyString(allocator, &self.filename, change, mpv.MPV_FORMAT_STRING);
         } else if (std.mem.eql(u8, change.name, "path")) {
@@ -197,11 +212,13 @@ fn testChange(name: []const u8, format: c_int, data: ?*const anyopaque) events.P
 }
 
 test "property observer descriptors cover phase 2 properties" {
-    try std.testing.expectEqual(@as(usize, 13), property_specs.len);
+    try std.testing.expectEqual(@as(usize, 16), property_specs.len);
     try std.testing.expectEqualStrings("time-pos", property_specs[1].name);
     try std.testing.expectEqual(mpv.MPV_FORMAT_DOUBLE, property_specs[1].format);
     try std.testing.expectEqualStrings("media-title", property_specs[12].name);
     try std.testing.expectEqual(mpv.MPV_FORMAT_STRING, property_specs[12].format);
+    try std.testing.expectEqualStrings("window-scale", property_specs[13].name);
+    try std.testing.expectEqual(mpv.MPV_FORMAT_DOUBLE, property_specs[13].format);
 }
 
 test "property reducers update cache and clear unavailable values" {
@@ -237,6 +254,18 @@ test "property reducers update cache and clear unavailable values" {
     try std.testing.expect(state.mute);
     try state.applyProperty(allocator, testChange("mute", mpv.MPV_FORMAT_DOUBLE, &number));
     try std.testing.expect(state.mute);
+
+    var scale: f64 = 1.5;
+    try state.applyProperty(allocator, testChange("window-scale", mpv.MPV_FORMAT_DOUBLE, &scale));
+    try std.testing.expectEqual(@as(?f64, 1.5), state.window_scale);
+    var flag_min: c_int = 1;
+    try state.applyProperty(allocator, testChange("window-minimized", mpv.MPV_FORMAT_FLAG, &flag_min));
+    try std.testing.expect(state.window_minimized);
+    var flag_max: c_int = 1;
+    try state.applyProperty(allocator, testChange("window-maximized", mpv.MPV_FORMAT_FLAG, &flag_max));
+    try std.testing.expect(state.window_maximized);
+    try state.applyProperty(allocator, testChange("window-scale", mpv.MPV_FORMAT_NONE, null));
+    try std.testing.expect(state.window_scale == null);
 }
 
 test "event reducers track loading, seeking and EOF" {

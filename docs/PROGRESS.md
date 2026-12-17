@@ -5,6 +5,65 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 2 batch 5: Mouse/wheel forwarding and window bridges, December 17, 2026
+
+- Input forwarding (`src/input.zig`):
+  - GLArea `GtkEventControllerMotion` forwards `mouse <x> <y>` in VO-space
+    physical pixels using the same GTK integer scale factor as the render
+    viewport; duplicate coordinates are suppressed.
+  - `GtkGestureClick` forwards raw button down/up via `keydown`/`keyup MBTN_*`
+    after `mouse <x> <y>` (focus is grabbed on press); GDK double-click events
+    are not forwarded and mpv synthesizes `MBTN_*_DBL` from consecutive downs.
+    GDK button numbers map to mpv `MBTN_*` names including back/forward and
+    extra buttons; modifiers are preserved.
+  - `GtkEventControllerScroll` forwards `keypress WHEEL_UP|DOWN|LEFT|RIGHT
+    <scale>` with modifiers; wheel-unit detents pass through 1:1 and
+    surface-unit touchpad deltas are normalized by `/10` (clamped to 1, matching
+    mpv's Wayland VO axis handling).
+  - Added pure helper unit tests for button numbering, logical→physical
+    rounding, wheel normalization, and modified key names.
+- Window bridges (`src/state.zig`, `src/app.zig`, `src/window_bridge.zig`):
+  - Added observe/seed/cache/reducer support for `window-scale` (DOUBLE),
+    `window-minimized`, and `window-maximized` (FLAG); property changes drive
+    GTK, with applied-state tracking so unchanged initial notifications do not
+    re-apply actions.
+  - `window-scale` computes window size from mpv `dwidth`/`dheight` × scale and
+    calls `gtk_window_set_default_size`; `window-minimized`/`window-maximized`
+    call GTK minimize/unminimize and maximize/unmaximize.
+  - `ontop` is not supported: GTK4 has no keep-above API and review decided not
+    to add X11-only EWMH support (Pearl/Devario target Wayland); it is an
+    accepted no-op ceiling on both backends (§7.6). Removed the earlier
+    `src/x11_ontop.zig`/`X11` link. Spec §5.3, §7.5, §7.6 and `docs/ONDA.mmd`
+    were updated; review recorded in `docs/REVIEW.md`.
+- Probe 3 resolved (`docs/PROBES.md`):
+  - mpv 0.42 `mouse <x> <y> [<button> [<mode>]]` supports `mode=single|double`
+    only; with a button it dispatches a complete artificial click, not raw
+    down/up. Raw down/up + mpv double-click synthesis use `mouse <x> <y>` +
+    `keydown`/`keyup MBTN_*`. This conflicts with §7.1's wording ("raw down/up
+    via mouse ... <mode>"); reported, spec left unchanged.
+  - Coordinate mapping verified: DP-2 (scale 1.0), pointer global (984,550) in
+    window (58,10) → widget logical (926,540) → mpv `mouse x=926 y=540`.
+    HDMI-A-1 (scale 1.300781), window (1978,10) 1409×811,
+    `gtk_widget_get_scale_factor()=2`, `gdk.Surface.getScale()=1.300781`;
+    pointer (2800,200) → logical (822,190) → physical (1644,380) logged as
+    `Run command: mouse ... x="1644" y="380"`; FBO 2818×1622 = allocation×2.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **32/32**.
+- Runtime on Wayland (`wlrctl`, screenshots, mpv log with test bindings):
+  - Motion forwarded `mouse` commands; left/right clicks logged
+    `keydown`/`keyup MBTN_LEFT`/`MBTN_RIGHT` and ran bound `cycle pause`/`set
+    volume`; two left clicks 80ms apart fired `MBTN_LEFT_DBL` binding; wheel
+    scroll logged `keypress WHEEL_DOWN` and mpv processed it.
+  - Pointer motion/click over the control bar produced no mpv input forwarding.
+  - Floating window (640×360 video): initial 800×450; `set window-scale 0.5`
+    → 320×180; `set window-scale 1` → 640×360; `cycle window-maximized` →
+    maximized 1868×1076 and second cycle → floating; `cycle window-minimized`
+    → minimized; global unminimize + second cycle restored.
+- SIGTERM/window close exited 0; no command/timer/GL errors in app output.
+
 ## Phase 2 batch 4: Control bar controls and seekbar UI, December 17, 2026
 
 - Control bar now has a seekbar row (custom `GtkScale`, elapsed/remaining time

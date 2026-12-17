@@ -18,6 +18,7 @@ const player = @import("player.zig");
 const seekbar = @import("seekbar.zig");
 const state = @import("state.zig");
 const surface = @import("surface.zig");
+const window_bridge = @import("window_bridge.zig");
 
 pub const App = struct {
     allocator: std.mem.Allocator,
@@ -48,6 +49,9 @@ pub const App = struct {
     volume_scale: ?*gtk.Scale = null,
     updating_volume: bool = false,
     cache: state.State = .{},
+    applied_window_scale: ?f64 = null,
+    applied_window_minimized: bool = false,
+    applied_window_maximized: bool = false,
     pending: pending.Pending = .{},
     ui_initialized: bool = false,
     shutting_down: bool = false,
@@ -73,6 +77,9 @@ pub const App = struct {
         }
         try state.observeAll(&self.player);
         self.cache.seed(self.allocator, &self.player);
+        self.applied_window_scale = self.cache.window_scale;
+        self.applied_window_minimized = self.cache.window_minimized;
+        self.applied_window_maximized = self.cache.window_maximized;
         _ = gio.Application.signals.activate.connect(self.gtk_app.as(gio.Application), *App, onActivate, self, .{});
         _ = gio.Application.signals.command_line.connect(self.gtk_app.as(gio.Application), *App, onCommandLine, self, .{});
         self.signal_source_id = glibunix.signalAdd(@intCast(@backingInt(std.posix.SIG.TERM)), onSigterm, @ptrCast(self));
@@ -194,6 +201,8 @@ pub const App = struct {
         _ = area.as(gtk.Widget).grabFocus();
         self.updateControls();
         if (self.cache.fullscreen) window.fullscreen();
+        if (self.cache.window_maximized) window.maximize();
+        if (self.cache.window_minimized) window.minimize();
     }
 
     fn buildControlBar(self: *App) *gtk.Widget {
@@ -617,7 +626,15 @@ pub const App = struct {
         self.updateControls();
 
         if (change) |prop| {
-            if (std.mem.eql(u8, prop.name, "fullscreen")) self.applyFullscreen(self.cache.fullscreen);
+            if (std.mem.eql(u8, prop.name, "fullscreen")) {
+                self.applyFullscreen(self.cache.fullscreen);
+            } else if (std.mem.eql(u8, prop.name, "window-scale")) {
+                self.applyWindowScale();
+            } else if (std.mem.eql(u8, prop.name, "window-minimized")) {
+                self.applyWindowMinimized(self.cache.window_minimized);
+            } else if (std.mem.eql(u8, prop.name, "window-maximized")) {
+                self.applyWindowMaximized(self.cache.window_maximized);
+            }
             return;
         }
         if (events.endFile(event)) |end| {
@@ -661,6 +678,34 @@ pub const App = struct {
     fn applyFullscreen(self: *App, fullscreen: bool) void {
         const window = self.window orelse return;
         if (fullscreen) window.fullscreen() else window.unfullscreen();
+    }
+
+    fn applyWindowScale(self: *App) void {
+        const scale = self.cache.window_scale orelse {
+            self.applied_window_scale = null;
+            return;
+        };
+        if (self.applied_window_scale == scale) return;
+        const window = self.window orelse return;
+        const video_width = self.player.getPropertyInt64("dwidth") catch return orelse return;
+        const video_height = self.player.getPropertyInt64("dheight") catch return orelse return;
+        const size = window_bridge.scaledSize(video_width, video_height, scale) orelse return;
+        window.setDefaultSize(size.width, size.height);
+        self.applied_window_scale = scale;
+    }
+
+    fn applyWindowMinimized(self: *App, minimized: bool) void {
+        if (self.applied_window_minimized == minimized) return;
+        self.applied_window_minimized = minimized;
+        const window = self.window orelse return;
+        if (minimized) window.minimize() else window.unminimize();
+    }
+
+    fn applyWindowMaximized(self: *App, maximized: bool) void {
+        if (self.applied_window_maximized == maximized) return;
+        self.applied_window_maximized = maximized;
+        const window = self.window orelse return;
+        if (maximized) window.maximize() else window.unmaximize();
     }
 
     fn onSurfaceContext(context: ?*anyopaque, ready: bool, detail: []const u8) void {

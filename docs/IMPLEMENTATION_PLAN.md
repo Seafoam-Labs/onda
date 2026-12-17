@@ -252,7 +252,6 @@ Register with `mpv_observe_property(ctx, reply_userdata, name, format)` after
 | `fullscreen` | FLAG | GTK fullscreen bridge (§7.5) |
 | `window-scale` | DOUBLE | GTK resize bridge |
 | `window-minimized` / `window-maximized` | FLAG | GTK bridges |
-| `ontop` | FLAG | bridge where possible (§7.6 ceiling) |
 | `hwdec-current` | STRING | diagnostics / Phase 1 criterion |
 | `video-params` | NODE | initial window sizing (w/h/dw/dh) |
 | `width` / `height` | INT64 | video dimensions |
@@ -492,14 +491,14 @@ mpv bindings change properties; onda observes and drives GTK:
 - `fullscreen` FLAG → `gtk_window_fullscreen` / `unfullscreen`.
 - `window-scale` DOUBLE → resize window.
 - `window-minimized` / `window-maximized` → GTK equivalents.
-- `ontop` → where the compositor allows (§7.6).
+`ontop` is not bridged; it is an accepted no-op ceiling (§7.6).
 The binding stays mpv's; the window action is onda's projection.
 
 ### 7.6 Accepted ceilings (document, do not work around)
 
 | Limit | Cause |
 | --- | --- |
-| `ontop` on Wayland | GTK4 removed keep-above; compositor disallows. X11 works. |
+| `ontop` (all backends) | GTK4 removed keep-above; Pearl/Devario target Wayland and onda adds no backend-specific X11/EWMH path. No-op on Wayland and X11; X11 compatibility remains intact otherwise. |
 | Window-dragging from video | mpv `begin-vo-dragging` is a VO feature; vo=libmpv has no window. Titlebar drag still works (GTK). |
 | Touch / tablet | No libmpv input commands for touch points/tablet. Emulate touch as mouse, or drop. |
 | IME preedit | mpv receives unicode key events, not preedit. Commit-only forwarding. |
@@ -805,8 +804,6 @@ Render/GL lifecycle and hwdec are manual Phase 1 gates (no headless GL assumptio
 Resolved probes are recorded with evidence in `docs/PROBES.md`; numbering is
 retained.
 
-3. `mouse` command `mode` choices; VO-space coordinate mapping under fractional scale.
-   (`mode` values verified; coordinate mapping deferred to Phase 2 mouse forwarding.)
 9. MPRIS D-Bus binding (Phase 5) — no new thread zone.
 10. Settings storage convention (Phase 5).
 11. Initial window-size cap + small-window layout metrics.
