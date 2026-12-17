@@ -5,6 +5,243 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Repository layout cleanup, December 17, 2026
+
+- Reorganized `src/` into architecture-aligned subdirectories:
+  - root: `main.zig`, `app.zig`
+  - `bootstrap/`: `cli.zig`, `i18n.zig`, `pending.zig`
+  - `player/`: `player.zig`, `events.zig`, `mpv_node.zig`
+  - `controller/`: `state.zig`, `seekbar.zig`, `window_bridge.zig`
+  - `ui/`: `input.zig`, `surface.zig`
+- Updated all local `@import` paths, `src/main.zig` test imports, and
+  documentation path references.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **33/33**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+
+## Phase 2 batch 6: Stability wrap-up and code review, December 17, 2026
+
+Code-review fixes:
+
+- `src/controller/seekbar.zig`: `formatTime` now rejects finite values beyond the
+  `u64` range before `@intFromFloat`, avoiding a panic; added a regression
+  assertion for very large durations.
+- `src/app.zig`:
+  - Cache rendered play/pause icon state, volume slider value/sensitivity, and
+    volume icon state so high-frequency playback events do not call GTK setters
+    when nothing changed.
+  - Remove the 100 ms seek-tick timeout source in `beginTeardown`; the tick
+    callback also returns `SOURCE_REMOVE` once shutting down.
+  - Track the first `window-scale` observer notification separately from
+    later changes so a repeated same-value binding (`set window-scale 1`) still
+    resizes the window after manual resize.
+  - Track render-surface readiness and clear the failure overlay on
+    `FILE_LOADED` when video output is available, so recovery from a playback
+    error does not leave a stale failure status; context-failure status remains
+    visible when video output is unavailable.
+- Housekeeping: updated README implementation status; added SPDX headers to
+  `build.zig`, `build.zig.zon`, and `bindings/mpv.h`.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **32/32**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig build -Doptimize=ReleaseSafe`: pass.
+- `./zig-out/bin/onda --help` loop: **80/80** iterations exited 0 with
+  `Usage: onda` and no main-context ownership race warning.
+- Maintainer runtime verification: multiple 6–8 minute playback sessions
+  completed with no issues.
+
+## Phase 2 batch 5: Mouse/wheel forwarding and window bridges, December 17, 2026
+
+- Input forwarding (`src/ui/input.zig`):
+  - GLArea `GtkEventControllerMotion` forwards `mouse <x> <y>` in VO-space
+    physical pixels using the same GTK integer scale factor as the render
+    viewport; duplicate coordinates are suppressed.
+  - `GtkGestureClick` forwards raw button down/up via `keydown`/`keyup MBTN_*`
+    after `mouse <x> <y>` (focus is grabbed on press); GDK double-click events
+    are not forwarded and mpv synthesizes `MBTN_*_DBL` from consecutive downs.
+    GDK button numbers map to mpv `MBTN_*` names including back/forward and
+    extra buttons; modifiers are preserved.
+  - `GtkEventControllerScroll` forwards `keypress WHEEL_UP|DOWN|LEFT|RIGHT
+    <scale>` with modifiers; wheel-unit detents pass through 1:1 and
+    surface-unit touchpad deltas are normalized by `/10` (clamped to 1, matching
+    mpv's Wayland VO axis handling).
+  - Added pure helper unit tests for button numbering, logical→physical
+    rounding, wheel normalization, and modified key names.
+- Window bridges (`src/controller/state.zig`, `src/app.zig`, `src/controller/window_bridge.zig`):
+  - Added observe/seed/cache/reducer support for `window-scale` (DOUBLE),
+    `window-minimized`, and `window-maximized` (FLAG); property changes drive
+    GTK, with applied-state tracking so unchanged initial notifications do not
+    re-apply actions.
+  - `window-scale` computes window size from mpv `dwidth`/`dheight` × scale and
+    calls `gtk_window_set_default_size`; `window-minimized`/`window-maximized`
+    call GTK minimize/unminimize and maximize/unmaximize.
+  - `ontop` is not supported: GTK4 has no keep-above API and review decided not
+    to add X11-only EWMH support (Pearl/Devario target Wayland); it is an
+    accepted no-op ceiling on both backends (§7.6). Removed the earlier
+    `src/x11_ontop.zig`/`X11` link. Spec §5.3, §7.5, §7.6 and `docs/ONDA.mmd`
+    were updated; review recorded in `docs/REVIEW.md`.
+- Probe 3 resolved (`docs/PROBES.md`):
+  - mpv 0.42 `mouse <x> <y> [<button> [<mode>]]` supports `mode=single|double`
+    only; with a button it dispatches a complete artificial click, not raw
+    down/up. Raw down/up + mpv double-click synthesis use `mouse <x> <y>` +
+    `keydown`/`keyup MBTN_*`. This conflicts with §7.1's wording ("raw down/up
+    via mouse ... <mode>"); reported, spec left unchanged.
+  - Coordinate mapping verified: DP-2 (scale 1.0), pointer global (984,550) in
+    window (58,10) → widget logical (926,540) → mpv `mouse x=926 y=540`.
+    HDMI-A-1 (scale 1.300781), window (1978,10) 1409×811,
+    `gtk_widget_get_scale_factor()=2`, `gdk.Surface.getScale()=1.300781`;
+    pointer (2800,200) → logical (822,190) → physical (1644,380) logged as
+    `Run command: mouse ... x="1644" y="380"`; FBO 2818×1622 = allocation×2.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **32/32**.
+- Runtime on Wayland (`wlrctl`, screenshots, mpv log with test bindings):
+  - Motion forwarded `mouse` commands; left/right clicks logged
+    `keydown`/`keyup MBTN_LEFT`/`MBTN_RIGHT` and ran bound `cycle pause`/`set
+    volume`; two left clicks 80ms apart fired `MBTN_LEFT_DBL` binding; wheel
+    scroll logged `keypress WHEEL_DOWN` and mpv processed it.
+  - Pointer motion/click over the control bar produced no mpv input forwarding.
+  - Floating window (640×360 video): initial 800×450; `set window-scale 0.5`
+    → 320×180; `set window-scale 1` → 640×360; `cycle window-maximized` →
+    maximized 1868×1076 and second cycle → floating; `cycle window-minimized`
+    → minimized; global unminimize + second cycle restored.
+- SIGTERM/window close exited 0; no command/timer/GL errors in app output.
+
+## Phase 2 batch 4: Control bar controls and seekbar UI, December 17, 2026
+
+- Control bar now has a seekbar row (custom `GtkScale`, elapsed/remaining time
+  labels, reserved hover-target label row) and a transport row with dynamic
+  play/pause icon, mute button, and a 0–100 volume `GtkScale` beside the
+  existing prev/next/stop buttons.
+- Seekbar UI is wired to `seekbar.Seekbar`: pointer click/drag uses claimed
+  click gesture + motion controller, suppresses observed time while dragging,
+  seeks on release via `seek <percent> absolute-percent`, throttles updates at
+  100 ms via a 100 ms GLib tick source, disables when unseekable/duration
+  unknown, and shows the hover/drag target time in the viewfinder row near the
+  pointer.
+- Dynamic state updates: play/pause glyph follows `pause`/`idle-active`;
+  volume glyph uses Pearl `volumeSymbol` and follows `mute`/`volume`; controls
+  send standard mpv commands (`cycle pause`, `cycle mute`, `set volume`,
+  `seek`, playlist/stop commands) with existing rejected-command reporting.
+- Added time formatting helper/tests in `src/controller/seekbar.zig`; fixed mute command
+  argument list to pass `"cycle"` and `"mute"` separately.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **29/29**.
+- Runtime with pointer injection (`wlrctl pointer`, screenshots, mpv log):
+  - Hovering seekbar displayed target `00:15` at ~50% and click issued a seek
+    to the clicked position.
+  - Play/pause button toggled `cycle pause`, mute button logged `cycle mute`,
+    volume click logged `set volume 54`; icons/progress updated.
+  - Close window, SIGTERM, and Ctrl+Q while playing exited 0 with no timer/GL
+    warnings.
+
+Follow-up seekbar transition fix: changed the seekbar release command to
+`seek <seconds> absolute` (allowed by §5.2). mpv's `absolute-percent` defaults
+to keyframe seeks, so the test video (keyframes at 8.33/16.67/25 s) jumped to
+8.33 s for a 15 s click; `absolute` is exact by default. Also added a
+post-release seek latch (`seek_latched`/`seek_restarted`) that suppresses stale
+pre-seek `time-pos` events until `MPV_EVENT_SEEK` → `PLAYBACK_RESTART` → a new
+`time-pos` change, preventing the seekbar/time labels from snapping back to
+the old position. Verified click at 50% logged
+`seek target="15.000000" flags="absolute"`, playback restarted at 15.000000,
+and the UI showed 00:15 at the clicked position.
+
+Stop/idle frame cleanup: `Surface` now holds a `blank` flag; `App` sets it on
+`END_FILE`/`IDLE` and clears it on `START_FILE`. `areaRender` clears the bound
+FBO to black when blank, and queues a render on the transition. Verified with
+screenshots: Stop clears the previous video frame to black, and loading a new
+file afterwards renders normally. The apparent stop-button "freeze" was
+investigated: `mpv_command("stop")` returned in 0 ms and Ctrl+Q/window-close
+after Stop exited in ~330 ms with local h264/nvdec + PipeWire. It is the
+intentional §7.2 focus guard: clicking a GTK button moves focus to it, so mpv
+binding `q` is not forwarded until the video surface is focused again;
+reserved `Ctrl+Q` remains the global quit shortcut.
+
+## Phase 2 batch 3: Seekbar state machine, December 17, 2026
+
+- Added `src/controller/seekbar.zig` (display-free pure state machine for §9.2):
+  - Enables only when duration is known/finite/positive and `seekable` is true; disables/cancels drags otherwise.
+  - Throttles observed `time-pos` display updates to 100 ms with `tick(now_ms)` for pending flush; publishes enable/duration/EOF changes immediately.
+  - Drag latch: `beginDrag`/`dragTo` suppress observed time updates and update display fraction/time immediately; `endDrag` returns the release fraction for `seek <percent> absolute-percent`.
+  - Tracks `eof_reached` without disabling seeking; exposes `view()` and `timeForFraction()` for the batch 4 seekbar/viewfinder UI.
+- Added unit tests for enable rules, throttling/tick, drag latch/release, disable-while-dragging, and EOF.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **28/28**.
+
+Follow-up startup race fix: `Player.wakeupCallback` and `Surface.updateCallback`
+now schedule with `glib.idleAdd` instead of `g_main_context_invoke`.
+`g_main_context_invoke` could acquire the default context and run directly on
+the mpv thread before `g_application_run` owned it, producing
+`g_application_run() cannot acquire the default main context because it is
+already acquired by another thread!` (reproduced 12/80 `--help` runs before
+fix; 0/80 after; `zig build run` starts and exits cleanly). Spec §8.1–§8.4
+updated to require `g_idle_add` and record the ownership rationale (see
+`docs/REVIEW.md`).
+
+## Phase 2 batch 2: State cache and event wiring, December 17, 2026
+
+- Added `src/controller/state.zig`: display-free read-only cache/reducer with Phase 2
+  scalar fields (`pause`, `time-pos`, `duration`, `eof-reached`, `idle-active`,
+  `seekable`, `volume`, `mute`, `speed`, `fullscreen`), owned
+  filename/path/media-title strings, loading/seeking flags, and 13 property
+  observer descriptors. Supports seeding from sync `Player` getters, property
+  change reduction (including `MPV_FORMAT_NONE` clearing and format checks),
+  and lifecycle event reduction (start/loaded/idle/seek/restart/end-file).
+- Wired `App`: registers all Phase 2 observers before first load, seeds cache,
+  routes `onPlayerEvent` through `events.zig` + `state.zig`, keeps fullscreen
+  bridge driven by cached state, logs mpv warn/error log events and queue
+  overflow, and reports `END_FILE` errors/rejected commands via the existing
+  Pearl failure status overlay. Added translated failure strings.
+- Added state reducer and descriptor unit tests.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **24/24**.
+- Runtime: normal video playback and `q` exit 0; `f`/`Escape` fullscreen
+  property bridge works through cache; missing file produces `END_FILE` error
+  log, keeps app alive, and closes cleanly; temporary instrumentation (removed)
+  confirmed cache updates for `pause`, `duration`, `time-pos`, and `filename`.
+
+## Phase 2 batch 1: Player property/event foundation, December 17, 2026
+
+- Added `src/player/mpv_node.zig`: recursive `mpv_node` parser into owned Zig tagged
+  union values (`none`, `string`, `flag`, `int64`, `double`, `array`, `map`,
+  `bytes`), string/key copies via the player allocator, depth/item/byte bounds,
+  `parseAndFree` using `mpv_free_node_contents`, idempotent `deinit`, and
+  borrow-style `mapGet`.
+- Added `src/player/events.zig`: typed event decoders for `PROPERTY_CHANGE` (with
+  format-checked `flag`/`int64`/`double`/`string`/`node` accessors),
+  `LOG_MESSAGE`, `START_FILE`, `END_FILE`, `CLIENT_MESSAGE`, `COMMAND_REPLY`,
+  and `eventName`.
+- Extended `src/player/player.zig`: typed property getters
+  (`getPropertyFlag`/`Int64`/`Double`/`String`/`Node`), setters
+  (`setPropertyFlag`/`Int64`/`Double`/`String`), `unobserveProperty`, active
+  handle checks, and owned-string/node return contracts. `getPropertyString`
+  copies mpv strings before `mpv_free`; `getPropertyNode` parses and frees mpv
+  node contents.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **21/21**, including owner-copy/deinit tests for
+  maps/arrays/bytes/error paths and property/file/client/log event decoding.
+- Runtime smoke: video playback + `q` exit 0; `--help` exit 0.
+
 ## Phase 1 review fixes and localization, December 17, 2026
 
 Applied fixes for the pre-merge review findings:
@@ -26,7 +263,7 @@ Applied fixes for the pre-merge review findings:
 - `Input`: held keys store/match hardware `keycode` (with keyval fallback), so
   modifier changes between press/release do not strand `keyup`; send release-all
   on toplevel `is-active` loss as well as area focus leave. Added keycode test.
-- Localization: added `src/i18n.zig` using the installed libpearl-i18n module
+- Localization: added `src/bootstrap/i18n.zig` using the installed libpearl-i18n module
   (`pearl_i18n`: `catalog`, `locale`, `format`) wired in `build.zig`; loads
   `onda.mo` from user/XDG data dirs in locale preference order and falls back
   to English source strings. Routed CLI help, unknown-option error, control-bar
@@ -50,7 +287,7 @@ Checks actually run:
 
 Implemented the §10.3 load gate in a new display-free module and wired it into `App`:
 
-- `src/pending.zig`: FIFO pending queue and `Loader` callback interface.
+- `src/bootstrap/pending.zig`: FIFO pending queue and `Loader` callback interface.
   `isAudioOnly` uses GIO content-type guessing (`g_content_type_guess` by
   filename/URL, stripping URL query/fragment) — MIME/extension pre-check, no
   file read and no mpv touch; accepts only certain `audio/*` types, excluding
@@ -131,7 +368,7 @@ wheel forwarding (probe 3 coordinate mapping, Phase 2).
 
 ## Phase 1 batch 4: Input and window behavior, December 17, 2026
 
-Added `src/input.zig` and wired it into `App`:
+Added `src/ui/input.zig` and wired it into `App`:
 
 - Explicit keyval→mpv key-name mapping (`keyName`): modifiers, special keys,
   F1–F24, keypad, printable Unicode text; modifier-only keys and unmappable
@@ -168,7 +405,7 @@ Checks actually run:
 
 ## Phase 1 batch 3: Bootstrap, CLI and minimal UI, December 17, 2026
 
-Added `src/app.zig` and `src/cli.zig`; `src/main.zig` now passes the real
+Added `src/app.zig` and `src/bootstrap/cli.zig`; `src/main.zig` now passes the real
 `std.process.Init` argv to GApplication.
 
 - App: GApplication `org.aqueous.Onda` with `handles_command_line` and
@@ -201,7 +438,7 @@ Checks actually run:
 
 ## Phase 1 batch 2: Surface render spike, December 17, 2026
 
-Added `src/surface.zig` implementing spec §6:
+Added `src/ui/surface.zig` implementing spec §6:
 
 - `GtkGLArea` with both GL and GLES allowed, auto-render off, realize/unrealize/
   render signals connected.
@@ -242,7 +479,7 @@ Checks actually run:
 
 ## Phase 1 batch 1: Player wrapper, December 17, 2026
 
-Added `src/player.zig` with the libmpv wrapper skeleton from spec §5 and
+Added `src/player/player.zig` with the libmpv wrapper skeleton from spec §5 and
 §8.1–§8.2:
 
 - `Player.init` creates libmpv, applies exactly the four §5.1 overrides, calls

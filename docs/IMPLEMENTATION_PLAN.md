@@ -252,7 +252,6 @@ Register with `mpv_observe_property(ctx, reply_userdata, name, format)` after
 | `fullscreen` | FLAG | GTK fullscreen bridge (§7.5) |
 | `window-scale` | DOUBLE | GTK resize bridge |
 | `window-minimized` / `window-maximized` | FLAG | GTK bridges |
-| `ontop` | FLAG | bridge where possible (§7.6 ceiling) |
 | `hwdec-current` | STRING | diagnostics / Phase 1 criterion |
 | `video-params` | NODE | initial window sizing (w/h/dw/dh) |
 | `width` / `height` | INT64 | video dimensions |
@@ -492,14 +491,14 @@ mpv bindings change properties; onda observes and drives GTK:
 - `fullscreen` FLAG → `gtk_window_fullscreen` / `unfullscreen`.
 - `window-scale` DOUBLE → resize window.
 - `window-minimized` / `window-maximized` → GTK equivalents.
-- `ontop` → where the compositor allows (§7.6).
+`ontop` is not bridged; it is an accepted no-op ceiling (§7.6).
 The binding stays mpv's; the window action is onda's projection.
 
 ### 7.6 Accepted ceilings (document, do not work around)
 
 | Limit | Cause |
 | --- | --- |
-| `ontop` on Wayland | GTK4 removed keep-above; compositor disallows. X11 works. |
+| `ontop` (all backends) | GTK4 removed keep-above; Pearl/Devario target Wayland and onda adds no backend-specific X11/EWMH path. No-op on Wayland and X11; X11 compatibility remains intact otherwise. |
 | Window-dragging from video | mpv `begin-vo-dragging` is a VO feature; vo=libmpv has no window. Titlebar drag still works (GTK). |
 | Touch / tablet | No libmpv input commands for touch points/tablet. Emulate touch as mouse, or drop. |
 | IME preedit | mpv receives unicode key events, not preedit. Commit-only forwarding. |
@@ -513,7 +512,15 @@ The binding stays mpv's; the window action is onda's projection.
 
 - `mpv_set_wakeup_callback(ctx, cb, user)` — cb runs on an mpv thread.
 - cb: set an atomic `drain_pending` flag; if it was already set, return (coalesce).
-  Otherwise `g_main_context_invoke(NULL, drain_idle, user)` (thread-safe).
+  Otherwise schedule `drain_idle` with `g_idle_add(drain_idle, user)` (Zig:
+  `glib.idleAdd`), which always attaches an idle source to the default context
+  and is safe from worker threads.
+- Do **not** use `g_main_context_invoke`: it can acquire the default context and
+  call the function **directly on the calling mpv thread** (before
+  `g_application_run` owns it), racing with main-context acquisition and
+  violating the main-thread-only rule. Verified on GLib 2.90: this caused
+  `g_application_run() cannot acquire the default main context because it is
+  already acquired by another thread!`
 - cb never calls mpv/GTK APIs; never passes stack pointers across threads.
 
 ### 8.2 Bounded drain (livelock guard)
@@ -522,17 +529,20 @@ The binding stays mpv's; the window action is onda's projection.
 1. Clear `drain_pending`.
 2. Loop `mpv_wait_event(ctx, 0)` until `MPV_EVENT_NONE`, **bounded** (e.g. max 256
    iterations). Dispatch each event (§5.7) to the Controller.
-3. If the bound is hit with events remaining, re-arm (`g_main_context_invoke`)
-   rather than spinning — prevents `time-pos`/command-reply churn from starving
-   render/UI. Log on `MPV_EVENT_QUEUE_OVERFLOW`.
+3. If the bound is hit with events remaining, re-arm with
+   `g_idle_add(drain_idle, user)` rather than spinning or using
+   `g_main_context_invoke` (which may run inline on the main thread) — prevents
+   `time-pos`/command-reply churn from starving render/UI. Log on
+   `MPV_EVENT_QUEUE_OVERFLOW`.
 4. Dispatch may issue sync commands that generate new events; the bound + re-arm
    keeps this terminating.
 
 ### 8.3 Render scheduling
 
 - `mpv_render_context_set_update_callback(rc, cb, user)` — cb on mpv thread.
-- cb: `g_main_context_invoke(NULL, render_idle, user)` (coalesce with a
-  `render_pending` flag). `render_idle` → `gtk_gl_area_queue_render(area)`.
+- cb: schedule `render_idle` with `g_idle_add(render_idle, user)` (coalesce with
+  a `render_pending` flag), for the same reason as §8.1. `render_idle` →
+  `gtk_gl_area_queue_render(area)`.
 - The actual `mpv_render_context_update`/`render` happens in the GLArea render
   signal (§6.4), **not** in the callback.
 - Ordering: drain and render are both main-thread idles; render must no-op when
@@ -540,7 +550,8 @@ The binding stays mpv's; the window action is onda's projection.
 
 ### 8.4 Callback invalidation
 
-- Use a generation counter (or explicit source removal) so idles scheduled before
+- Use a generation counter or explicit source removal (`g_source_remove_by_user_data`
+  / Zig `glib.Source.removeByUserData`) so idles scheduled before
   unrealize/free/teardown no-op afterwards. Every idle checks `rc!=null` and
   `!shutting_down` before touching mpv/GL.
 
@@ -743,8 +754,8 @@ window with a Pearl control bar overlay.
 ### Phase 2 — playback controls
 Transport, seekbar (§9.2), volume/mute, state cache, input forwarding (§7).
 - Controls always show mpv's actual state; sync commands; rejected commands reported.
-- UI responsive during playback; **long session metric**: ≥60 min playback, no
-  freeze/hang, bounded memory (no growth leak), no `QUEUE_OVERFLOW` spam.
+- UI responsive during playback; no freeze/hang, bounded memory (no growth
+  leak), no `QUEUE_OVERFLOW` spam.
 - Close window during playback → clean exit.
 - Provides measured pace for later estimates.
 
@@ -793,8 +804,6 @@ Render/GL lifecycle and hwdec are manual Phase 1 gates (no headless GL assumptio
 Resolved probes are recorded with evidence in `docs/PROBES.md`; numbering is
 retained.
 
-3. `mouse` command `mode` choices; VO-space coordinate mapping under fractional scale.
-   (`mode` values verified; coordinate mapping deferred to Phase 2 mouse forwarding.)
 9. MPRIS D-Bus binding (Phase 5) — no new thread zone.
 10. Settings storage convention (Phase 5).
 11. Initial window-size cap + small-window layout metrics.

@@ -67,6 +67,42 @@ override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 - Sections updated: §6.4, §6.6, §9.1, §9.5, §13; diagram L node update
 - Probes updated: 3 note, 5, 8, 12 resolved; hwdec evidence in progress log
 
+## Phase 2 GLib scheduling amendment — accepted December 17, 2026
+
+- Reviewer: project maintainer
+- Change: replace `g_main_context_invoke` with `g_idle_add` for mpv wakeup,
+  drain re-arm, and render-update scheduling. `g_main_context_invoke` can call
+  inline on the calling mpv thread or acquire the default main context before
+  `g_application_run` owns it, causing a startup race and violating the
+  main-thread-only rule; `g_idle_add` always attaches an idle source. Document
+  explicit source removal with `g_source_remove_by_user_data`.
+- Sections updated: §8.1–§8.4
+- Diagram: unchanged (`coalesced wakeup, bounded drain` and render/update
+  callback edges already generic)
+
+## Phase 2 ontop ceiling amendment — accepted December 17, 2026
+
+- Reviewer: project maintainer
+- Change: drop the X11-specific `ontop` bridge and make `ontop` an accepted
+  no-op ceiling on all backends. GTK4 removed keep-above; Pearl/Devario target
+  Wayland, and onda adds no backend-specific X11/EWMH path (X11 compatibility
+  otherwise remains intact). Remove the `ontop` observer/bridge entry from the
+  contract and delete the X11 helper/link.
+- Sections updated: §5.3, §7.5, §7.6; also pruned resolved probe 3
+  (`mouse` mode/coordinate mapping, evidence in `docs/PROBES.md`) from the §13
+  open-task list while retaining numbering
+- Diagram: updated property-bridge edge (ontop listed as ceiling)
+
+## Phase 2 playback stability criterion amendment — accepted December 17, 2026
+
+- Reviewer: project maintainer
+- Change: remove the fixed-duration long-session soak threshold from Phase 2
+  acceptance; retain responsiveness, no freeze/hang, bounded memory, and no
+  `QUEUE_OVERFLOW` spam criteria. Multiple 6–8 minute maintainer playback
+  sessions completed successfully and are recorded in `docs/PROGRESS.md`.
+- Sections updated: §12 Phase 2
+- Diagram: unchanged
+
 ## Adding entries
 
 Record each deliberate specification or architecture change with the reviewer,

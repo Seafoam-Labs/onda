@@ -28,7 +28,7 @@ flowchart TB
     UI -->|"user actions: open (replace), drop (append),<br/>chooser (GtkFileChooserNative), controls"| C
     C -->|"state to display"| UI
     C -->|"standard mpv commands"| P
-    C -->|"property bridges: fullscreen, window-scale,<br/>minimized/maximized, ontop (where allowed)"| UI
+    C -->|"property bridges: fullscreen, window-scale,<br/>minimized/maximized (ontop ceiling §7.6)"| UI
     P -->|"state projection"| C
     C <-->|"playback state / remote commands"| MP
     P -->|"libmpv client API"| CORE

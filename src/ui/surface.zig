@@ -8,12 +8,15 @@ const glib = @import("glib2");
 const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const mpv = @import("mpv");
-const player = @import("player.zig");
+const player = @import("../player/player.zig");
 
 extern var epoxy_eglGetProcAddress: *const fn (name: [*:0]const u8) callconv(.c) ?*anyopaque;
 extern var epoxy_glGetIntegerv: *const fn (pname: c_uint, data: [*c]c_int) callconv(.c) void;
+extern var epoxy_glClear: *const fn (mask: c_uint) callconv(.c) void;
+extern var epoxy_glClearColor: *const fn (red: f32, green: f32, blue: f32, alpha: f32) callconv(.c) void;
 
 const GL_FRAMEBUFFER_BINDING: c_uint = 0x8CA6;
+const GL_COLOR_BUFFER_BIT: c_uint = 0x4000;
 const GL_RGBA8: c_int = 0x8058;
 
 pub const ContextHandler = struct {
@@ -29,6 +32,7 @@ pub const Surface = struct {
     render_pending: std.atomic.Value(bool) = .init(false),
     shutting_down: std.atomic.Value(bool) = .init(false),
     has_frame: bool = false,
+    blank: bool = false,
 
     pub fn init(self: *Surface, owner: *player.Player, context_handler: ?ContextHandler) *gtk.GLArea {
         self.* = .{
@@ -56,6 +60,12 @@ pub const Surface = struct {
     fn makeCurrent(self: *Surface) bool {
         self.area.makeCurrent();
         return self.area.getError() == null and self.area.getContext() != null;
+    }
+
+    pub fn setBlank(self: *Surface, blank: bool) void {
+        if (self.blank == blank) return;
+        self.blank = blank;
+        if (self.rc != null and !self.shutting_down.load(.acquire)) self.area.queueRender();
     }
 
     pub fn clearUpdateCallback(self: *Surface) void {
@@ -167,6 +177,13 @@ pub const Surface = struct {
         if (self.player.shutting_down.load(.acquire)) return 0;
         const rc = self.rc orelse return 0;
 
+        if (self.blank) {
+            epoxy_glClearColor(0, 0, 0, 1);
+            epoxy_glClear(GL_COLOR_BUFFER_BIT);
+            self.has_frame = false;
+            return 1;
+        }
+
         const flags = mpv.mpv_render_context_update(rc);
         const update_frame: u64 = @intCast(mpv.MPV_RENDER_UPDATE_FRAME);
         if ((flags & update_frame) == 0 and !self.has_frame) return 1;
@@ -205,7 +222,7 @@ pub const Surface = struct {
         const self: *Surface = @ptrCast(@alignCast(data orelse return));
         if (self.shutting_down.load(.acquire)) return;
         if (!self.render_pending.swap(true, .acq_rel)) {
-            glib.MainContext.invoke(null, renderIdle, @ptrCast(self));
+            _ = glib.idleAdd(renderIdle, @ptrCast(self));
         }
     }
 

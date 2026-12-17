@@ -4,7 +4,7 @@ const std = @import("std");
 const gdk = @import("gdk4");
 const gobject = @import("gobject2");
 const gtk = @import("gtk4");
-const player = @import("player.zig");
+const player = @import("../player/player.zig");
 
 pub const ReservedAction = enum { quit, open, preferences };
 
@@ -144,12 +144,22 @@ const HeldKey = struct {
     name_len: usize,
 };
 
+const ActiveButton = struct {
+    name_len: u8 = 0,
+    name_buf: [40]u8 = undefined,
+};
+
+const button_count: usize = 20;
+
 pub const Input = struct {
     allocator: std.mem.Allocator,
     player: *player.Player,
     area: *gtk.GLArea,
     shutting_down: bool = false,
     held: std.ArrayList(HeldKey) = .empty,
+    active_buttons: [button_count]ActiveButton = @splat(.{}),
+    last_mouse_x: ?c_int = null,
+    last_mouse_y: ?c_int = null,
 
     pub fn init(self: *Input, allocator: std.mem.Allocator, owner: *player.Player, window: *gtk.Window, area: *gtk.GLArea) void {
         self.* = .{
@@ -170,10 +180,19 @@ pub const Input = struct {
         _ = gtk.EventControllerFocus.signals.leave.connect(focus, *Input, onFocusLeave, self, .{});
         area_widget.addController(focus.as(gtk.EventController));
 
+        const motion = gtk.EventControllerMotion.new();
+        _ = gtk.EventControllerMotion.signals.motion.connect(motion, *Input, onPointerMotion, self, .{});
+        area_widget.addController(motion.as(gtk.EventController));
+
         const click = gtk.GestureClick.new();
         click.as(gtk.GestureSingle).setButton(0);
         _ = gtk.GestureClick.signals.pressed.connect(click, *Input, onPointerPressed, self, .{});
+        _ = gtk.GestureClick.signals.released.connect(click, *Input, onPointerReleased, self, .{});
         area_widget.addController(click.as(gtk.EventController));
+
+        const scroll = gtk.EventControllerScroll.new(.{ .vertical = true, .horizontal = true });
+        _ = gtk.EventControllerScroll.signals.scroll.connect(scroll, *Input, onScroll, self, .{});
+        area_widget.addController(scroll.as(gtk.EventController));
 
         _ = gobject.Object.signals.notify.connect(window, *Input, onWindowNotify, self, .{});
     }
@@ -181,6 +200,7 @@ pub const Input = struct {
     pub fn shutdown(self: *Input) void {
         self.shutting_down = true;
         self.held.clearRetainingCapacity();
+        for (&self.active_buttons) |*button| button.name_len = 0;
     }
 
     pub fn deinit(self: *Input) void {
@@ -188,9 +208,59 @@ pub const Input = struct {
         self.held.deinit(self.allocator);
     }
 
-    fn onPointerPressed(_: *gtk.GestureClick, _: c_int, _: f64, _: f64, self: *Input) callconv(.c) void {
+    fn onPointerMotion(_: *gtk.EventControllerMotion, x: f64, y: f64, self: *Input) callconv(.c) void {
+        if (self.shutting_down) return;
+        self.sendMousePosition(x, y);
+    }
+
+    fn onPointerPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *Input) callconv(.c) void {
         if (self.shutting_down) return;
         _ = self.area.as(gtk.Widget).grabFocus();
+        const gdk_button = gesture.as(gtk.GestureSingle).getCurrentButton();
+        const mpv_button = buttonIndex(gdk_button) orelse return;
+        var name_buf: [40]u8 = undefined;
+        const base_state = gesture.as(gtk.EventController).getCurrentEventState();
+        const name = modifiedKeyName(&name_buf, mpvButtonName(mpv_button), base_state) orelse return;
+        var active = &self.active_buttons[mpv_button];
+        if (active.name_len != 0) return;
+        active.name_len = @intCast(name.len);
+        @memcpy(active.name_buf[0..name.len], name);
+        self.sendMousePosition(x, y);
+        self.sendKeyCommand("keydown", active.name_buf[0..active.name_len]);
+    }
+
+    fn onPointerReleased(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *Input) callconv(.c) void {
+        if (self.shutting_down) return;
+        const gdk_button = gesture.as(gtk.GestureSingle).getCurrentButton();
+        const mpv_button = buttonIndex(gdk_button) orelse return;
+        var active = &self.active_buttons[mpv_button];
+        var name_buf: [40]u8 = undefined;
+        var name: []const u8 = undefined;
+        if (active.name_len != 0) {
+            name = active.name_buf[0..active.name_len];
+        } else {
+            const state = gesture.as(gtk.EventController).getCurrentEventState();
+            name = modifiedKeyName(&name_buf, mpvButtonName(mpv_button), state) orelse return;
+        }
+        self.sendMousePosition(x, y);
+        self.sendKeyCommand("keyup", name);
+        active.name_len = 0;
+    }
+
+    fn onScroll(controller: *gtk.EventControllerScroll, dx: f64, dy: f64, self: *Input) callconv(.c) c_int {
+        if (self.shutting_down) return 0;
+        const unit = controller.getUnit();
+        const state = controller.as(gtk.EventController).getCurrentEventState();
+        var handled = false;
+        if (wheelScale(dy, unit)) |scale| {
+            self.sendWheel(if (dy > 0) "WHEEL_DOWN" else "WHEEL_UP", state, scale);
+            handled = true;
+        }
+        if (wheelScale(dx, unit)) |scale| {
+            self.sendWheel(if (dx > 0) "WHEEL_RIGHT" else "WHEEL_LEFT", state, scale);
+            handled = true;
+        }
+        return @intFromBool(handled);
     }
 
     fn onFocusLeave(_: *gtk.EventControllerFocus, self: *Input) callconv(.c) void {
@@ -207,7 +277,12 @@ pub const Input = struct {
     }
 
     fn releaseHeld(self: *Input) void {
-        if (self.held.items.len == 0) return;
+        var any_button = false;
+        for (&self.active_buttons) |*button| {
+            if (button.name_len != 0) any_button = true;
+            button.name_len = 0;
+        }
+        if (self.held.items.len == 0 and !any_button) return;
         self.held.clearRetainingCapacity();
         self.sendKeyCommand("keyup", "");
     }
@@ -266,11 +341,42 @@ pub const Input = struct {
         }
     }
 
+    fn sendMousePosition(self: *Input, x: f64, y: f64) void {
+        const scale = self.area.as(gtk.Widget).getScaleFactor();
+        const px = toPhysical(x, scale) orelse return;
+        const py = toPhysical(y, scale) orelse return;
+        if (self.last_mouse_x == px and self.last_mouse_y == py) return;
+        self.last_mouse_x = px;
+        self.last_mouse_y = py;
+        var x_buf: [16]u8 = undefined;
+        var y_buf: [16]u8 = undefined;
+        const xs = formatZ(&x_buf, "{d}", .{px}) orelse return;
+        const ys = formatZ(&y_buf, "{d}", .{py}) orelse return;
+        self.runInputCommand(&.{ "mouse", xs, ys });
+    }
+
+    fn sendWheel(self: *Input, base: []const u8, state: gdk.ModifierType, scale: f64) void {
+        var name_buf: [40]u8 = undefined;
+        const name = modifiedKeyName(&name_buf, base, state) orelse return;
+        var key_buf: [41]u8 = undefined;
+        if (name.len > 40) return;
+        @memcpy(key_buf[0..name.len], name);
+        key_buf[name.len] = 0;
+        const key_name: [:0]const u8 = key_buf[0..name.len :0];
+        var scale_buf: [64]u8 = undefined;
+        const scale_arg = formatZ(&scale_buf, "{d:.6}", .{scale}) orelse return;
+        self.runInputCommand(&.{ "keypress", key_name, scale_arg });
+    }
+
+    fn runInputCommand(self: *Input, args: []const [:0]const u8) void {
+        self.player.command(args) catch |err| {
+            std.log.err("input command failed: {s}", .{@errorName(err)});
+        };
+    }
+
     fn sendKeyCommand(self: *Input, command: [:0]const u8, name: []const u8) void {
         if (name.len == 0) {
-            self.player.command(&.{command}) catch |err| {
-                std.log.err("input command failed: {s}", .{@errorName(err)});
-            };
+            self.runInputCommand(&.{command});
             return;
         }
         var buf: [65]u8 = undefined;
@@ -278,11 +384,84 @@ pub const Input = struct {
         @memcpy(buf[0..name.len], name);
         buf[name.len] = 0;
         const key_name: [:0]const u8 = buf[0..name.len :0];
-        self.player.command(&.{ command, key_name }) catch |err| {
-            std.log.err("input command failed: {s}", .{@errorName(err)});
-        };
+        self.runInputCommand(&.{ command, key_name });
     }
 };
+
+fn formatZ(buffer: []u8, comptime fmt: []const u8, args: anytype) ?[:0]const u8 {
+    if (buffer.len == 0) return null;
+    const writable = buffer[0 .. buffer.len - 1];
+    const written = std.fmt.bufPrint(writable, fmt, args) catch return null;
+    writable[written.len] = 0;
+    return writable[0..written.len :0];
+}
+
+fn appendModifiers(out: []u8, pos: *usize, state: gdk.ModifierType, include_shift: bool) bool {
+    if (state.control_mask and !appendBytes(out, pos, "Ctrl+")) return false;
+    if (state.alt_mask and !appendBytes(out, pos, "Alt+")) return false;
+    if ((state.meta_mask or state.super_mask) and !appendBytes(out, pos, "Meta+")) return false;
+    if (include_shift and state.shift_mask and !appendBytes(out, pos, "Shift+")) return false;
+    return true;
+}
+
+fn modifiedKeyName(out: []u8, base: []const u8, state: gdk.ModifierType) ?[]const u8 {
+    var pos: usize = 0;
+    if (!appendModifiers(out, &pos, state, true)) return null;
+    if (!appendBytes(out, &pos, base)) return null;
+    return out[0..pos];
+}
+
+fn buttonIndex(gdk_button: c_uint) ?u8 {
+    if (gdk_button == 0 or gdk_button > 20) return null;
+    if (gdk_button >= 4 and gdk_button <= 7) return null;
+    return @intCast(gdk_button - 1);
+}
+
+const mpv_button_names = [_][]const u8{
+    "MBTN_LEFT",
+    "MBTN_MID",
+    "MBTN_RIGHT",
+    "WHEEL_UP",
+    "WHEEL_DOWN",
+    "WHEEL_LEFT",
+    "WHEEL_RIGHT",
+    "MBTN_BACK",
+    "MBTN_FORWARD",
+    "MBTN9",
+    "MBTN10",
+    "MBTN11",
+    "MBTN12",
+    "MBTN13",
+    "MBTN14",
+    "MBTN15",
+    "MBTN16",
+    "MBTN17",
+    "MBTN18",
+    "MBTN19",
+};
+
+fn mpvButtonName(index: u8) []const u8 {
+    return mpv_button_names[index];
+}
+
+fn toPhysical(value: f64, scale: c_int) ?c_int {
+    if (!std.math.isFinite(value) or scale <= 0) return null;
+    const scaled = value * @as(f64, @floatFromInt(scale));
+    if (!std.math.isFinite(scaled)) return null;
+    if (scaled > @as(f64, @floatFromInt(std.math.maxInt(c_int)))) return null;
+    if (scaled < @as(f64, @floatFromInt(std.math.minInt(c_int)))) return null;
+    return @intFromFloat(@round(scaled));
+}
+
+fn wheelScale(delta: f64, unit: gdk.ScrollUnit) ?f64 {
+    const magnitude = @abs(delta);
+    if (!std.math.isFinite(magnitude) or magnitude == 0) return null;
+    return switch (unit) {
+        .wheel => magnitude,
+        .surface => @min(1.0, magnitude / 10.0),
+        else => @min(1.0, magnitude / 10.0),
+    };
+}
 
 test "keymap produces mpv key names" {
     var buf: [64]u8 = undefined;
@@ -320,4 +499,41 @@ test "held key matching follows keycode across modifier changes" {
     held.keycode = 10;
     try std.testing.expect(Input.matchesKey(held, gdk.KEY_exclam, 10));
     try std.testing.expect(!Input.matchesKey(held, gdk.KEY_1, 11));
+}
+
+test "mouse button mapping follows gdk numbering" {
+    try std.testing.expectEqual(@as(?u8, 0), buttonIndex(1));
+    try std.testing.expectEqual(@as(?u8, 1), buttonIndex(2));
+    try std.testing.expectEqual(@as(?u8, 2), buttonIndex(3));
+    try std.testing.expect(buttonIndex(4) == null);
+    try std.testing.expect(buttonIndex(7) == null);
+    try std.testing.expectEqual(@as(?u8, 7), buttonIndex(8));
+    try std.testing.expectEqual(@as(?u8, 8), buttonIndex(9));
+    try std.testing.expectEqual(@as(?u8, 9), buttonIndex(10));
+    try std.testing.expectEqualStrings("MBTN_LEFT", mpvButtonName(0));
+    try std.testing.expectEqualStrings("MBTN_RIGHT", mpvButtonName(2));
+    try std.testing.expectEqualStrings("MBTN_BACK", mpvButtonName(7));
+    try std.testing.expectEqualStrings("MBTN_FORWARD", mpvButtonName(8));
+    try std.testing.expectEqualStrings("MBTN19", mpvButtonName(19));
+}
+
+test "pointer coordinates map logical to physical pixels" {
+    try std.testing.expectEqual(@as(?c_int, 123), toPhysical(123.4, 1));
+    try std.testing.expectEqual(@as(?c_int, 247), toPhysical(123.4, 2));
+    try std.testing.expectEqual(@as(?c_int, 0), toPhysical(0.0, 2));
+    try std.testing.expect(toPhysical(std.math.nan(f64), 1) == null);
+    try std.testing.expect(toPhysical(10.0, 0) == null);
+}
+
+test "wheel mapping normalizes units and directions" {
+    try std.testing.expectApproxEqAbs(@as(f64, 1.0), wheelScale(1.0, .wheel).?, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.5), wheelScale(-5.0, .surface).?, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f64, 1.0), wheelScale(50.0, .surface).?, 0.0001);
+    try std.testing.expect(wheelScale(0.0, .wheel) == null);
+    try std.testing.expect(wheelScale(std.math.nan(f64), .wheel) == null);
+
+    var buf: [40]u8 = undefined;
+    const ctrl: gdk.ModifierType = .{ .control_mask = true };
+    try std.testing.expectEqualStrings("Ctrl+WHEEL_UP", modifiedKeyName(&buf, "WHEEL_UP", ctrl).?);
+    try std.testing.expectEqualStrings("Shift+MBTN_LEFT", modifiedKeyName(&buf, "MBTN_LEFT", .{ .shift_mask = true }).?);
 }

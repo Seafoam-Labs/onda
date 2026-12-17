@@ -3,6 +3,7 @@
 const std = @import("std");
 const glib = @import("glib2");
 const mpv = @import("mpv");
+const node = @import("mpv_node.zig");
 
 pub const MAX_DRAIN_EVENTS: usize = 256;
 
@@ -31,6 +32,7 @@ pub const MpvError = error{
 };
 
 pub const InitError = MpvError || error{CreateFailed};
+pub const NodePropertyError = MpvError || node.NodeError;
 
 pub const OptionOverride = struct {
     name: [:0]const u8,
@@ -153,25 +155,101 @@ pub const Player = struct {
         self.terminate();
     }
 
-    pub fn observeProperty(self: *Player, reply_userdata: u64, name: [:0]const u8, format: c_int) MpvError!void {
+    fn activeHandle(self: *Player) MpvError!*mpv.mpv_handle {
         const handle = self.handle orelse return error.Uninitialized;
         if (self.shutting_down.load(.acquire)) return error.Uninitialized;
+        return handle;
+    }
+
+    pub fn observeProperty(self: *Player, reply_userdata: u64, name: [:0]const u8, format: c_int) MpvError!void {
+        const handle = try self.activeHandle();
         try check(mpv.mpv_observe_property(handle, reply_userdata, name.ptr, @intCast(format)));
     }
 
+    pub fn unobserveProperty(self: *Player, reply_userdata: u64) MpvError!void {
+        const handle = try self.activeHandle();
+        try check(mpv.mpv_unobserve_property(handle, reply_userdata));
+    }
+
+    fn isUnavailable(code: c_int) bool {
+        return code == mpv.MPV_ERROR_PROPERTY_UNAVAILABLE or code == mpv.MPV_ERROR_PROPERTY_NOT_FOUND;
+    }
+
     pub fn getPropertyFlag(self: *Player, name: [:0]const u8) MpvError!?bool {
-        const handle = self.handle orelse return error.Uninitialized;
-        if (self.shutting_down.load(.acquire)) return error.Uninitialized;
+        const handle = try self.activeHandle();
         var value: c_int = 0;
         const code = mpv.mpv_get_property(handle, name.ptr, @intCast(mpv.MPV_FORMAT_FLAG), @ptrCast(&value));
-        if (code == mpv.MPV_ERROR_PROPERTY_UNAVAILABLE or code == mpv.MPV_ERROR_PROPERTY_NOT_FOUND) return null;
+        if (isUnavailable(code)) return null;
         try check(code);
         return value != 0;
     }
 
+    pub fn getPropertyInt64(self: *Player, name: [:0]const u8) MpvError!?i64 {
+        const handle = try self.activeHandle();
+        var value: i64 = 0;
+        const code = mpv.mpv_get_property(handle, name.ptr, @intCast(mpv.MPV_FORMAT_INT64), @ptrCast(&value));
+        if (isUnavailable(code)) return null;
+        try check(code);
+        return value;
+    }
+
+    pub fn getPropertyDouble(self: *Player, name: [:0]const u8) MpvError!?f64 {
+        const handle = try self.activeHandle();
+        var value: f64 = 0;
+        const code = mpv.mpv_get_property(handle, name.ptr, @intCast(mpv.MPV_FORMAT_DOUBLE), @ptrCast(&value));
+        if (isUnavailable(code)) return null;
+        try check(code);
+        return value;
+    }
+
+    /// Caller owns the returned string and frees it with the player allocator.
+    pub fn getPropertyString(self: *Player, name: [:0]const u8) MpvError!?[:0]u8 {
+        const handle = try self.activeHandle();
+        var raw: [*c]u8 = null;
+        const code = mpv.mpv_get_property(handle, name.ptr, @intCast(mpv.MPV_FORMAT_STRING), @ptrCast(&raw));
+        if (isUnavailable(code)) return null;
+        try check(code);
+        if (@intFromPtr(raw) == 0) return null;
+        defer mpv.mpv_free(@ptrCast(raw));
+        const text = std.mem.span(@as([*:0]const u8, @ptrCast(raw)));
+        return try self.allocator.dupeSentinel(u8, text, 0);
+    }
+
+    /// Caller owns the returned value and deinits it with the player allocator.
+    pub fn getPropertyNode(self: *Player, name: [:0]const u8) NodePropertyError!?node.Value {
+        const handle = try self.activeHandle();
+        var raw: mpv.mpv_node = std.mem.zeroes(mpv.mpv_node);
+        const code = mpv.mpv_get_property(handle, name.ptr, @intCast(mpv.MPV_FORMAT_NODE), @ptrCast(&raw));
+        if (isUnavailable(code)) return null;
+        try check(code);
+        return try node.parseAndFree(self.allocator, &raw);
+    }
+
+    pub fn setPropertyFlag(self: *Player, name: [:0]const u8, value: bool) MpvError!void {
+        const handle = try self.activeHandle();
+        var raw: c_int = @intFromBool(value);
+        try check(mpv.mpv_set_property(handle, name.ptr, @intCast(mpv.MPV_FORMAT_FLAG), @ptrCast(&raw)));
+    }
+
+    pub fn setPropertyInt64(self: *Player, name: [:0]const u8, value: i64) MpvError!void {
+        const handle = try self.activeHandle();
+        var raw: i64 = value;
+        try check(mpv.mpv_set_property(handle, name.ptr, @intCast(mpv.MPV_FORMAT_INT64), @ptrCast(&raw)));
+    }
+
+    pub fn setPropertyDouble(self: *Player, name: [:0]const u8, value: f64) MpvError!void {
+        const handle = try self.activeHandle();
+        var raw: f64 = value;
+        try check(mpv.mpv_set_property(handle, name.ptr, @intCast(mpv.MPV_FORMAT_DOUBLE), @ptrCast(&raw)));
+    }
+
+    pub fn setPropertyString(self: *Player, name: [:0]const u8, value: [:0]const u8) MpvError!void {
+        const handle = try self.activeHandle();
+        try check(mpv.mpv_set_property_string(handle, name.ptr, value.ptr));
+    }
+
     pub fn command(self: *Player, args: []const [:0]const u8) MpvError!void {
-        const handle = self.handle orelse return error.Uninitialized;
-        if (self.shutting_down.load(.acquire)) return error.Uninitialized;
+        const handle = try self.activeHandle();
         if (args.len == 0) return error.InvalidParameter;
 
         const argv = try self.allocator.alloc([*c]const u8, args.len + 1);
@@ -217,7 +295,7 @@ pub const Player = struct {
         const self: *Player = @ptrCast(@alignCast(data orelse return));
         if (self.shutting_down.load(.acquire)) return;
         if (!self.drain_pending.swap(true, .acq_rel)) {
-            glib.MainContext.invoke(null, drainIdle, @ptrCast(self));
+            _ = glib.idleAdd(drainIdle, @ptrCast(self));
         }
     }
 
