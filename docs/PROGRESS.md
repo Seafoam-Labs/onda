@@ -5,6 +5,31 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 2 batch 2: State cache and event wiring, December 17, 2026
+
+- Added `src/state.zig`: display-free read-only cache/reducer with Phase 2
+  scalar fields (`pause`, `time-pos`, `duration`, `eof-reached`, `idle-active`,
+  `seekable`, `volume`, `mute`, `speed`, `fullscreen`), owned
+  filename/path/media-title strings, loading/seeking flags, and 13 property
+  observer descriptors. Supports seeding from sync `Player` getters, property
+  change reduction (including `MPV_FORMAT_NONE` clearing and format checks),
+  and lifecycle event reduction (start/loaded/idle/seek/restart/end-file).
+- Wired `App`: registers all Phase 2 observers before first load, seeds cache,
+  routes `onPlayerEvent` through `events.zig` + `state.zig`, keeps fullscreen
+  bridge driven by cached state, logs mpv warn/error log events and queue
+  overflow, and reports `END_FILE` errors/rejected commands via the existing
+  Pearl failure status overlay. Added translated failure strings.
+- Added state reducer and descriptor unit tests.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **24/24**.
+- Runtime: normal video playback and `q` exit 0; `f`/`Escape` fullscreen
+  property bridge works through cache; missing file produces `END_FILE` error
+  log, keeps app alive, and closes cleanly; temporary instrumentation (removed)
+  confirmed cache updates for `pause`, `duration`, `time-pos`, and `filename`.
+
 ## Phase 2 batch 1: Player property/event foundation, December 17, 2026
 
 - Added `src/mpv_node.zig`: recursive `mpv_node` parser into owned Zig tagged

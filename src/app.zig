@@ -9,10 +9,12 @@ const gtk = @import("gtk4");
 const mpv = @import("mpv");
 const pearl = @import("pearl");
 const cli = @import("cli.zig");
+const events = @import("events.zig");
 const i18n = @import("i18n.zig");
 const input = @import("input.zig");
 const pending = @import("pending.zig");
 const player = @import("player.zig");
+const state = @import("state.zig");
 const surface = @import("surface.zig");
 
 pub const App = struct {
@@ -25,7 +27,9 @@ pub const App = struct {
     window: ?*gtk.Window = null,
     overlay: ?*gtk.Overlay = null,
     status_widget: ?*gtk.Widget = null,
+    status_title: ?*gtk.Label = null,
     status_detail: ?*gtk.Label = null,
+    cache: state.State = .{},
     pending: pending.Pending = .{},
     ui_initialized: bool = false,
     shutting_down: bool = false,
@@ -44,11 +48,13 @@ pub const App = struct {
             return err;
         };
         errdefer {
+            self.cache.deinit(self.allocator);
             self.player.deinit();
             self.style.deinit();
             self.gtk_app.unref();
         }
-        try self.player.observeProperty(1, "fullscreen", mpv.MPV_FORMAT_FLAG);
+        try state.observeAll(&self.player);
+        self.cache.seed(self.allocator, &self.player);
         _ = gio.Application.signals.activate.connect(self.gtk_app.as(gio.Application), *App, onActivate, self, .{});
         _ = gio.Application.signals.command_line.connect(self.gtk_app.as(gio.Application), *App, onCommandLine, self, .{});
         self.signal_source_id = glibunix.signalAdd(@intCast(@backingInt(std.posix.SIG.TERM)), onSigterm, @ptrCast(self));
@@ -74,6 +80,7 @@ pub const App = struct {
         if (self.ui_initialized) self.input.deinit();
         if (self.window) |window| window.destroy();
         self.window = null;
+        self.cache.deinit(self.allocator);
         self.pending.deinit(self.allocator);
         self.style.deinit();
         self.gtk_app.unref();
@@ -162,8 +169,7 @@ pub const App = struct {
         window.present();
         window.setFocus(area.as(gtk.Widget));
         _ = area.as(gtk.Widget).grabFocus();
-        const initial_fullscreen = self.player.getPropertyFlag("fullscreen") catch null;
-        if (initial_fullscreen orelse false) window.fullscreen();
+        if (self.cache.fullscreen) window.fullscreen();
     }
 
     fn buildControlBar(self: *App) *gtk.Widget {
@@ -214,12 +220,14 @@ pub const App = struct {
         const action: [:0]const u8 = if (replace) "replace" else "append";
         self.player.command(&.{ "loadfile", file, action }) catch |err| {
             std.log.err("loadfile failed for {s}: {s}", .{ file, @errorName(err) });
+            self.showFailureFormatted(i18n.tr("Load failed"), "Load failed: {error}", @errorName(err));
         };
     }
 
     fn runCommand(self: *App, args: []const [:0]const u8) void {
         self.player.command(args) catch |err| {
             std.log.err("command failed: {s}", .{@errorName(err)});
+            self.showFailureFormatted(i18n.tr("Command failed"), "Command failed: {error}", @errorName(err));
         };
     }
 
@@ -238,17 +246,35 @@ pub const App = struct {
             return;
         }
         if (self.shutting_down) return;
-        if (id == mpv.MPV_EVENT_PROPERTY_CHANGE) {
-            const prop: *const mpv.mpv_event_property = @ptrCast(@alignCast(event.*.data orelse return));
-            if (prop.name == null) return;
-            const name = std.mem.span(@as([*:0]const u8, @ptrCast(prop.name)));
-            if (std.mem.eql(u8, name, "fullscreen") and
-                prop.format == @as(mpv.mpv_format, @intCast(mpv.MPV_FORMAT_FLAG)) and
-                prop.data != null)
-            {
-                const value: *const c_int = @ptrCast(@alignCast(prop.data.?));
-                self.applyFullscreen(value.* != 0);
+
+        self.cache.applyEvent(self.allocator, event) catch |err| {
+            std.log.err("state update failed: {s}", .{@errorName(err)});
+        };
+
+        if (events.propertyChange(event)) |change| {
+            if (std.mem.eql(u8, change.name, "fullscreen")) self.applyFullscreen(self.cache.fullscreen);
+            return;
+        }
+        if (events.endFile(event)) |end| {
+            if (@as(c_int, @intCast(end.reason)) == mpv.MPV_END_FILE_REASON_ERROR) {
+                const detail = player.errorString(end.error_code);
+                std.log.err("playback error: {s}", .{detail});
+                self.showFailureFormatted(i18n.tr("Playback failed"), "Playback failed: {error}", detail);
             }
+            return;
+        }
+        if (events.logMessage(event)) |log| {
+            const text = std.mem.trimEnd(u8, log.text, "\r\n");
+            const level: c_int = @intCast(log.log_level);
+            if (level <= mpv.MPV_LOG_LEVEL_ERROR) {
+                std.log.err("{s}: {s}", .{ log.prefix, text });
+            } else if (level <= mpv.MPV_LOG_LEVEL_WARN) {
+                std.log.warn("{s}: {s}", .{ log.prefix, text });
+            }
+            return;
+        }
+        if (id == mpv.MPV_EVENT_QUEUE_OVERFLOW) {
+            std.log.warn("mpv event queue overflow", .{});
         }
     }
 
@@ -283,23 +309,31 @@ pub const App = struct {
     }
 
     fn showContextFailure(self: *App, detail: []const u8) void {
-        const overlay = self.overlay orelse return;
-        var buffer: [512]u8 = undefined;
-        const fallback = i18n.tr("The render context could not be created; audio playback continues.");
-        const detail_text = if (detail.len > 0)
-            i18n.format(&buffer, "Render context failed: {error}", &.{.{ .name = "error", .value = detail }}) catch fallback
-        else
-            fallback;
+        if (detail.len > 0) {
+            self.showFailureFormatted(i18n.tr("Video output unavailable"), "Render context failed: {error}", detail);
+        } else {
+            self.showFailure(i18n.tr("Video output unavailable"), i18n.tr("The render context could not be created; audio playback continues."));
+        }
+    }
 
+    fn showFailureFormatted(self: *App, title: [:0]const u8, template: [:0]const u8, detail: []const u8) void {
+        var buffer: [512]u8 = undefined;
+        const text = i18n.format(&buffer, template, &.{.{ .name = "error", .value = detail }}) catch i18n.tr("The operation failed.");
+        self.showFailure(title, text);
+    }
+
+    fn showFailure(self: *App, title: [:0]const u8, detail: [:0]const u8) void {
+        const overlay = self.overlay orelse return;
         if (self.status_detail) |label| {
-            label.setText(detail_text.ptr);
+            if (self.status_title) |title_label| title_label.setText(title.ptr);
+            label.setText(detail.ptr);
             if (self.status_widget) |widget| widget.setVisible(1);
             return;
         }
 
-        const title = pearl.widgets.label(i18n.tr("Video output unavailable").ptr, "pearl-card-title");
-        const detail_label = pearl.widgets.label(detail_text.ptr, "pearl-secondary");
-        const status = pearl.widgets.status(.failure, title, detail_label);
+        const title_label = pearl.widgets.label(title.ptr, "pearl-card-title");
+        const detail_label = pearl.widgets.label(detail.ptr, "pearl-secondary");
+        const status = pearl.widgets.status(.failure, title_label, detail_label);
         const status_widget = status.as(gtk.Widget);
         status_widget.setHalign(.center);
         status_widget.setValign(.center);
@@ -309,6 +343,7 @@ pub const App = struct {
         status_widget.setMarginBottom(16);
         overlay.addOverlay(status_widget);
         self.status_widget = status_widget;
+        self.status_title = title_label;
         self.status_detail = detail_label;
     }
 

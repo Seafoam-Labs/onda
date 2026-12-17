@@ -39,5 +39,6 @@ test {
     _ = @import("mpv_node.zig");
     _ = @import("pending.zig");
     _ = @import("player.zig");
+    _ = @import("state.zig");
     _ = @import("surface.zig");
 }
