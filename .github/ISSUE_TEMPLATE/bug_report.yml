@@ -1,0 +1,50 @@
+name: Bug report
+description: Something in onda isn't working
+labels: [bug]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: What part of the project does this relate to?
+      options:
+        - Video rendering / playback
+        - Controls (transport, seekbar, volume)
+        - Playlist
+        - Track selection / menus
+        - Input forwarding / key & mouse bindings
+        - File chooser / drag-and-drop / CLI
+        - Window / fullscreen / appearance
+        - MPRIS / D-Bus
+        - Settings
+        - Build & packaging
+        - Other / not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Press ...
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: onda version
+      description: From `onda --version` or the package version.
+      placeholder: e.g. 0.1.0
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: mpv version, libpearl version, and Wayland/X11 session.
+      placeholder: e.g. mpv 0.42.0, libpearl 0.1.1-1, Wayland

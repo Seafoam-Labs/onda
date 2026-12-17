@@ -1,0 +1,35 @@
+name: Feature request
+description: Suggest an idea or improvement for onda
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: What part of the project does this relate to?
+      options:
+        - Video rendering / playback
+        - Controls (transport, seekbar, volume)
+        - Playlist
+        - Track selection / menus
+        - Input forwarding / key & mouse bindings
+        - File chooser / drag-and-drop / CLI
+        - Window / fullscreen / appearance
+        - MPRIS / D-Bus
+        - Settings
+        - Build & packaging
+        - Other / not sure
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What would you like to see?
+      description: Describe the feature and the problem it would solve. Note that onda follows mpv's behavior and avoids new player features.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or other approaches you've thought about.
