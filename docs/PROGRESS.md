@@ -5,6 +5,59 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 2 batch 4: Control bar controls and seekbar UI, December 17, 2026
+
+- Control bar now has a seekbar row (custom `GtkScale`, elapsed/remaining time
+  labels, reserved hover-target label row) and a transport row with dynamic
+  play/pause icon, mute button, and a 0–100 volume `GtkScale` beside the
+  existing prev/next/stop buttons.
+- Seekbar UI is wired to `seekbar.Seekbar`: pointer click/drag uses claimed
+  click gesture + motion controller, suppresses observed time while dragging,
+  seeks on release via `seek <percent> absolute-percent`, throttles updates at
+  100 ms via a 100 ms GLib tick source, disables when unseekable/duration
+  unknown, and shows the hover/drag target time in the viewfinder row near the
+  pointer.
+- Dynamic state updates: play/pause glyph follows `pause`/`idle-active`;
+  volume glyph uses Pearl `volumeSymbol` and follows `mute`/`volume`; controls
+  send standard mpv commands (`cycle pause`, `cycle mute`, `set volume`,
+  `seek`, playlist/stop commands) with existing rejected-command reporting.
+- Added time formatting helper/tests in `src/seekbar.zig`; fixed mute command
+  argument list to pass `"cycle"` and `"mute"` separately.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **29/29**.
+- Runtime with pointer injection (`wlrctl pointer`, screenshots, mpv log):
+  - Hovering seekbar displayed target `00:15` at ~50% and click issued a seek
+    to the clicked position.
+  - Play/pause button toggled `cycle pause`, mute button logged `cycle mute`,
+    volume click logged `set volume 54`; icons/progress updated.
+  - Close window, SIGTERM, and Ctrl+Q while playing exited 0 with no timer/GL
+    warnings.
+
+Follow-up seekbar transition fix: changed the seekbar release command to
+`seek <seconds> absolute` (allowed by §5.2). mpv's `absolute-percent` defaults
+to keyframe seeks, so the test video (keyframes at 8.33/16.67/25 s) jumped to
+8.33 s for a 15 s click; `absolute` is exact by default. Also added a
+post-release seek latch (`seek_latched`/`seek_restarted`) that suppresses stale
+pre-seek `time-pos` events until `MPV_EVENT_SEEK` → `PLAYBACK_RESTART` → a new
+`time-pos` change, preventing the seekbar/time labels from snapping back to
+the old position. Verified click at 50% logged
+`seek target="15.000000" flags="absolute"`, playback restarted at 15.000000,
+and the UI showed 00:15 at the clicked position.
+
+Stop/idle frame cleanup: `Surface` now holds a `blank` flag; `App` sets it on
+`END_FILE`/`IDLE` and clears it on `START_FILE`. `areaRender` clears the bound
+FBO to black when blank, and queues a render on the transition. Verified with
+screenshots: Stop clears the previous video frame to black, and loading a new
+file afterwards renders normally. The apparent stop-button "freeze" was
+investigated: `mpv_command("stop")` returned in 0 ms and Ctrl+Q/window-close
+after Stop exited in ~330 ms with local h264/nvdec + PipeWire. It is the
+intentional §7.2 focus guard: clicking a GTK button moves focus to it, so mpv
+binding `q` is not forwarded until the video surface is focused again;
+reserved `Ctrl+Q` remains the global quit shortcut.
+
 ## Phase 2 batch 3: Seekbar state machine, December 17, 2026
 
 - Added `src/seekbar.zig` (display-free pure state machine for §9.2):
