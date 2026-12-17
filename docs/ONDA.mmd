@@ -8,7 +8,7 @@ flowchart TB
             C["Controller<br/>read-only state cache; playlist mirror;<br/>seekbar latch; feedback toasts;<br/>property bridges"]
             MP["MPRIS (Phase 5)<br/>D-Bus, org.mpris.MediaPlayer2.onda [PROBE]"]
             P["Player<br/>libmpv wrapper: options, sync commands,<br/>property observers, bounded event drain"]
-            S["Surface<br/>GtkGLArea; render ctx lifecycle;<br/>GTK's own FBO (queried), flip_y, physical pixels;<br/>GL API explicit [PROBE], auto-render off"]
+            S["Surface<br/>GtkGLArea; render ctx lifecycle;<br/>GTK's own FBO (queried), flip_y, physical pixels;<br/>GL+GLES allowed, auto-render off"]
         end
         subgraph MPVT["mpv's own threads"]
             RC["Render context<br/>vo=libmpv, OpenGL,<br/>advanced control off,<br/>epoxy_eglGetProcAddress"]

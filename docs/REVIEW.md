@@ -24,6 +24,18 @@ override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 - Sections updated: §2, §3 item 1, §11.1, §11.2, §12 Phase 1, §13 item 6
 - Diagram: unchanged (build wiring only)
 
+## Phase 1 render surface findings — accepted December 17, 2026
+
+- Reviewer: project maintainer
+- Change: set `vo=libmpv` explicitly in the option overrides; record that mpv
+  0.42's `vo=libmpv` uses the legacy `gpu` renderer (no pin); allow GL and GLES
+  in `GtkGLArea` because desktop-GL-only context creation fails on
+  Wayland/NVIDIA GTK 4.24 while GLES 3.2 works; record verified epoxy proc
+  resolution, backend display-getter modules (`gdkwayland4`, `gdkx114`), the
+  `handles_command_line` flag field, and the `"warn"` log level
+- Sections updated: §2, §5.1, §5.7, §6.1–§6.3, §10.1, §11.2, §14
+- Diagram: unchanged
+
 ## Adding entries
 
 Record each deliberate specification or architecture change with the reviewer,

@@ -64,9 +64,9 @@ persistent chrome and common feedback are Pearl.
 - Zig **0.17.1**, distro pin `zig=0.17.1`.
 - GTK **4.24.2**, GLib **2.90.2**, `glib-compile-resources` present.
 - mpv **0.42.0**, libmpv client API **2.6.0**; headers `/usr/include/mpv/{client,render,render_gl}.h`.
-- **gpu-next is the default VO since mpv 0.41** — the earlier "0.43 switches to
-  gpu-next" risk is stale. The render spike runs against 0.42 now. **[PROBE]** which
-  renderer vo=libmpv uses on 0.42 (see §6.1).
+- **gpu-next is the default standalone VO since mpv 0.41**, but `vo=libmpv`
+  must be set explicitly and uses the legacy `gpu` renderer on 0.42 / client API
+  2.6; verified in the Phase 1 render probe (see §6.1).
 - libpearl **0.1.1-1** installed (seafoam-labs repo):
   - core: `/usr/lib/libpearl-1.so.0.1.0` (soname `libpearl-1.so.0`)
   - data: `/usr/share/libpearl/1/{style.css,icons}`
@@ -169,9 +169,11 @@ overridden; user config loads normally and may change anything.
 | `terminal` | `no` | embedding |
 | `osc` | `no` | presentation |
 | `osd-level` | `0` | presentation |
+| `vo` | `libmpv` | embedding |
 
-vo=libmpv is implied by creating the render context (§6); do not set `vo` to a
-standalone driver. **Do not** set `config=no`, `input-default-bindings=no`,
+`vo=libmpv` must be set explicitly: on mpv 0.42, auto-probing skips `libmpv`
+outside macOS and would create a standalone VO even with a render context
+(§6.1). Do not set any other `vo`. **Do not** set `config=no`, `input-default-bindings=no`,
 `hwdec`, `keep-open`, `ytdl`, `volume-max`, `input-cursor`, `load-scripts=no` —
 these stay upstream. (hwdec default is `no`; Phase 1 enables it temporarily to
 verify interop, §6.6.)
@@ -306,8 +308,9 @@ Drain `mpv_wait_event(ctx, 0)`; dispatch by `mpv_event_id` (client.h:1250+):
 | `MPV_EVENT_COMMAND_REPLY` | 5 | generic; not used for sync MVP |
 
 `MPV_END_FILE_REASON_{EOF=0,STOP=2,QUIT=3,ERROR=4,REDIRECT=5}`.
-Request log messages: `mpv_request_log_messages(ctx, "warn")` **[PROBE]** exact
-min level; "warn" is the intended default.
+Request log messages: `mpv_request_log_messages(ctx, "warn")` — verified
+`"warn"` is a valid level (client.h lists `no fatal error warn info v debug
+trace`).
 
 ---
 
@@ -320,18 +323,23 @@ below; anything unverified is **[PROBE]**.
 
 - Render API type string: `MPV_RENDER_API_TYPE_OPENGL` (`"opengl"`), via
   `MPV_RENDER_PARAM_API_TYPE=1`. OpenGL only (`render_gl.h`); no software fallback.
-- Creating the render context switches mpv to **vo=libmpv**. **[PROBE]** confirm
-  which GPU renderer (gpu vs gpu-next) vo=libmpv uses on 0.42 and whether any
-  option must pin it; the earlier gpu-next risk is stale (§2).
+- Set **`vo=libmpv`** explicitly in the §5.1 option overrides. On mpv 0.42,
+  creating a render context alone does not select it; auto-probing picks
+  `gpu-next` and opens a standalone VO.
+- On mpv 0.42 / client API 2.6, `vo=libmpv` uses the legacy **`gpu`** renderer
+  (`gl_video` via `libmpv_gpu`), not `gpu-next`; no option pin is needed.
+  Verified in the Phase 1 render probe (logs: `VO: [libmpv]`,
+  `libmpv_render`, no `vo/gpu-next`).
 - `MPV_RENDER_PARAM_ADVANCED_CONTROL=10` stays **off** (default). With it off,
   `mpv_render_context_update()` is optional but onda calls it to check
   `MPV_RENDER_UPDATE_FRAME` before rendering.
 
 ### 6.2 GL area setup
 
-- `gtk_gl_area_set_allowed_apis(area, GDK_GL_API_GL)` to force desktop GL **[PROBE]**
-  (mpv's GL backend requirements on this machine; GLES may also work — verify).
-  `gtk_gl_area_set_use_es` is deprecated in 4.12 for `set_allowed_apis`.
+- `gtk_gl_area_set_allowed_apis(area, GDK_GL_API_GL | GDK_GL_API_GLES)` (allow
+  both; do not force desktop GL alone). On Wayland/NVIDIA GTK 4.24, GL-only
+  fails context creation; GTK then selects GLES 3.2, which mpv's render API
+  supports. `gtk_gl_area_set_use_es` is deprecated in 4.12 for `set_allowed_apis`.
 - `gtk_gl_area_set_auto_render(area, FALSE)` — onda drives renders from mpv's
   update callback, not GTK's auto-render.
 - Connect `realize`, `unrealize`, `render` (and `create-context` if needed).
@@ -343,15 +351,14 @@ below; anything unverified is **[PROBE]**.
 - `MPV_RENDER_PARAM_OPENGL_INIT_PARAMS=2` → `mpv_opengl_init_params{
   .get_proc_address = cb, .get_proc_address_ctx = ... }`.
   - **cb backs onto `epoxy_eglGetProcAddress(name)`** (GTK4 is EGL-based;
-    `epoxy_glGetProcAddress` does not exist here, §2). **[PROBE]** verify all
-    mpv-required procs resolve; if a core function returns NULL, add a
-    `dlsym`/`epoxy_glXGetProcAddressARB` fallback.
+    `epoxy_glGetProcAddress` does not exist here, §2). Verified: it resolves all
+    procs requested by mpv 0.42's render backend; no fallback needed. Note epoxy
+    exports these as function-pointer variables (`extern var epoxy_...`).
 - `MPV_RENDER_PARAM_WL_DISPLAY=9` (Wayland) or `MPV_RENDER_PARAM_X11_DISPLAY=8`
-  (X11) — native display handle for hwdec interop. Detect backend at runtime
-  (`GDK_IS_WAYLAND_DISPLAY` / `GDK_IS_X11_DISPLAY`); obtain via
-  `gdk_wayland_display_get_wl_display` / `gdk_x11_display_get_xdisplay`.
-  **[PROBE]** exact zig-gobject module / extern wiring for these backend getters
-  (gtk4-wayland / gtk4-x11). The display must stay valid for the context lifetime.
+  (X11) — native display handle for hwdec interop. Detect backend at runtime via
+  `gobject.ext.cast` to the pinned gobject modules `gdkwayland4.WaylandDisplay`
+  (`getWlDisplay`) or `gdkx114.X11Display` (`getXdisplay`). Both paths verified
+  in the Phase 1 render probe. The display must stay valid for the context lifetime.
 - Immediately after create: `mpv_render_context_set_update_callback(rc, cb, ctx)`.
 - Then release pending files (§10.3).
 
@@ -595,8 +602,8 @@ The binding stays mpv's; the window action is onda's projection.
 1. `gtk.init()`; `pearl.init()`; `Style.init(display)`; register icon resource path
    (`/org/libpearl/icons`) per libpearl demo.
 2. `GApplication` id `org.aqueous.Onda`, **HANDLES_COMMAND_LINE**, single instance.
-   **[PROBE]** exact zig-gobject flags-struct field (demo used `.{ .non_unique = true }`;
-   confirm `handles_command_line` field name against the pinned binding).
+   Use `gtk.Application.new("org.aqueous.Onda", .{ .handles_command_line = true })`
+   (`gio.ApplicationFlags.handles_command_line` verified in the pinned bindings).
 3. `mpv_create` → set overrides (§5.1) → `mpv_initialize`.
 4. `mpv_set_wakeup_callback`; `mpv_observe_property` (§5.3); `mpv_request_log_messages`.
 5. Build UI + GLArea; connect realize/unrealize/render.
@@ -666,8 +673,9 @@ during playback exits cleanly via this sequence.
   pattern).
 - epoxy: `linkSystemLibrary("epoxy", pkg-config)`; bind `epoxy_eglGetProcAddress`
   (translate_c header `<epoxy/gl.h>` or extern decl).
-- GDK backend display getters: gtk4-wayland / gtk4-x11 headers
-  (`gdk/gdkwayland.h`, `gdk/gdkx11.h`) via translate_c/extern **[PROBE]**.
+- GDK backend display getters: add gobject modules `gdkwayland4` and `gdkx114`
+  from the same dependency instance (no translate_c headers needed); verified in
+  the Phase 1 render probe on both backends.
 - The facade already links gtk4 + libpng/libarchive/libcurl; onda inherits those.
   `glib-compile-resources` runs inside libpearl's build.
 - Executable `onda`; install desktop `org.aqueous.Onda.desktop`, icon
@@ -793,8 +801,8 @@ Render/GL lifecycle and hwdec are manual Phase 1 gates (no headless GL assumptio
 - **Calling mpv/GTK from wakeup/update callbacks** → callbacks only schedule idles.
 - **Unbounded drain loop** → bound + re-arm (§8.2).
 - **Second gobject dependency instance** → reuse libpearl's exact pin (§11).
-- **`vo=gpu-next` with a render context** → render API uses **vo=libmpv**; don't set a
-  standalone VO.
+- **A standalone VO with a render context** → render API requires **`vo=libmpv`**
+  set explicitly in the §5.1 overrides; auto-probing does not select it on mpv 0.42.
 - **Restyling subtitles / reimplementing mpv console/stats/select** → out of scope
   (content / Pragmatic Pearl keeps them mpv-styled).
 - **New player features** (previews, auto-skip, resume logic) → forbidden (§1).
