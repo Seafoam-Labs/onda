@@ -101,6 +101,11 @@ pub fn reservedAction(keyval: c_uint, state: gdk.ModifierType) ?ReservedAction {
     return null;
 }
 
+pub fn focusTraversalKey(keyval: c_uint, state: gdk.ModifierType) bool {
+    if (state.control_mask or state.alt_mask or state.meta_mask or state.super_mask) return false;
+    return keyval == gdk.KEY_Tab or keyval == gdk.KEY_ISO_Left_Tab or keyval == gdk.KEY_KP_Tab;
+}
+
 pub fn keyName(out: []u8, keyval: c_uint, state: gdk.ModifierType) ?[]const u8 {
     if (isModifierKey(keyval)) return null;
 
@@ -298,7 +303,7 @@ pub const Input = struct {
             self.handleReserved(action);
             return 1;
         }
-        if (self.area.as(gtk.Widget).hasFocus() == 0) return 0;
+        if (focusTraversalKey(keyval, state)) return 0;
         if (isModifierKey(keyval)) return 1;
         for (self.held.items) |held| {
             if (matchesKey(held, keyval, keycode)) return 1;
@@ -491,6 +496,18 @@ test "reserved keys are matched before forwarding" {
     try std.testing.expectEqual(ReservedAction.open, reservedAction(gdk.KEY_o, ctrl).?);
     try std.testing.expectEqual(ReservedAction.preferences, reservedAction(gdk.KEY_comma, ctrl).?);
     try std.testing.expect(reservedAction(gdk.KEY_q, .{}) == null);
+}
+
+test "only Tab focus traversal is deferred to GTK" {
+    const no_mods: gdk.ModifierType = .{};
+    const shift: gdk.ModifierType = .{ .shift_mask = true };
+    const ctrl: gdk.ModifierType = .{ .control_mask = true };
+    try std.testing.expect(focusTraversalKey(gdk.KEY_Tab, no_mods));
+    try std.testing.expect(focusTraversalKey(gdk.KEY_ISO_Left_Tab, shift));
+    try std.testing.expect(focusTraversalKey(gdk.KEY_KP_Tab, no_mods));
+    try std.testing.expect(!focusTraversalKey(gdk.KEY_Tab, ctrl));
+    try std.testing.expect(!focusTraversalKey(gdk.KEY_Left, no_mods));
+    try std.testing.expect(!focusTraversalKey(gdk.KEY_space, no_mods));
 }
 
 test "held key matching follows keycode across modifier changes" {

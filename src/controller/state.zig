@@ -3,6 +3,7 @@
 const std = @import("std");
 const mpv = @import("mpv");
 const events = @import("../player/events.zig");
+const node = @import("../player/mpv_node.zig");
 const player = @import("../player/player.zig");
 
 pub const PropertySpec = struct {
@@ -28,6 +29,7 @@ pub const property_specs = [_]PropertySpec{
     .{ .id = 14, .name = "window-scale", .format = mpv.MPV_FORMAT_DOUBLE },
     .{ .id = 15, .name = "window-minimized", .format = mpv.MPV_FORMAT_FLAG },
     .{ .id = 16, .name = "window-maximized", .format = mpv.MPV_FORMAT_FLAG },
+    .{ .id = 17, .name = "video-params", .format = mpv.MPV_FORMAT_NODE },
 };
 
 pub fn observeAll(player_ref: *player.Player) player.MpvError!void {
@@ -50,6 +52,8 @@ pub const State = struct {
     window_scale: ?f64 = null,
     window_minimized: bool = false,
     window_maximized: bool = false,
+    video_display_width: ?i64 = null,
+    video_display_height: ?i64 = null,
     loading: bool = false,
     seeking: bool = false,
     filename: ?[:0]u8 = null,
@@ -77,6 +81,11 @@ pub const State = struct {
         if (player_ref.getPropertyDouble("window-scale") catch null) |value| self.window_scale = value;
         if (player_ref.getPropertyFlag("window-minimized") catch null) |value| self.window_minimized = value;
         if (player_ref.getPropertyFlag("window-maximized") catch null) |value| self.window_maximized = value;
+        if (player_ref.getPropertyNode("video-params") catch null) |value| {
+            var parsed = value;
+            defer parsed.deinit(allocator);
+            self.applyVideoParams(&parsed);
+        }
         seedString(allocator, &self.filename, player_ref, "filename");
         seedString(allocator, &self.path, player_ref, "path");
         seedString(allocator, &self.media_title, player_ref, "media-title");
@@ -102,6 +111,26 @@ pub const State = struct {
         }
         if (@as(c_int, @intCast(change.format)) != expected) return;
         if (change.double()) |value| slot.* = value;
+    }
+
+    fn applyVideoParams(self: *State, value: *const node.Value) void {
+        const width = mapInt(value.mapGet("dw")) orelse {
+            self.video_display_width = null;
+            self.video_display_height = null;
+            return;
+        };
+        const height = mapInt(value.mapGet("dh")) orelse {
+            self.video_display_width = null;
+            self.video_display_height = null;
+            return;
+        };
+        if (width > 0 and height > 0) {
+            self.video_display_width = width;
+            self.video_display_height = height;
+        } else {
+            self.video_display_width = null;
+            self.video_display_height = null;
+        }
     }
 
     fn applyString(allocator: std.mem.Allocator, slot: *?[:0]u8, change: events.PropertyChange, expected: c_int) std.mem.Allocator.Error!void {
@@ -148,6 +177,28 @@ pub const State = struct {
             applyFlag(&self.window_minimized, change, mpv.MPV_FORMAT_FLAG);
         } else if (std.mem.eql(u8, change.name, "window-maximized")) {
             applyFlag(&self.window_maximized, change, mpv.MPV_FORMAT_FLAG);
+        } else if (std.mem.eql(u8, change.name, "video-params")) {
+            if (isNone(change)) {
+                self.video_display_width = null;
+                self.video_display_height = null;
+                return;
+            }
+            if (@as(c_int, @intCast(change.format)) != mpv.MPV_FORMAT_NODE) return;
+            const raw = change.node() orelse {
+                self.video_display_width = null;
+                self.video_display_height = null;
+                return;
+            };
+            var value = node.parse(allocator, raw) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => {
+                    self.video_display_width = null;
+                    self.video_display_height = null;
+                    return;
+                },
+            };
+            defer value.deinit(allocator);
+            self.applyVideoParams(&value);
         } else if (std.mem.eql(u8, change.name, "filename")) {
             try applyString(allocator, &self.filename, change, mpv.MPV_FORMAT_STRING);
         } else if (std.mem.eql(u8, change.name, "path")) {
@@ -196,6 +247,14 @@ pub const State = struct {
     }
 };
 
+fn mapInt(value: ?*const node.Value) ?i64 {
+    const item = value orelse return null;
+    return switch (item.*) {
+        .int64 => |number| number,
+        else => null,
+    };
+}
+
 fn seedString(allocator: std.mem.Allocator, slot: *?[:0]u8, player_ref: *player.Player, name: [:0]const u8) void {
     const value = player_ref.getPropertyString(name) catch return;
     if (value) |text| {
@@ -212,13 +271,15 @@ fn testChange(name: []const u8, format: c_int, data: ?*const anyopaque) events.P
 }
 
 test "property observer descriptors cover phase 2 properties" {
-    try std.testing.expectEqual(@as(usize, 16), property_specs.len);
+    try std.testing.expectEqual(@as(usize, 17), property_specs.len);
     try std.testing.expectEqualStrings("time-pos", property_specs[1].name);
     try std.testing.expectEqual(mpv.MPV_FORMAT_DOUBLE, property_specs[1].format);
     try std.testing.expectEqualStrings("media-title", property_specs[12].name);
     try std.testing.expectEqual(mpv.MPV_FORMAT_STRING, property_specs[12].format);
     try std.testing.expectEqualStrings("window-scale", property_specs[13].name);
     try std.testing.expectEqual(mpv.MPV_FORMAT_DOUBLE, property_specs[13].format);
+    try std.testing.expectEqualStrings("video-params", property_specs[16].name);
+    try std.testing.expectEqual(mpv.MPV_FORMAT_NODE, property_specs[16].format);
 }
 
 test "property reducers update cache and clear unavailable values" {
@@ -266,6 +327,21 @@ test "property reducers update cache and clear unavailable values" {
     try std.testing.expect(state.window_maximized);
     try state.applyProperty(allocator, testChange("window-scale", mpv.MPV_FORMAT_NONE, null));
     try std.testing.expect(state.window_scale == null);
+
+    var key_dw: [2:0]u8 = "dw".*;
+    var key_dh: [2:0]u8 = "dh".*;
+    var keys = [_][*c]u8{ &key_dw, &key_dh };
+    var values = [_]mpv.mpv_node{
+        .{ .u = .{ .int64 = 1280 }, .format = @intCast(mpv.MPV_FORMAT_INT64) },
+        .{ .u = .{ .int64 = 720 }, .format = @intCast(mpv.MPV_FORMAT_INT64) },
+    };
+    var list = mpv.mpv_node_list{ .num = 2, .values = &values, .keys = &keys };
+    var params = mpv.mpv_node{ .u = .{ .list = &list }, .format = @intCast(mpv.MPV_FORMAT_NODE_MAP) };
+    try state.applyProperty(allocator, testChange("video-params", mpv.MPV_FORMAT_NODE, &params));
+    try std.testing.expectEqual(@as(?i64, 1280), state.video_display_width);
+    try std.testing.expectEqual(@as(?i64, 720), state.video_display_height);
+    try state.applyProperty(allocator, testChange("video-params", mpv.MPV_FORMAT_NONE, null));
+    try std.testing.expect(state.video_display_width == null and state.video_display_height == null);
 }
 
 test "event reducers track loading, seeking and EOF" {

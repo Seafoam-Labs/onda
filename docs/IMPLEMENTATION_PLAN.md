@@ -48,8 +48,8 @@ would otherwise hide upstream behavior.)
 
 | Surface | Drawn by | Styled by | Input |
 | --- | --- | --- | --- |
-| Transport bar, seekbar, volume, play/pause, track menus, playlist panel, dialogs, error/loading, feedback toasts | **GTK (libpearl widgets)** | **libpearl** | GTK when focused/hovered; sends mpv commands |
-| Video frame | mpv render API | mpv | mpv bindings when video focused |
+| Transport bar, seekbar, volume, play/pause, track menus, playlist panel, dialogs, error/loading, feedback toasts | **GTK (libpearl widgets)** | **libpearl** | GTK for pointer activation; playback keys still forwarded to mpv except Tab traversal |
+| Video frame | mpv render API | mpv | mpv bindings (keyboard forwarded regardless of focused widget except Tab; mouse over video) |
 | Subtitles | mpv (into video) | mpv / user sub options | — (content; never restyled) |
 | mpv console (`), stats (i), select (g-…), their OSD | **mpv (kept loaded)** | **mpv** | mpv (passthrough) |
 
@@ -113,11 +113,12 @@ persistent chrome and common feedback are Pearl.
 5. **Render path**: port Celluloid's GtkGLArea + render-API mechanics (§6).
 6. **Sync commands** + Zig error-set mapping; failures via libpearl `status(.failure)`;
    `log-message` observer for diagnostics.
-7. **Seekbar**: drag latch, seek on release, ~4–10 Hz `time-pos` throttle, disabled
+7. **Seekbar**: drag latch, seek on release, ~20 Hz `time-pos` throttle, disabled
    when duration unknown.
-8. **Input**: mpv owns all playback bindings + mouse; forward everything when video
-   focused; focus-guard for GTK widgets; tiny reserved GUI key set (§7).
-   (Supersedes locked onda-owned shortcuts.)
+8. **Input**: mpv owns all playback bindings + mouse; keyboard is forwarded
+   regardless of which control widget has focus, reserving only Tab/Shift+Tab
+   for GTK focus traversal; pointer input is bounded by overlay/widget hit areas;
+   tiny reserved GUI key set (§7). (Supersedes locked onda-owned shortcuts.)
 9. **Playlist**: mpv is truth via NODE observers; open replaces, drop appends;
    custom GListModel + own row factory.
 10. **File chooser**: `GtkFileChooserNative` (portal; avoids the known GVFS abort).
@@ -452,15 +453,19 @@ buttons that issue standard mpv commands.
   keys: forward as unicode keypress where possible, else drop + log. **[PROBE]**
   IME/dead-key commit forwarding (console typing); preedit is out of scope.
 
-### 7.2 Focus guard (mandatory)
+### 7.2 Input routing and focus (mandatory)
 
-- Keys/mouse go to **mpv only when the video surface has focus/pointer**.
-- When an interactive GTK widget has focus (button, scale, playlist row, popover,
-  entry), GTK consumes the events; **do not forward**. Otherwise mpv's defaults
-  (`SPACE cycle pause`, `ENTER playlist-next`, `ESC set fullscreen no`, `q quit`)
-  would fire alongside GTK activation.
-- Overlay hit-testing: the control bar captures input only on its widget bounds;
-  empty/transparent areas pass through to the video (§9.1).
+- Pointer events go to **mpv only when the pointer is over the video surface**;
+  overlay/widget hit-testing: the control bar captures pointer input only on its
+  widget bounds; empty/transparent areas pass through to the video (§9.1).
+- Keyboard events are forwarded to mpv **regardless of which GTK control widget
+  has focus**, so transport/navigation bindings (`LEFT`/`RIGHT`, `SPACE`, `f`,
+  `q`, etc.) keep working after clicking or activating a control.
+- `Tab` and `Shift+Tab` (without Ctrl/Alt/Meta) are the only keys reserved for
+  GTK focus traversal and are not forwarded to mpv. GUI-only reserved combos
+  (§7.4) are checked before forwarding.
+- Keyboard activation of focused GTK buttons does not apply; buttons are
+  activated via pointer, while keyboard playback bindings always reach mpv.
 
 ### 7.3 Cursor autohide
 
@@ -470,8 +475,9 @@ buttons that issue standard mpv commands.
 
 ### 7.4 Reserved GUI key set (the only key-level deviation)
 
-GUI-only actions mpv does not bind. Checked **first** when video focused;
-everything else forwards to mpv. Combos verified unbound in mpv defaults:
+GUI-only actions mpv does not bind. Checked **first** for keyboard events;
+everything else forwards to mpv except `Tab`/`Shift+Tab` focus traversal (§7.2).
+Combos verified unbound in mpv defaults:
 
 | Key | GUI action |
 | --- | --- |
@@ -481,9 +487,7 @@ everything else forwards to mpv. Combos verified unbound in mpv defaults:
 
 - Documented collision risk: a user `input.conf` binding these combos loses them
   to the GUI. Acceptable, minimal. Keep the set tiny; do not add playback shortcuts.
-- When focus is **not** on the video, GTK handles keys normally (reserved set may
-  still apply as window accelerators). **[PROBE]** exact GTK shortcut controller
-  wiring vs event-controller capture phase.
+- `Tab`/`Shift+Tab` remain GTK focus traversal; all other keys follow §7.2.
 
 ### 7.5 Property bridges (mpv binding → GTK window action)
 
@@ -581,8 +585,8 @@ The binding stays mpv's; the window action is onda's projection.
 
 ### 9.2 Seekbar state machine
 
-- Cache `time-pos`/`duration`; throttle UI updates to ~4–10 Hz (timer or
-  last-update timestamp), not per frame.
+- Cache `time-pos`/`duration`; throttle UI updates to ~20 Hz (50 ms minimum
+  interval, with ~16 ms tick polling for pending updates), not per frame.
 - **Drag latch**: while the user drags, suppress observed `time-pos` → UI updates
   (avoid feedback fight). On release, `seek <fraction*100> absolute-percent`.
 - `duration` unknown/≤0 or `seekable==false` → disable/hide seekbar.

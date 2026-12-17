@@ -114,6 +114,27 @@ override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 - Sections updated: §9.1, §12 Phase 3
 - Diagram: updated control-bar description (fullscreen button)
 
+## Phase 3 keyboard routing amendment — accepted December 17, 2026
+
+- Reviewer: project maintainer
+- Change: forward keyboard events to mpv regardless of which GTK control widget
+  has focus; reserve only `Tab`/`Shift+Tab` for GTK focus traversal. Pointer
+  routing remains bounded by the video surface/control-bar hit areas. This
+  keeps playback/navigation bindings such as `LEFT`/`RIGHT` working after
+  clicking a transport control.
+- Sections updated: §1.2, §3 item 8, §7.2, §7.4
+- Diagram: updated input node and forwarding edge
+
+## Phase 3 seekbar refresh amendment — accepted December 17, 2026
+
+- Reviewer: project maintainer
+- Change: lower the seekbar `time-pos` publish throttle from 100 ms (~10 Hz)
+  to 50 ms (~20 Hz) and poll pending updates every 16 ms instead of 100 ms.
+  This reduces visible seekbar lag during sustained keyboard seeking while
+  keeping UI updates cached and below per-frame cadence.
+- Sections updated: §3 item 7, §9.2
+- Diagram: unchanged
+
 ## Adding entries
 
 Record each deliberate specification or architecture change with the reviewer,

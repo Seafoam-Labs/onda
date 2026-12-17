@@ -6,6 +6,7 @@ const gobject = @import("gobject2");
 const pearl = @import("pearl");
 const i18n = @import("../bootstrap/i18n.zig");
 const seekbar = @import("../controller/seekbar.zig");
+const window_sizing = @import("../controller/window_sizing.zig");
 
 pub const Handlers = struct {
     context: *anyopaque,
@@ -228,6 +229,17 @@ pub const ControlBar = struct {
             button.as(gtk.Widget).setTooltipText(tooltip.ptr);
             pearl.widgets.name(button.as(gtk.Widget), tooltip.ptr);
         }
+    }
+
+    pub fn minimumSize(self: *ControlBar) window_sizing.Size {
+        const root = self.root orelse return .{ .width = 1, .height = 1 };
+        var min_width: c_int = 0;
+        var natural_width: c_int = 0;
+        root.measure(.horizontal, -1, &min_width, &natural_width, null, null);
+        var min_height: c_int = 0;
+        var natural_height: c_int = 0;
+        root.measure(.vertical, -1, &min_height, &natural_height, null, null);
+        return .{ .width = @max(1, min_width), .height = @max(1, min_height) };
     }
 
     pub fn updateSeekView(self: *ControlBar, view: seekbar.View) void {

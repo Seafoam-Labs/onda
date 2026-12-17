@@ -38,6 +38,7 @@ test {
     _ = @import("controller/seekbar.zig");
     _ = @import("controller/state.zig");
     _ = @import("controller/window_bridge.zig");
+    _ = @import("controller/window_sizing.zig");
     _ = @import("player/events.zig");
     _ = @import("player/mpv_node.zig");
     _ = @import("player/player.zig");

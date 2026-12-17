@@ -5,6 +5,65 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Seekbar visual responsiveness, December 17, 2026
+
+- Lowered `seekbar.throttle_ms` from 100 ms to 50 ms (~20 Hz) and added
+  `tick_poll_ms = 16`; App's seek tick now polls at 16 ms while the seekbar
+  still enforces the 50 ms publish interval. Updated seekbar throttle test.
+- Updated spec §3 item 7/§9.2 and recorded the amendment in
+  `docs/REVIEW.md`; no runtime GUI verification run (no desktop interaction).
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **38/38**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+
+## Keyboard routing change, December 17, 2026
+
+- Updated `src/ui/input.zig`: keyboard events are now forwarded to mpv
+  regardless of which GTK control widget has focus; only unmodified
+  `Tab`/`Shift+Tab` (including keypad Tab) defer to GTK focus traversal.
+  Pointer routing remains bounded by the video surface/control-bar hit areas.
+  Added unit test for the Tab traversal key predicate.
+- Updated spec §1.2, §3 item 8, §7.2, §7.4, `docs/ONDA.mmd`, and
+  `docs/REVIEW.md`.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **38/38**.
+- Runtime GUI verification not run (no desktop interaction); keyboard behavior
+  remains to be checked in an approved session.
+
+## Phase 3 batch 2: Window sizing, layout, and fullscreen, December 17, 2026
+
+- Added `src/controller/window_sizing.zig`: initial window sizing from video
+  display dimensions with a 1280×720 cap preserving aspect ratio, plus
+  `atLeast` minimum clamping; unit tests cover common resolutions and invalid
+  inputs.
+- Extended state cache to observe `video-params` (NODE, id 17), parse `dw`/`dh`
+  into `video_display_width`/`height`, seed from `getPropertyNode`, clear on
+  `MPV_FORMAT_NONE`, and handle reducer parsing; added reducer test.
+- App now derives the minimum window size from the control bar's measured
+  minimum (`GtkWidget.measure`, including margins), applies it with
+  `gtk_widget_set_size_request`, and applies initial/default window size from
+  cached video display dimensions on load, `VIDEO_RECONFIG`, and
+  `video-params` property changes when dimensions change (clamped to the
+  minimum). Existing fullscreen/window-scale/minimize/maximize bridges remain.
+- Probe 11: cap chosen as 1280×720; minimum layout metric is derived from the
+  control bar measurement rather than hard-coded. Runtime visual verification
+  of small-window and fullscreen transitions was not run in this session
+  (desktop interaction avoided); recorded as in progress in `docs/PROBES.md`.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **37/37** (adds window-sizing tests, state
+  `video-params` reducer assertions, and main test import).
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig build -Doptimize=ReleaseSafe`: pass.
+
 ## Phase 3 batch 1: UI shell, overlay styling, and fullscreen button, December 17, 2026
 
 - Extracted the control bar widget tree, local widget state caching, and

@@ -14,6 +14,7 @@ const pending = @import("bootstrap/pending.zig");
 const state = @import("controller/state.zig");
 const seekbar = @import("controller/seekbar.zig");
 const window_bridge = @import("controller/window_bridge.zig");
+const window_sizing = @import("controller/window_sizing.zig");
 const events = @import("player/events.zig");
 const player = @import("player/player.zig");
 const control_bar = @import("ui/control_bar.zig");
@@ -44,6 +45,9 @@ pub const App = struct {
     window_scale_event_seen: bool = false,
     applied_window_minimized: bool = false,
     applied_window_maximized: bool = false,
+    min_window_size: window_sizing.Size = .{ .width = 0, .height = 0 },
+    applied_video_width: ?i64 = null,
+    applied_video_height: ?i64 = null,
     surface_ready: bool = false,
     pending: pending.Pending = .{},
     ui_initialized: bool = false,
@@ -193,10 +197,12 @@ pub const App = struct {
         self.window = window;
         self.overlay = overlay;
         self.ui_initialized = true;
-        self.seek_tick_source = glib.timeoutAdd(@intCast(seekbar.throttle_ms), onSeekTick, @ptrCast(self));
+        self.seek_tick_source = glib.timeoutAdd(@intCast(seekbar.tick_poll_ms), onSeekTick, @ptrCast(self));
         window.present();
         window.setFocus(area.as(gtk.Widget));
         _ = area.as(gtk.Widget).grabFocus();
+        self.updateMinimumWindowSize();
+        self.applyVideoSizing();
         self.updateControls();
         if (self.cache.fullscreen) window.fullscreen();
         if (self.cache.window_maximized) window.maximize();
@@ -379,6 +385,7 @@ pub const App = struct {
         self.cache.applyEvent(self.allocator, event) catch |err| {
             std.log.err("state update failed: {s}", .{@errorName(err)});
         };
+        if (id == mpv.MPV_EVENT_VIDEO_RECONFIG) self.applyVideoSizing();
 
         const change = events.propertyChange(event);
         if (id == mpv.MPV_EVENT_SEEK) self.seek_restarted = false;
@@ -416,6 +423,8 @@ pub const App = struct {
                 self.applyWindowMinimized(self.cache.window_minimized);
             } else if (std.mem.eql(u8, prop.name, "window-maximized")) {
                 self.applyWindowMaximized(self.cache.window_maximized);
+            } else if (std.mem.eql(u8, prop.name, "video-params")) {
+                self.applyVideoSizing();
             }
             return;
         }
@@ -462,6 +471,13 @@ pub const App = struct {
         if (fullscreen) window.fullscreen() else window.unfullscreen();
     }
 
+    fn updateMinimumWindowSize(self: *App) void {
+        const window = self.window orelse return;
+        const minimum = self.control_bar.minimumSize();
+        self.min_window_size = minimum;
+        window.as(gtk.Widget).setSizeRequest(minimum.width, minimum.height);
+    }
+
     fn applyWindowScale(self: *App) void {
         const scale = self.cache.window_scale orelse {
             self.applied_window_scale = null;
@@ -478,6 +494,22 @@ pub const App = struct {
         const size = window_bridge.scaledSize(video_width, video_height, scale) orelse return;
         window.setDefaultSize(size.width, size.height);
         self.applied_window_scale = scale;
+    }
+
+    fn applyVideoSizing(self: *App) void {
+        const window = self.window orelse return;
+        const video_width = self.cache.video_display_width orelse return;
+        const video_height = self.cache.video_display_height orelse return;
+        if (self.applied_video_width == video_width and self.applied_video_height == video_height) return;
+        const base = window_sizing.initialSize(video_width, video_height) orelse return;
+        const minimum = if (self.min_window_size.width > 0 and self.min_window_size.height > 0)
+            self.min_window_size
+        else
+            self.control_bar.minimumSize();
+        const target = window_sizing.atLeast(base, minimum);
+        window.setDefaultSize(target.width, target.height);
+        self.applied_video_width = video_width;
+        self.applied_video_height = video_height;
     }
 
     fn applyWindowMinimized(self: *App, minimized: bool) void {
