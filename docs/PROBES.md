@@ -17,7 +17,7 @@ ambiguity, stop and report it before implementing around it.
 | 3 | `mouse` command `mode` choices; VO-space coordinate mapping under fractional scale | Open | |
 | 4 | GL API forcing (`gtk_gl_area_set_allowed_apis`) — desktop GL vs GLES requirement | Open | |
 | 5 | Appearance Snapshot acquisition outside Pearl shell (`selection`/`wire`); fallback | Open | |
-| 6 | zig-gobject `Application` flags field for `HANDLES_COMMAND_LINE`; dependency-option key for `-Dsystem-core`; backend display-getter module/extern wiring | Open | |
+| 6 | zig-gobject `Application` flags field for `HANDLES_COMMAND_LINE`; backend display-getter module/extern wiring | In progress | Verified: `gio.ApplicationFlags` field is `handles_command_line`; `gtk.Application.new(..., .{ .handles_command_line = true })` compiles. Backend getters exist as gobject modules `gdkwayland4` (`WaylandDisplay.getWlDisplay`) and `gdkx114` (`X11Display.getXdisplay`); not yet exercised in-app. (Former `-Dsystem-core` dependency-option sub-probe removed by the 2026-12-16 build-wiring spec amendment.) |
 | 7 | `mpv_request_log_messages` min level string | Open | |
 | 8 | Overlay style tokens from libpearl (else onda-local CSS fallback) | Open | |
 | 9 | MPRIS D-Bus binding (Phase 5) — no new thread zone | Open | |
