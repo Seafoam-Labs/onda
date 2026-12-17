@@ -10,6 +10,7 @@ const mpv = @import("mpv");
 const pearl = @import("pearl");
 const cli = @import("cli.zig");
 const input = @import("input.zig");
+const pending = @import("pending.zig");
 const player = @import("player.zig");
 const surface = @import("surface.zig");
 
@@ -21,8 +22,7 @@ pub const App = struct {
     surface: surface.Surface = undefined,
     input: input.Input = undefined,
     window: ?*gtk.Window = null,
-    pending: std.ArrayList([:0]u8) = .empty,
-    context_ready: bool = false,
+    pending: pending.Pending = .{},
     ui_initialized: bool = false,
     shutting_down: bool = false,
     signal_source_id: c_uint = 0,
@@ -70,7 +70,6 @@ pub const App = struct {
         if (self.ui_initialized) self.input.deinit();
         if (self.window) |window| window.destroy();
         self.window = null;
-        for (self.pending.items) |file| self.allocator.free(file);
         self.pending.deinit(self.allocator);
         self.style.deinit();
         self.gtk_app.unref();
@@ -194,29 +193,16 @@ pub const App = struct {
     }
 
     fn acceptFiles(self: *App, files: []const [:0]u8) !void {
-        var first = true;
-        for (files) |file| {
-            if (self.context_ready) {
-                self.loadFile(file, first);
-            } else {
-                const copy = try self.allocator.dupeSentinel(u8, file, 0);
-                self.pending.append(self.allocator, copy) catch |err| {
-                    self.allocator.free(copy);
-                    return err;
-                };
-            }
-            first = false;
-        }
+        try self.pending.accept(self.allocator, files, self.pendingLoader());
     }
 
-    fn drainPending(self: *App) void {
-        var first = true;
-        for (self.pending.items) |file| {
-            self.loadFile(file, first);
-            self.allocator.free(file);
-            first = false;
-        }
-        self.pending.clearRetainingCapacity();
+    fn pendingLoader(self: *App) pending.Loader {
+        return .{ .context = @ptrCast(self), .callback = onPendingLoad };
+    }
+
+    fn onPendingLoad(context: ?*anyopaque, file: [:0]const u8, replace: bool) void {
+        const self: *App = @ptrCast(@alignCast(context orelse return));
+        self.loadFile(file, replace);
     }
 
     fn loadFile(self: *App, file: [:0]const u8, replace: bool) void {
@@ -284,9 +270,7 @@ pub const App = struct {
     fn onSurfaceContext(context: ?*anyopaque, ready: bool) void {
         _ = ready;
         const self: *App = @ptrCast(@alignCast(context orelse return));
-        if (self.context_ready) return;
-        self.context_ready = true;
-        self.drainPending();
+        self.pending.release(self.allocator, self.pendingLoader());
     }
 
     fn onPreviousClicked(_: *gtk.Button, self: *App) callconv(.c) void {

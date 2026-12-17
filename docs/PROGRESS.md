@@ -5,6 +5,40 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 1 batch 6: Audio-only pre-realize exemption, December 17, 2026
+
+Implemented the §10.3 load gate in a new display-free module and wired it into `App`:
+
+- `src/pending.zig`: FIFO pending queue and `Loader` callback interface.
+  `isAudioOnly` uses GIO content-type guessing (`g_content_type_guess` by
+  filename/URL, stripping URL query/fragment) — MIME/extension pre-check, no
+  file read and no mpv touch; accepts only certain `audio/*` types, excluding
+  audio playlist types (`audio/x-mpegurl`, `audio/x-scpls`, `audio/x-ms-asx`);
+  ambiguous/uncertain types wait for context (conservative, never stranded).
+- `Pending.accept`: loads audio-only files immediately when context is not
+  ready, queues everything else FIFO; first actual load of an invocation uses
+  `replace`, later ones `append`. `Pending.release` drains queued files in FIFO
+  order on context ready or context-creation failure and marks the gate open.
+  App now delegates pending handling to `Pending`; removed the duplicate
+  `context_ready` field and manual drain loop.
+- Resolves the batch 3 known gap.
+- Added 3 pending tests (audio-only classification, FIFO exemption/release,
+  direct loading once ready).
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **14/14**.
+- Delayed-context runtime checks with temporary instrumentation (removed):
+  - audio-only CLI file loaded immediately before context creation
+    (`replace=true`), then context created; exit 0.
+  - video CLI file waited; loaded `replace=true` only after context ready;
+    exit 0.
+  - mixed video+audio CLI: audio loaded immediately, video released after
+    context ready; exit 0.
+  - context failure (`ready=false`) released queued video; exit 0.
+- Normal startup with audio-only and video files exits 0 on `q`.
+
 ## Phase 1 batch 5: Teardown and probe wrap-up, December 17, 2026
 
 Implemented the §10.4 teardown sequence and wired all triggers:

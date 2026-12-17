@@ -29,6 +29,7 @@ pub fn main(init: std.process.Init) void {
 test {
     _ = @import("cli.zig");
     _ = @import("input.zig");
+    _ = @import("pending.zig");
     _ = @import("player.zig");
     _ = @import("surface.zig");
 }
