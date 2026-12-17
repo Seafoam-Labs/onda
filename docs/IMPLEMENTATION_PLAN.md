@@ -70,7 +70,7 @@ persistent chrome and common feedback are Pearl.
 - libpearl **0.1.1-1** installed (seafoam-labs repo):
   - core: `/usr/lib/libpearl-1.so.0.1.0` (soname `libpearl-1.so.0`)
   - data: `/usr/share/libpearl/1/{style.css,icons}`
-  - **facade source tree (path-dep target): `/usr/share/zig/libpearl/`**
+  - **facade source tree (installed): `/usr/share/zig/libpearl/`**
 - libpearl pins (its `build.zig.zon`, reuse **exactly**):
   - gobject: `https://github.com/ghostty-org/zig-gobject/releases/download/0.11.0-zig-0.17.0-2026-10-02-38-1/ghostty-gobject-0.11.0-zig-0.17.0-2026-10-02-38-1.tar.gz`
     hash `gobject-0.3.2-Skun7LuIogBbEh-6WrLeEzMaRCnOMB3eOf__RaPYSMCZ`
@@ -88,8 +88,13 @@ persistent chrome and common feedback are Pearl.
 
 ## 3. Decision ledger (locked)
 
-1. Consume installed libpearl via **path dep on `/usr/share/zig/libpearl`**,
-   `-Dsystem-core=true`; reuse its exact gobject + translate_c pins.
+1. Consume installed libpearl from its source tree `/usr/share/zig/libpearl/`
+   (overridable via `-Dlibpearl-prefix`) by constructing the `libpearl` facade
+   and `libpearl_pure` modules directly in `build.zig` from host-system paths
+   (`.cwd_relative` / `b.graph.cwdRelativePath`), linking `pearl-1`, `gtk4`,
+   `libpng`, `libarchive`, `libcurl`; reuse its exact gobject + translate_c
+   pins. Zig 0.17.1 path dependencies are relative to the build root and reject
+   absolute paths, so libpearl is not a `build.zig.zon` path dependency.
 2. **Fidelity principle** (§1). Supersedes the earlier Celluloid-baseline framing.
 3. **Load everything upstream loads**: `config` stays default (yes); `mpv.conf`,
    `input.conf`, user scripts active.
@@ -634,15 +639,23 @@ during playback exits cleanly via this sequence.
 
 - name `onda`, version `0.0.0`, `minimum_zig_version = "0.17.1"`, fingerprint.
 - dependencies:
-  - `libpearl`: **path** `/usr/share/zig/libpearl`.
   - `gobject`: identical url+hash to libpearl's (§2) so instances unify.
   - `translate_c`: identical url+hash to libpearl's (§2).
+  - libpearl is **not** a manifest dependency: its source tree is a
+    host-system path (Zig 0.17.1 rejects absolute package paths).
 
 ### 11.2 `build.zig`
 
-- `libpearl_dep = b.dependency("libpearl", .{ .system_core = true })` **[PROBE]**
-  exact dependency-option key for `-Dsystem-core` in Zig 0.17.1.
-- Facade module: `libpearl_dep.module("libpearl")` (import alias e.g. `pearl`).
+- `libpearl_prefix = b.option([]const u8, "libpearl-prefix", ...) orelse
+  "/usr/share/zig/libpearl"`. Resolve installed source files with
+  `.cwd_relative` (or `b.graph.cwdRelativePath`); never create a symlink or
+  copy the tree.
+- Create `libpearl_pure` from `<prefix>/src/pure.zig`, add the `test_strings`
+  import from `<prefix>/src/testing.zig`, then create the facade module from
+  `<prefix>/src/facade.zig`. The facade gets imports `gtk4`, `gdk4`, `gio2`,
+  `glib2`, `gobject2`, and `libpearl_pure`; links `libpng`, `libarchive`,
+  `libcurl`, `gtk4`, and the installed system core `pearl-1`. Import it into
+  onda as `pearl`.
 - GTK modules from the **same** gobject instance:
   `b.dependency("gobject", .{...}).module("gtk4"|"gdk4"|"gio2"|"glib2"|"gobject2")`.
   Add them as imports to onda's root module. Do **not** add a second gobject copy.
@@ -671,8 +684,9 @@ during playback exits cleanly via this sequence.
 ## 12. Phases & acceptance criteria (corrected)
 
 ### Phase 1 — wiring & render spike
-Build against installed libpearl (`-Dsystem-core=true`) + mpv on Zig 0.17.1; play
-video in a libpearl-styled window with a Pearl control bar overlay.
+Build against installed libpearl (source tree from `-Dlibpearl-prefix`, default
+`/usr/share/zig/libpearl`) + mpv on Zig 0.17.1; play video in a libpearl-styled
+window with a Pearl control bar overlay.
 - Builds; dependency instances unify (no duplicate gobject).
 - Video renders (correct FBO/flip/viewport); resize, fullscreen toggle, hide/show
   video area cause no crash; a second file plays afterwards.
@@ -744,8 +758,8 @@ Render/GL lifecycle and hwdec are manual Phase 1 gates (no headless GL assumptio
 3. `mouse` command `mode` choices; VO-space coordinate mapping under fractional scale.
 4. GL API forcing (`gtk_gl_area_set_allowed_apis`) — desktop GL vs GLES requirement.
 5. Appearance Snapshot acquisition outside Pearl shell (`selection`/`wire`); fallback.
-6. zig-gobject `Application` flags field for HANDLES_COMMAND_LINE; dependency-option
-   key for `-Dsystem-core`; backend display-getter module/extern wiring.
+6. zig-gobject `Application` flags field for HANDLES_COMMAND_LINE; backend
+   display-getter module/extern wiring.
 7. `mpv_request_log_messages` min level string.
 8. Overlay style tokens from libpearl (else onda-local CSS fallback).
 9. MPRIS D-Bus binding (Phase 5) — no new thread zone.

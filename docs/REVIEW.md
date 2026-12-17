@@ -13,6 +13,17 @@ override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 - Diagram: `docs/ONDA.mmd` aligned 1:1 with the specification
 - PII check: no personal paths or emails in tracked files
 
+## Build wiring amendment — accepted December 16, 2026
+
+- Reviewer: project maintainer
+- Change: consume installed libpearl source tree via host-system paths in
+  `build.zig` (`-Dlibpearl-prefix`, default `/usr/share/zig/libpearl`) instead of
+  a `build.zig.zon` path dependency; remove the `-Dsystem-core` dependency-option
+  probe (Zig 0.17.1 path dependencies are relative to the build root and reject
+  absolute paths)
+- Sections updated: §2, §3 item 1, §11.1, §11.2, §12 Phase 1, §13 item 6
+- Diagram: unchanged (build wiring only)
+
 ## Adding entries
 
 Record each deliberate specification or architecture change with the reviewer,
