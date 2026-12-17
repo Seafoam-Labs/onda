@@ -5,6 +5,31 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 2 batch 1: Player property/event foundation, December 17, 2026
+
+- Added `src/mpv_node.zig`: recursive `mpv_node` parser into owned Zig tagged
+  union values (`none`, `string`, `flag`, `int64`, `double`, `array`, `map`,
+  `bytes`), string/key copies via the player allocator, depth/item/byte bounds,
+  `parseAndFree` using `mpv_free_node_contents`, idempotent `deinit`, and
+  borrow-style `mapGet`.
+- Added `src/events.zig`: typed event decoders for `PROPERTY_CHANGE` (with
+  format-checked `flag`/`int64`/`double`/`string`/`node` accessors),
+  `LOG_MESSAGE`, `START_FILE`, `END_FILE`, `CLIENT_MESSAGE`, `COMMAND_REPLY`,
+  and `eventName`.
+- Extended `src/player.zig`: typed property getters
+  (`getPropertyFlag`/`Int64`/`Double`/`String`/`Node`), setters
+  (`setPropertyFlag`/`Int64`/`Double`/`String`), `unobserveProperty`, active
+  handle checks, and owned-string/node return contracts. `getPropertyString`
+  copies mpv strings before `mpv_free`; `getPropertyNode` parses and frees mpv
+  node contents.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **21/21**, including owner-copy/deinit tests for
+  maps/arrays/bytes/error paths and property/file/client/log event decoding.
+- Runtime smoke: video playback + `q` exit 0; `--help` exit 0.
+
 ## Phase 1 review fixes and localization, December 17, 2026
 
 Applied fixes for the pre-merge review findings:

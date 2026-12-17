@@ -33,8 +33,10 @@ pub fn main(init: std.process.Init) void {
 
 test {
     _ = @import("cli.zig");
+    _ = @import("events.zig");
     _ = @import("i18n.zig");
     _ = @import("input.zig");
+    _ = @import("mpv_node.zig");
     _ = @import("pending.zig");
     _ = @import("player.zig");
     _ = @import("surface.zig");
