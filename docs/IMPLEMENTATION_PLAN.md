@@ -143,7 +143,7 @@ One process, two thread zones (see `docs/ONDA.mmd`). Modules:
    context is **current**. The update callback is registered immediately after.
 4. No **video** file is loaded until the render context exists; earlier files stay
    pending (§10.3). Audio-only and context-creation-failure are exempt.
-5. On unrealize, the render context is freed and recreated on next realize (§6.4),
+5. On unrealize, the render context is freed and recreated on next realize (§6.5),
    with pending-callback invalidation.
 6. The event queue is drained on every wakeup with a **bounded** loop (§8.2);
    rendering happens only when `mpv_render_context_update()` reports
