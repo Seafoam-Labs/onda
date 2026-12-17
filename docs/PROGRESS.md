@@ -5,6 +5,47 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 1 batch 2: Surface render spike, December 17, 2026
+
+Added `src/surface.zig` implementing spec §6:
+
+- `GtkGLArea` with both GL and GLES allowed, auto-render off, realize/unrealize/
+  render signals connected.
+- Render context creation on realize after `makeCurrent`; backend display handle
+  via `gdkwayland4.WaylandDisplay.getWlDisplay` or
+  `gdkx114.X11Display.getXdisplay`; `epoxy_eglGetProcAddress` callback;
+  update callback coalescing to `g_main_context_invoke` -> `queueRender`.
+- Render signal: `mpv_render_context_update`, query bound FBO via
+  `epoxy_glGetIntegerv(GL_FRAMEBUFFER_BINDING)`, physical-pixel viewport from
+  allocation × scale factor, `mpv_opengl_fbo{GL_RGBA8}`, `FLIP_Y=1`.
+- Unrealize clears update callback before freeing the render context; pending
+  render idles check `rc == null`/`shutting_down`.
+
+Also fixed two runtime requirements discovered by the probe:
+
+- `Player.init` sets `LC_NUMERIC=C` before `mpv_create` (libmpv refuses to create
+  under a non-C numeric locale); this fixed `CreateFailed` on the local pt_BR
+  environment.
+- Added `vo=libmpv` as an explicit option override (§5.1) — without it mpv
+  0.42 auto-probed `gpu-next` and opened a standalone VO instead of using the
+  render context.
+
+Temporary render probe (not committed) on the local Wayland session and under
+`GDK_BACKEND=x11`:
+
+- GtkGLArea realized with GLES 3.2 (`api.gles=true`); desktop-GL-only failed
+  (`could not create GL context`).
+- `mpv_render_context_create` succeeded; `VO: [libmpv]` and frames rendered
+  (`surface.rc != null`, `surface.has_frame == true`); no unresolved GL proc
+  logged.
+- `mpv 0.42` render backend logs `libmpv_render` / legacy `gpu` renderer, no
+  `gpu-next` logs.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass (5/5 after adding surface declaration test).
+
 ## Phase 1 batch 1: Player wrapper, December 17, 2026
 
 Added `src/player.zig` with the libmpv wrapper skeleton from spec §5 and

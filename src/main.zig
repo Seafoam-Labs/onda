@@ -5,8 +5,6 @@ const gtk = @import("gtk4");
 const pearl = @import("pearl");
 const mpv = @import("mpv");
 
-extern fn epoxy_eglGetProcAddress(name: [*:0]const u8) ?*anyopaque;
-
 const App = struct {
     app: *gtk.Application,
     style: *pearl.Style,
@@ -36,9 +34,9 @@ pub fn main() void {
 
     const version = mpv.mpv_client_api_version();
     std.debug.print("mpv client API {d}.{d}\n", .{ version >> 16, version & 0xffff });
-    _ = epoxy_eglGetProcAddress;
 }
 
 test {
     _ = @import("player.zig");
+    _ = @import("surface.zig");
 }

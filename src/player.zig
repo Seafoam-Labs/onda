@@ -42,6 +42,7 @@ pub const option_overrides = [_]OptionOverride{
     .{ .name = "terminal", .value = "no" },
     .{ .name = "osc", .value = "no" },
     .{ .name = "osd-level", .value = "0" },
+    .{ .name = "vo", .value = "libmpv" },
 };
 
 pub fn errorFromCode(code: c_int) ?MpvError {
@@ -99,6 +100,7 @@ pub const Player = struct {
             .event_handler = event_handler,
         };
 
+        _ = std.c.setlocale(.NUMERIC, "C");
         const handle = mpv.mpv_create() orelse return error.CreateFailed;
         self.handle = handle;
 
@@ -191,7 +193,7 @@ pub const Player = struct {
 };
 
 test "option overrides are exactly the spec §5.1 set" {
-    try std.testing.expectEqual(@as(usize, 4), option_overrides.len);
+    try std.testing.expectEqual(@as(usize, 5), option_overrides.len);
     try std.testing.expectEqualStrings("idle", option_overrides[0].name);
     try std.testing.expectEqualStrings("yes", option_overrides[0].value);
     try std.testing.expectEqualStrings("terminal", option_overrides[1].name);
@@ -200,6 +202,8 @@ test "option overrides are exactly the spec §5.1 set" {
     try std.testing.expectEqualStrings("no", option_overrides[2].value);
     try std.testing.expectEqualStrings("osd-level", option_overrides[3].name);
     try std.testing.expectEqualStrings("0", option_overrides[3].value);
+    try std.testing.expectEqualStrings("vo", option_overrides[4].name);
+    try std.testing.expectEqualStrings("libmpv", option_overrides[4].value);
 }
 
 test "mpv error codes map to the Zig error set" {
