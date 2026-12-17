@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+const gdk = @import("gdk4");
+const gtk = @import("gtk4");
+
+pub const priority: c_uint = 602;
+
+const stylesheet =
+    \\.onda-control-bar {
+    \\  background: alpha(var(--pearl-container), 0.94);
+    \\  border: 1px solid alpha(var(--pearl-outline), 0.32);
+    \\  border-radius: 18px;
+    \\  padding: 14px 18px;
+    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-surface), 0.45);
+    \\}
+    \\.onda-control-bar .pearl-secondary {
+    \\  color: var(--pearl-text);
+    \\}
+    \\.onda-control-bar scale trough {
+    \\  background: alpha(var(--pearl-text), 0.22);
+    \\}
+;
+
+pub const OverlayStyle = struct {
+    display: *gdk.Display,
+    provider: *gtk.CssProvider,
+
+    pub fn init(display: *gdk.Display) OverlayStyle {
+        const provider = gtk.CssProvider.new();
+        provider.loadFromString(stylesheet);
+        gtk.StyleContext.addProviderForDisplay(display, provider.as(gtk.StyleProvider), priority);
+        return .{ .display = display, .provider = provider };
+    }
+
+    pub fn deinit(self: *OverlayStyle) void {
+        gtk.StyleContext.removeProviderForDisplay(self.display, self.provider.as(gtk.StyleProvider));
+        self.provider.unref();
+    }
+};
+
+test "overlay style declarations compile" {
+    _ = stylesheet;
+}

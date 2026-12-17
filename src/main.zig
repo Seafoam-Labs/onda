@@ -41,6 +41,8 @@ test {
     _ = @import("player/events.zig");
     _ = @import("player/mpv_node.zig");
     _ = @import("player/player.zig");
+    _ = @import("ui/control_bar.zig");
     _ = @import("ui/input.zig");
+    _ = @import("ui/overlay_style.zig");
     _ = @import("ui/surface.zig");
 }

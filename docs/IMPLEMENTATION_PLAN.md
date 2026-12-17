@@ -565,15 +565,19 @@ The binding stays mpv's; the window action is onda's projection.
   main child = `GtkGLArea` (video); overlay = Pearl control bar (bottom) + optional
   playlist panel (side). Overlay children capture input only on their bounds;
   the rest passes to the video (§7.2).
-- Control bar: Pearl `iconButton`s (play/pause, next, prev, volume/mute), a
-  **custom `GtkScale` seekbar** (NOT `widgets.slider`, which is fixed 0–100 step 1
-  with a title label — unsuitable for a seekbar), time labels, track menus
-  (`menuItem`/popover), playlist toggle, open button.
+- Control bar: Pearl `iconButton`s (play/pause, next, prev, volume/mute,
+  fullscreen), a **custom `GtkScale` seekbar** (NOT `widgets.slider`, which is
+  fixed 0–100 step 1 with a title label — unsuitable for a seekbar), time
+  labels, track menus (`menuItem`/popover), playlist toggle, open button. The
+  fullscreen button toggles `cycle fullscreen`, follows the cached `fullscreen`
+  property, and uses standard `view-fullscreen-symbolic`/`view-restore-symbolic`
+  glyphs (libpearl 0.1.1 ships no fullscreen icon).
 - libpearl 0.1.1 has no overlay style tokens (`theme/style.zig` Tokens covers
   component radii/borders/padding/shadow/motion only). Fallback: onda-local CSS
-  at an explicit provider priority above libpearl's component provider 601
-  (note `GTK_STYLE_PROVIDER_PRIORITY_APPLICATION` is 600, below 601). Adopt
-  libpearl overlay tokens when shipped. Phase 3.
+  provider at priority 602, above libpearl's component provider 601 (note
+  `GTK_STYLE_PROVIDER_PRIORITY_APPLICATION` is 600, below 601), styling the
+  floating control bar for readability over video. Adopt libpearl overlay
+  tokens when shipped.
 
 ### 9.2 Seekbar state machine
 
@@ -762,6 +766,7 @@ Transport, seekbar (§9.2), volume/mute, state cache, input forwarding (§7).
 ### Phase 3 — interface
 Window layout, floating Pearl controls that hide on pointer idle, fullscreen, both
 appearances. Overlay styling: libpearl tokens if shipped, else onda-local CSS (§9.1).
+- Fullscreen button reflects `fullscreen` and cycles fullscreen.
 - Light & dark correct; controls readable over bright/dark video.
 - Pointer move / key press restores hidden controls (windowed + fullscreen).
 - Small-window resize and fullscreen transitions leave layout intact.

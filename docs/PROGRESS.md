@@ -5,6 +5,32 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 3 batch 1: UI shell, overlay styling, and fullscreen button, December 17, 2026
+
+- Extracted the control bar widget tree, local widget state caching, and
+  callback wiring into `src/ui/control_bar.zig`; App keeps playback/seekbar
+  state and command execution behind a handler table.
+- Added `src/ui/overlay_style.zig`: onda-local CSS provider at priority 602
+  (above libpearl's component provider 601) styling `.onda-control-bar` with a
+  translucent Pearl container background, border, radius, padding, shadow, and
+  readable secondary text; removed in App teardown.
+- Added the fullscreen icon button (`cycle fullscreen`) with dynamic
+  `view-fullscreen-symbolic`/`view-restore-symbolic` icon, tooltip, and
+  accessible name following the cached `fullscreen` property. Pearl 0.1.1 has
+  no fullscreen icon; both standard symbolic names are present in the system
+  icon themes (`Adwaita/symbolic/actions/`, `char-white/actions/symbolic/`).
+- Updated spec §9.1/§12 Phase 3, `docs/ONDA.mmd`, and `docs/REVIEW.md` for the
+  fullscreen button and overlay CSS priority.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **35/35** (adds compile tests for
+  `ui/control_bar.zig` and `ui/overlay_style.zig`).
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Runtime GUI verification not run (no desktop interaction); visual check of
+  overlay styling/icon rendering remains for an approved session.
+
 ## Repository layout cleanup, December 17, 2026
 
 - Reorganized `src/` into architecture-aligned subdirectories:

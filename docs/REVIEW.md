@@ -103,6 +103,17 @@ override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 - Sections updated: §12 Phase 2
 - Diagram: unchanged
 
+## Phase 3 fullscreen button and overlay styling amendment — accepted December 17, 2026
+
+- Reviewer: project maintainer
+- Change: add the GUI fullscreen button to the control bar (standard
+  `view-fullscreen-symbolic`/`view-restore-symbolic` glyphs because libpearl
+  0.1.1 has no fullscreen icon); formalize the onda-local overlay CSS provider
+  at priority 602, above libpearl's component provider 601, for readable
+  floating controls over video.
+- Sections updated: §9.1, §12 Phase 3
+- Diagram: updated control-bar description (fullscreen button)
+
 ## Adding entries
 
 Record each deliberate specification or architecture change with the reviewer,

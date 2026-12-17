@@ -5,7 +5,6 @@ const gdk = @import("gdk4");
 const gio = @import("gio2");
 const glib = @import("glib2");
 const glibunix = @import("glibunix2");
-const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const mpv = @import("mpv");
 const pearl = @import("pearl");
@@ -17,47 +16,34 @@ const seekbar = @import("controller/seekbar.zig");
 const window_bridge = @import("controller/window_bridge.zig");
 const events = @import("player/events.zig");
 const player = @import("player/player.zig");
+const control_bar = @import("ui/control_bar.zig");
 const input = @import("ui/input.zig");
+const overlay_style = @import("ui/overlay_style.zig");
 const surface = @import("ui/surface.zig");
 
 pub const App = struct {
     allocator: std.mem.Allocator,
     gtk_app: *gtk.Application,
     style: pearl.Style,
+    overlay_style: overlay_style.OverlayStyle,
     player: player.Player = undefined,
     surface: surface.Surface = undefined,
     input: input.Input = undefined,
+    control_bar: control_bar.ControlBar = .{},
     window: ?*gtk.Window = null,
     overlay: ?*gtk.Overlay = null,
     status_widget: ?*gtk.Widget = null,
     status_title: ?*gtk.Label = null,
     status_detail: ?*gtk.Label = null,
-    seek_scale: ?*gtk.Scale = null,
-    seek_hit: ?*gtk.Widget = null,
-    seek_elapsed_label: ?*gtk.Label = null,
-    seek_duration_label: ?*gtk.Label = null,
-    seek_target_row: ?*gtk.Widget = null,
-    seek_target_label: ?*gtk.Label = null,
     seekbar: seekbar.Seekbar = .{},
-    seek_hover_fraction: ?f64 = null,
-    seek_display_time: ?f64 = null,
     seek_latched: bool = false,
     seek_restarted: bool = false,
     seek_tick_source: c_uint = 0,
-    play_pause_icon: ?*gtk.Image = null,
-    volume_icon: ?*gtk.Image = null,
-    volume_scale: ?*gtk.Scale = null,
-    updating_volume: bool = false,
     cache: state.State = .{},
     applied_window_scale: ?f64 = null,
     window_scale_event_seen: bool = false,
     applied_window_minimized: bool = false,
     applied_window_maximized: bool = false,
-    last_playing: ?bool = null,
-    last_volume_value: ?f64 = null,
-    last_volume_enabled: ?bool = null,
-    last_volume_icon_mute: ?bool = null,
-    last_volume_icon_percent: ?u8 = null,
     surface_ready: bool = false,
     pending: pending.Pending = .{},
     ui_initialized: bool = false,
@@ -69,9 +55,11 @@ pub const App = struct {
             .allocator = std.heap.c_allocator,
             .gtk_app = gtk.Application.new("org.aqueous.Onda", .{ .handles_command_line = true }),
             .style = pearl.Style.init(display),
+            .overlay_style = overlay_style.OverlayStyle.init(display),
         };
         self.gtk_app.as(gio.Application).setVersion("0.0.0");
         self.player.init(self.allocator, .{ .context = self, .callback = onPlayerEvent }) catch |err| {
+            self.overlay_style.deinit();
             self.style.deinit();
             self.gtk_app.unref();
             return err;
@@ -79,6 +67,7 @@ pub const App = struct {
         errdefer {
             self.cache.deinit(self.allocator);
             self.player.deinit();
+            self.overlay_style.deinit();
             self.style.deinit();
             self.gtk_app.unref();
         }
@@ -114,6 +103,7 @@ pub const App = struct {
         self.window = null;
         self.cache.deinit(self.allocator);
         self.pending.deinit(self.allocator);
+        self.overlay_style.deinit();
         self.style.deinit();
         self.gtk_app.unref();
     }
@@ -193,10 +183,11 @@ pub const App = struct {
         _ = gtk.Window.signals.close_request.connect(window, *App, onCloseRequest, self, .{});
 
         const overlay = gtk.Overlay.new();
+        overlay.as(gtk.Widget).addCssClass("onda-overlay");
         const area = self.surface.init(&self.player, .{ .context = self, .callback = onSurfaceContext });
         self.input.init(self.allocator, &self.player, window, area);
         overlay.setChild(area.as(gtk.Widget));
-        overlay.addOverlay(self.buildControlBar());
+        overlay.addOverlay(self.control_bar.init(self.controlBarHandlers()));
         window.setChild(overlay.as(gtk.Widget));
 
         self.window = window;
@@ -212,132 +203,6 @@ pub const App = struct {
         if (self.cache.window_minimized) window.minimize();
     }
 
-    fn buildControlBar(self: *App) *gtk.Widget {
-        const bar = pearl.widgets.card();
-        const bar_widget = bar.as(gtk.Widget);
-        bar_widget.setHalign(.fill);
-        bar_widget.setValign(.end);
-        bar_widget.setMarginStart(16);
-        bar_widget.setMarginEnd(16);
-        bar_widget.setMarginTop(16);
-        bar_widget.setMarginBottom(16);
-
-        const target_row = pearl.widgets.row(0);
-        const target_row_widget = target_row.as(gtk.Widget);
-        target_row_widget.setHexpand(1);
-        target_row_widget.setSizeRequest(-1, 20);
-        const target_label = pearl.widgets.label("", "pearl-secondary");
-        target_label.setWrap(0);
-        const target_label_widget = target_label.as(gtk.Widget);
-        target_label_widget.setHexpand(0);
-        target_label_widget.setHalign(.start);
-        target_row.append(target_label_widget);
-
-        const seek_row = pearl.widgets.row(8);
-        const seek_row_widget = seek_row.as(gtk.Widget);
-        seek_row_widget.setHexpand(1);
-
-        const elapsed = pearl.widgets.label("--:--", "pearl-secondary");
-        const elapsed_widget = elapsed.as(gtk.Widget);
-        elapsed_widget.setHexpand(0);
-        elapsed_widget.setSizeRequest(72, -1);
-        seek_row.append(elapsed_widget);
-
-        const seek_wrap = gtk.Box.new(.horizontal, 0);
-        const seek_wrap_widget = seek_wrap.as(gtk.Widget);
-        seek_wrap_widget.setHexpand(1);
-        const scale = gtk.Scale.newWithRange(.horizontal, 0, 1, 0.001);
-        scale.setDrawValue(0);
-        const scale_widget = scale.as(gtk.Widget);
-        scale_widget.setHexpand(1);
-        scale_widget.setFocusable(0);
-        seek_wrap.append(scale_widget);
-
-        const click = gtk.GestureClick.new();
-        click.as(gtk.GestureSingle).setButton(1);
-        click.as(gtk.EventController).setPropagationPhase(.capture);
-        _ = gtk.GestureClick.signals.pressed.connect(click, *App, onSeekPressed, self, .{});
-        _ = gtk.GestureClick.signals.released.connect(click, *App, onSeekReleased, self, .{});
-        scale_widget.addController(click.as(gtk.EventController));
-        const motion = gtk.EventControllerMotion.new();
-        _ = gtk.EventControllerMotion.signals.motion.connect(motion, *App, onSeekMotion, self, .{});
-        _ = gtk.EventControllerMotion.signals.leave.connect(motion, *App, onSeekLeave, self, .{});
-        scale_widget.addController(motion.as(gtk.EventController));
-        seek_row.append(seek_wrap_widget);
-
-        const duration = pearl.widgets.label("--:--", "pearl-secondary");
-        const duration_widget = duration.as(gtk.Widget);
-        duration_widget.setHexpand(0);
-        duration_widget.setSizeRequest(72, -1);
-        duration.setXalign(1);
-        seek_row.append(duration_widget);
-
-        const seek_column = pearl.widgets.column(2);
-        const seek_column_widget = seek_column.as(gtk.Widget);
-        seek_column_widget.setHexpand(1);
-        seek_column.append(target_row_widget);
-        seek_column.append(seek_row_widget);
-        bar.append(seek_column_widget);
-
-        const controls = pearl.widgets.row(8);
-        const controls_widget = controls.as(gtk.Widget);
-        controls_widget.setHexpand(1);
-
-        const previous = pearl.widgets.iconButton("pearl-media-skip-backward-symbolic", i18n.tr("Previous").ptr);
-        _ = gtk.Button.signals.clicked.connect(previous, *App, onPreviousClicked, self, .{});
-        controls.append(previous.as(gtk.Widget));
-
-        const play_pause = pearl.widgets.iconButton("pearl-media-playback-start-symbolic", i18n.tr("Play/Pause").ptr);
-        self.play_pause_icon = iconButtonImage(play_pause);
-        _ = gtk.Button.signals.clicked.connect(play_pause, *App, onPlayPauseClicked, self, .{});
-        controls.append(play_pause.as(gtk.Widget));
-
-        const next = pearl.widgets.iconButton("pearl-media-skip-forward-symbolic", i18n.tr("Next").ptr);
-        _ = gtk.Button.signals.clicked.connect(next, *App, onNextClicked, self, .{});
-        controls.append(next.as(gtk.Widget));
-
-        const stop = pearl.widgets.iconButton("pearl-media-playback-stop-symbolic", i18n.tr("Stop").ptr);
-        _ = gtk.Button.signals.clicked.connect(stop, *App, onStopClicked, self, .{});
-        controls.append(stop.as(gtk.Widget));
-
-        const spacer = gtk.Box.new(.horizontal, 0);
-        spacer.as(gtk.Widget).setHexpand(1);
-        controls.append(spacer.as(gtk.Widget));
-
-        const volume_row = pearl.widgets.row(6);
-        const volume_row_widget = volume_row.as(gtk.Widget);
-        volume_row_widget.setHexpand(0);
-        const mute = pearl.widgets.iconButton("pearl-audio-volume-high-symbolic", i18n.tr("Mute").ptr);
-        self.volume_icon = iconButtonImage(mute);
-        _ = gtk.Button.signals.clicked.connect(mute, *App, onMuteClicked, self, .{});
-        volume_row.append(mute.as(gtk.Widget));
-
-        const volume = gtk.Scale.newWithRange(.horizontal, 0, 100, 1);
-        volume.setDrawValue(0);
-        volume.as(gtk.Range).setRoundDigits(0);
-        const volume_widget = volume.as(gtk.Widget);
-        volume_widget.setHexpand(0);
-        volume_widget.setSizeRequest(96, -1);
-        _ = gtk.Range.signals.value_changed.connect(volume.as(gtk.Range), *App, onVolumeChanged, self, .{});
-        volume_row.append(volume_widget);
-        controls.append(volume_row_widget);
-        bar.append(controls_widget);
-
-        self.seek_scale = scale;
-        self.seek_hit = scale_widget;
-        self.seek_elapsed_label = elapsed;
-        self.seek_duration_label = duration;
-        self.seek_target_row = target_row_widget;
-        self.seek_target_label = target_label;
-        self.volume_scale = volume;
-        return bar_widget;
-    }
-
-    fn iconButtonImage(button: *gtk.Button) ?*gtk.Image {
-        const child = button.getChild() orelse return null;
-        return gobject.ext.cast(gtk.Image, child);
-    }
-
     fn monotonicMs() i64 {
         return @divTrunc(glib.getMonotonicTime(), 1000);
     }
@@ -345,7 +210,9 @@ pub const App = struct {
     fn onSeekTick(data: ?*anyopaque) callconv(.c) c_int {
         const self: *App = @ptrCast(@alignCast(data orelse return 0));
         if (self.shutting_down) return @intFromBool(glib.SOURCE_REMOVE);
-        if (!self.seek_latched and self.seekbar.tick(monotonicMs())) self.applySeekView();
+        if (!self.seek_latched and self.seekbar.tick(monotonicMs())) {
+            self.control_bar.updateSeekView(self.seekbar.view());
+        }
         return @intFromBool(glib.SOURCE_CONTINUE);
     }
 
@@ -353,192 +220,95 @@ pub const App = struct {
         if (!self.ui_initialized) return;
         if (!self.seek_latched) {
             if (self.seekbar.sync(self.cache.time_pos, self.cache.duration, self.cache.seekable, self.cache.eof_reached, monotonicMs())) {
-                self.applySeekView();
+                self.control_bar.updateSeekView(self.seekbar.view());
             }
         }
-        self.updateTransport();
-        self.updateVolume();
+        self.control_bar.setTransport(!self.cache.pause and !self.cache.idle_active);
+        self.control_bar.setVolume(self.cache.volume, self.cache.mute);
+        self.control_bar.setFullscreen(self.cache.fullscreen);
     }
 
-    fn updateTransport(self: *App) void {
-        const playing = !self.cache.pause and !self.cache.idle_active;
-        if (self.last_playing == playing) return;
-        self.last_playing = playing;
-        if (self.play_pause_icon) |icon| {
-            icon.setFromIconName(if (playing) "pearl-media-playback-pause-symbolic" else "pearl-media-playback-start-symbolic");
-        }
-    }
-
-    fn updateVolume(self: *App) void {
-        const volume = self.cache.volume;
-        const has_volume = volume != null;
-        const value = if (volume) |v| if (std.math.isFinite(v)) @max(0, @min(100, v)) else 0 else 0;
-        if (self.volume_scale) |scale| {
-            if (self.last_volume_value == null or
-                self.last_volume_enabled == null or
-                self.last_volume_value.? != value or
-                self.last_volume_enabled.? != has_volume)
-            {
-                self.last_volume_value = value;
-                self.last_volume_enabled = has_volume;
-                self.updating_volume = true;
-                scale.as(gtk.Range).setValue(value);
-                self.updating_volume = false;
-                scale.as(gtk.Widget).setSensitive(@intFromBool(has_volume));
-            }
-        }
-        const percent: u8 = if (has_volume) @intFromFloat(value) else 0;
-        if (self.last_volume_icon_mute == null or
-            self.last_volume_icon_percent == null or
-            self.last_volume_icon_mute.? != self.cache.mute or
-            self.last_volume_icon_percent.? != percent)
-        {
-            self.last_volume_icon_mute = self.cache.mute;
-            self.last_volume_icon_percent = percent;
-            if (self.volume_icon) |icon| {
-                icon.setFromIconName(pearl.widgets.volumeSymbol(self.cache.mute, percent));
-            }
-        }
-    }
-
-    fn applySeekView(self: *App) void {
-        const view = self.seekbar.view();
-        const scale = self.seek_scale orelse return;
-        const scale_widget = scale.as(gtk.Widget);
-        if (view.enabled) {
-            scale_widget.setSensitive(1);
-            scale.as(gtk.Range).setValue(view.fraction);
-        } else {
-            scale_widget.setSensitive(0);
-            scale.as(gtk.Range).setValue(0);
-        }
-
-        if (!view.enabled) {
-            self.seek_display_time = null;
-        } else if (!view.dragging) {
-            self.seek_display_time = view.time_pos;
-        }
-
-        if (self.seek_elapsed_label) |label| {
-            var buffer: [16]u8 = undefined;
-            var text: [:0]const u8 = "--:--";
-            if (view.enabled) {
-                if (self.seek_display_time) |time| text = seekbar.formatTime(&buffer, time) orelse "--:--";
-            }
-            label.setText(text.ptr);
-        }
-        if (self.seek_duration_label) |label| {
-            var time_buffer: [16]u8 = undefined;
-            var label_buffer: [17]u8 = undefined;
-            var text: [:0]const u8 = "--:--";
-            if (view.enabled) if (view.duration) |duration| {
-                const elapsed = self.seek_display_time orelse 0;
-                const remaining = @max(0, duration - elapsed);
-                if (seekbar.formatTime(&time_buffer, remaining)) |formatted| {
-                    text = formatZ(&label_buffer, "-{s}", .{formatted}) orelse "--:--";
-                }
-            };
-            label.setText(text.ptr);
-        }
-        self.updateSeekTarget();
-    }
-
-    fn seekFraction(self: *App, x: f64) ?f64 {
-        const hit = self.seek_hit orelse return null;
-        if (!std.math.isFinite(x)) return null;
-        const width = hit.getWidth();
-        if (width <= 0) return null;
-        return @max(0, @min(1, x / @as(f64, @floatFromInt(width))));
-    }
-
-    fn updateSeekTarget(self: *App) void {
-        const label = self.seek_target_label orelse return;
-        const label_widget = label.as(gtk.Widget);
-        const view = self.seekbar.view();
-        var target_time: ?f64 = null;
-        var fraction: ?f64 = null;
-        if (view.enabled) {
-            if (view.dragging) {
-                fraction = view.fraction;
-                target_time = view.time_pos orelse self.seekbar.timeForFraction(view.fraction);
-            } else if (self.seek_hover_fraction) |hover| {
-                fraction = hover;
-                target_time = self.seekbar.timeForFraction(hover);
-            }
-        }
-        if (target_time == null or fraction == null) {
-            label.setText("");
-            return;
-        }
-        var buffer: [16]u8 = undefined;
-        const formatted = seekbar.formatTime(&buffer, target_time.?) orelse {
-            label.setText("");
-            return;
+    fn controlBarHandlers(self: *App) control_bar.Handlers {
+        return .{
+            .context = @ptrCast(self),
+            .previous = onPreviousAction,
+            .play_pause = onPlayPauseAction,
+            .next = onNextAction,
+            .stop = onStopAction,
+            .mute = onMuteAction,
+            .fullscreen = onFullscreenAction,
+            .volume_changed = onVolumeChangedAction,
+            .seek_pressed = onSeekPressedAction,
+            .seek_dragged = onSeekDraggedAction,
+            .seek_released = onSeekReleasedAction,
         };
-        label.setText(formatted.ptr);
-
-        const row = self.seek_target_row orelse return;
-        const hit = self.seek_hit orelse return;
-        const elapsed_widget = if (self.seek_elapsed_label) |elapsed| elapsed.as(gtk.Widget) else null;
-        const row_width = row.getWidth();
-        const hit_width = hit.getWidth();
-        const elapsed_width = if (elapsed_widget) |widget| widget.getWidth() else 0;
-        if (row_width <= 0 or hit_width <= 0) return;
-
-        label_widget.setMarginStart(0);
-        var min_width: c_int = 0;
-        var natural_width: c_int = 0;
-        label_widget.measure(.horizontal, -1, &min_width, &natural_width, null, null);
-        const label_width: f64 = @floatFromInt(@max(min_width, natural_width));
-        const left = @as(f64, @floatFromInt(elapsed_width + 8)) +
-            fraction.? * @as(f64, @floatFromInt(hit_width)) - label_width / 2;
-        const max_left = @max(0, @as(f64, @floatFromInt(row_width)) - label_width);
-        const margin = @max(0, @min(max_left, left));
-        label_widget.setMarginStart(@intFromFloat(margin));
     }
 
-    fn onSeekPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, _: f64, self: *App) callconv(.c) void {
-        if (self.shutting_down) return;
-        const fraction = self.seekFraction(x) orelse return;
-        if (!self.seekbar.beginDrag()) return;
-        _ = gesture.as(gtk.Gesture).setState(.claimed);
+    fn actionApp(context: *anyopaque) ?*App {
+        const self: *App = @ptrCast(@alignCast(context));
+        if (self.shutting_down) return null;
+        return self;
+    }
+
+    fn onPreviousAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.runCommand(&.{"playlist-prev"});
+    }
+
+    fn onPlayPauseAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.runCommand(&.{ "cycle", "pause" });
+    }
+
+    fn onNextAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.runCommand(&.{"playlist-next"});
+    }
+
+    fn onStopAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.runCommand(&.{"stop"});
+    }
+
+    fn onMuteAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.runCommand(&.{ "cycle", "mute" });
+    }
+
+    fn onFullscreenAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.runCommand(&.{ "cycle", "fullscreen" });
+    }
+
+    fn onVolumeChangedAction(context: *anyopaque, value: f64) void {
+        const self = actionApp(context) orelse return;
+        var buffer: [32]u8 = undefined;
+        const text = formatZ(&buffer, "{d:.0}", .{value}) orelse return;
+        self.runCommand(&.{ "set", "volume", text });
+    }
+
+    fn onSeekPressedAction(context: *anyopaque, fraction: f64) bool {
+        const self = actionApp(context) orelse return false;
+        if (!self.seekbar.beginDrag()) return false;
         self.seek_latched = false;
         self.seek_restarted = false;
         self.seekbar.dragTo(fraction);
-        self.seek_hover_fraction = fraction;
-        self.applySeekView();
+        self.control_bar.updateSeekView(self.seekbar.view());
+        return true;
     }
 
-    fn onSeekMotion(_: *gtk.EventControllerMotion, x: f64, _: f64, self: *App) callconv(.c) void {
-        if (self.shutting_down) return;
-        const fraction = self.seekFraction(x) orelse return;
-        if (self.seekbar.dragging) {
-            self.seekbar.dragTo(fraction);
-            self.seek_hover_fraction = fraction;
-            self.applySeekView();
-        } else if (self.seekbar.isEnabled()) {
-            self.seek_hover_fraction = fraction;
-            self.updateSeekTarget();
-        } else if (self.seek_hover_fraction != null) {
-            self.seek_hover_fraction = null;
-            self.updateSeekTarget();
-        }
+    fn onSeekDraggedAction(context: *anyopaque, fraction: f64) void {
+        const self = actionApp(context) orelse return;
+        if (!self.seekbar.dragging) return;
+        self.seekbar.dragTo(fraction);
+        self.control_bar.updateSeekView(self.seekbar.view());
     }
 
-    fn onSeekLeave(_: *gtk.EventControllerMotion, self: *App) callconv(.c) void {
-        if (self.shutting_down) return;
-        if (self.seekbar.dragging) return;
-        if (self.seek_hover_fraction == null) return;
-        self.seek_hover_fraction = null;
-        self.updateSeekTarget();
-    }
-
-    fn onSeekReleased(_: *gtk.GestureClick, _: c_int, _: f64, _: f64, self: *App) callconv(.c) void {
-        if (self.shutting_down) return;
+    fn onSeekReleasedAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
         if (!self.seekbar.dragging) return;
         const fraction = self.seekbar.endDrag();
-        self.seek_hover_fraction = null;
-        self.applySeekView();
+        self.control_bar.updateSeekView(self.seekbar.view());
         if (fraction) |value| {
             const seconds = self.seekbar.timeForFraction(value) orelse return;
             var buffer: [32]u8 = undefined;
@@ -558,18 +328,6 @@ pub const App = struct {
         const written = std.fmt.bufPrint(writable, fmt, args) catch return null;
         writable[written.len] = 0;
         return writable[0..written.len :0];
-    }
-
-    fn onVolumeChanged(range: *gtk.Range, self: *App) callconv(.c) void {
-        if (self.updating_volume or self.shutting_down) return;
-        const value = @max(0, @min(100, range.getValue()));
-        var buffer: [32]u8 = undefined;
-        const text = formatZ(&buffer, "{d:.0}", .{value}) orelse return;
-        self.runCommand(&.{ "set", "volume", text });
-    }
-
-    fn onMuteClicked(_: *gtk.Button, self: *App) callconv(.c) void {
-        self.runCommand(&.{ "cycle", "mute" });
     }
 
     fn acceptFiles(self: *App, files: []const [:0]u8) !void {
@@ -788,21 +546,5 @@ pub const App = struct {
         self.status_widget = status_widget;
         self.status_title = title_label;
         self.status_detail = detail_label;
-    }
-
-    fn onPreviousClicked(_: *gtk.Button, self: *App) callconv(.c) void {
-        self.runCommand(&.{"playlist-prev"});
-    }
-
-    fn onPlayPauseClicked(_: *gtk.Button, self: *App) callconv(.c) void {
-        self.runCommand(&.{ "cycle", "pause" });
-    }
-
-    fn onNextClicked(_: *gtk.Button, self: *App) callconv(.c) void {
-        self.runCommand(&.{"playlist-next"});
-    }
-
-    fn onStopClicked(_: *gtk.Button, self: *App) callconv(.c) void {
-        self.runCommand(&.{"stop"});
     }
 };
