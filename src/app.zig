@@ -50,8 +50,15 @@ pub const App = struct {
     updating_volume: bool = false,
     cache: state.State = .{},
     applied_window_scale: ?f64 = null,
+    window_scale_event_seen: bool = false,
     applied_window_minimized: bool = false,
     applied_window_maximized: bool = false,
+    last_playing: ?bool = null,
+    last_volume_value: ?f64 = null,
+    last_volume_enabled: ?bool = null,
+    last_volume_icon_mute: ?bool = null,
+    last_volume_icon_percent: ?u8 = null,
+    surface_ready: bool = false,
     pending: pending.Pending = .{},
     ui_initialized: bool = false,
     shutting_down: bool = false,
@@ -102,10 +109,6 @@ pub const App = struct {
             _ = glib.Source.remove(self.signal_source_id);
             self.signal_source_id = 0;
         }
-        if (self.seek_tick_source != 0) {
-            _ = glib.Source.remove(self.seek_tick_source);
-            self.seek_tick_source = 0;
-        }
         if (self.ui_initialized) self.input.deinit();
         if (self.window) |window| window.destroy();
         self.window = null;
@@ -118,6 +121,10 @@ pub const App = struct {
     fn beginTeardown(self: *App) void {
         if (self.shutting_down) return;
         self.shutting_down = true;
+        if (self.seek_tick_source != 0) {
+            _ = glib.Source.remove(self.seek_tick_source);
+            self.seek_tick_source = 0;
+        }
         if (self.ui_initialized) {
             self.input.shutdown();
             self.surface.beginShutdown();
@@ -337,7 +344,7 @@ pub const App = struct {
 
     fn onSeekTick(data: ?*anyopaque) callconv(.c) c_int {
         const self: *App = @ptrCast(@alignCast(data orelse return 0));
-        if (self.shutting_down) return @intFromBool(glib.SOURCE_CONTINUE);
+        if (self.shutting_down) return @intFromBool(glib.SOURCE_REMOVE);
         if (!self.seek_latched and self.seekbar.tick(monotonicMs())) self.applySeekView();
         return @intFromBool(glib.SOURCE_CONTINUE);
     }
@@ -354,27 +361,43 @@ pub const App = struct {
     }
 
     fn updateTransport(self: *App) void {
+        const playing = !self.cache.pause and !self.cache.idle_active;
+        if (self.last_playing == playing) return;
+        self.last_playing = playing;
         if (self.play_pause_icon) |icon| {
-            const playing = !self.cache.pause and !self.cache.idle_active;
             icon.setFromIconName(if (playing) "pearl-media-playback-pause-symbolic" else "pearl-media-playback-start-symbolic");
         }
     }
 
     fn updateVolume(self: *App) void {
+        const volume = self.cache.volume;
+        const has_volume = volume != null;
+        const value = if (volume) |v| if (std.math.isFinite(v)) @max(0, @min(100, v)) else 0 else 0;
         if (self.volume_scale) |scale| {
-            const volume = self.cache.volume;
-            const value = if (volume) |v| if (std.math.isFinite(v)) @max(0, @min(100, v)) else 0 else 0;
-            self.updating_volume = true;
-            scale.as(gtk.Range).setValue(value);
-            self.updating_volume = false;
-            scale.as(gtk.Widget).setSensitive(if (volume != null) 1 else 0);
+            if (self.last_volume_value == null or
+                self.last_volume_enabled == null or
+                self.last_volume_value.? != value or
+                self.last_volume_enabled.? != has_volume)
+            {
+                self.last_volume_value = value;
+                self.last_volume_enabled = has_volume;
+                self.updating_volume = true;
+                scale.as(gtk.Range).setValue(value);
+                self.updating_volume = false;
+                scale.as(gtk.Widget).setSensitive(@intFromBool(has_volume));
+            }
         }
-        if (self.volume_icon) |icon| {
-            const percent: u8 = if (self.cache.volume) |v|
-                if (std.math.isFinite(v)) @intFromFloat(@max(0, @min(100, v))) else 0
-            else
-                0;
-            icon.setFromIconName(pearl.widgets.volumeSymbol(self.cache.mute, percent));
+        const percent: u8 = if (has_volume) @intFromFloat(value) else 0;
+        if (self.last_volume_icon_mute == null or
+            self.last_volume_icon_percent == null or
+            self.last_volume_icon_mute.? != self.cache.mute or
+            self.last_volume_icon_percent.? != percent)
+        {
+            self.last_volume_icon_mute = self.cache.mute;
+            self.last_volume_icon_percent = percent;
+            if (self.volume_icon) |icon| {
+                icon.setFromIconName(pearl.widgets.volumeSymbol(self.cache.mute, percent));
+            }
         }
     }
 
@@ -613,6 +636,7 @@ pub const App = struct {
                 self.surface.setBlank(true);
             }
         }
+        if (id == mpv.MPV_EVENT_FILE_LOADED and self.surface_ready) self.clearFailure();
         if (change) |prop| {
             if (self.seek_latched and self.seek_restarted and std.mem.eql(u8, prop.name, "time-pos")) {
                 self.seek_latched = false;
@@ -683,9 +707,13 @@ pub const App = struct {
     fn applyWindowScale(self: *App) void {
         const scale = self.cache.window_scale orelse {
             self.applied_window_scale = null;
+            self.window_scale_event_seen = true;
             return;
         };
-        if (self.applied_window_scale == scale) return;
+        if (!self.window_scale_event_seen) {
+            self.window_scale_event_seen = true;
+            if (self.applied_window_scale == scale) return;
+        }
         const window = self.window orelse return;
         const video_width = self.player.getPropertyInt64("dwidth") catch return orelse return;
         const video_height = self.player.getPropertyInt64("dheight") catch return orelse return;
@@ -710,12 +738,17 @@ pub const App = struct {
 
     fn onSurfaceContext(context: ?*anyopaque, ready: bool, detail: []const u8) void {
         const self: *App = @ptrCast(@alignCast(context orelse return));
+        self.surface_ready = ready;
         self.pending.release(self.allocator, self.pendingLoader());
         if (ready) {
-            if (self.status_widget) |widget| widget.setVisible(0);
+            self.clearFailure();
         } else {
             self.showContextFailure(detail);
         }
+    }
+
+    fn clearFailure(self: *App) void {
+        if (self.status_widget) |widget| widget.setVisible(0);
     }
 
     fn showContextFailure(self: *App, detail: []const u8) void {

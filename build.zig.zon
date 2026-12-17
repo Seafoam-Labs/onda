@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 .{
     .name = .onda,
     .fingerprint = 0x3b6c210e8e321577,

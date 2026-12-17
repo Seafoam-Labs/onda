@@ -5,6 +5,41 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 2 batch 6: Stability wrap-up and code review, December 17, 2026
+
+Code-review fixes:
+
+- `src/seekbar.zig`: `formatTime` now rejects finite values beyond the
+  `u64` range before `@intFromFloat`, avoiding a panic; added a regression
+  assertion for very large durations.
+- `src/app.zig`:
+  - Cache rendered play/pause icon state, volume slider value/sensitivity, and
+    volume icon state so high-frequency playback events do not call GTK setters
+    when nothing changed.
+  - Remove the 100 ms seek-tick timeout source in `beginTeardown`; the tick
+    callback also returns `SOURCE_REMOVE` once shutting down.
+  - Track the first `window-scale` observer notification separately from
+    later changes so a repeated same-value binding (`set window-scale 1`) still
+    resizes the window after manual resize.
+  - Track render-surface readiness and clear the failure overlay on
+    `FILE_LOADED` when video output is available, so recovery from a playback
+    error does not leave a stale failure status; context-failure status remains
+    visible when video output is unavailable.
+- Housekeeping: updated README implementation status; added SPDX headers to
+  `build.zig`, `build.zig.zon`, and `bindings/mpv.h`.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **32/32**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig build -Doptimize=ReleaseSafe`: pass.
+- `./zig-out/bin/onda --help` loop: **80/80** iterations exited 0 with
+  `Usage: onda` and no main-context ownership race warning.
+- **Long-session ≥60 min runtime metric: not run.** Live GUI verification was
+  intentionally skipped to avoid taking over the maintainer's desktop session;
+  it remains to be run manually or in an approved session.
+
 ## Phase 2 batch 5: Mouse/wheel forwarding and window bridges, December 17, 2026
 
 - Input forwarding (`src/input.zig`):

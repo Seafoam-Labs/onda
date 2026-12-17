@@ -6,6 +6,8 @@ pub const throttle_ms: i64 = 100;
 
 pub fn formatTime(buffer: []u8, seconds: f64) ?[:0]const u8 {
     if (!std.math.isFinite(seconds) or seconds < 0 or buffer.len < 2) return null;
+    const max_u64: f64 = @floatFromInt(std.math.maxInt(u64));
+    if (seconds >= max_u64) return null;
     const total: u64 = @intFromFloat(@floor(seconds));
     const hours = total / 3600;
     const minutes = (total % 3600) / 60;
@@ -219,6 +221,7 @@ test "time formatting handles minutes, hours and invalid values" {
     try std.testing.expectEqualStrings("01:01:01", formatTime(&buffer, 3661).?);
     try std.testing.expect(formatTime(&buffer, -1) == null);
     try std.testing.expect(formatTime(&buffer, std.math.nan(f64)) == null);
+    try std.testing.expect(formatTime(&buffer, 1.0e30) == null);
 }
 
 test "seekbar enables only for seekable known positive duration" {
