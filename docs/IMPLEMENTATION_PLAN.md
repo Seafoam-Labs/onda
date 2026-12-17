@@ -614,8 +614,12 @@ The binding stays mpv's; the window action is onda's projection.
 ### 10.2 CLI contract
 
 - Multiple files: first `loadfile replace`, rest `append`. URLs accepted (direct
-  media; site URLs via upstream ytdl). Relative paths resolved. `--help`/`--version`
-  handled by GApplication. Unknown options → error, still start.
+  media; site URLs via upstream ytdl). Relative paths resolved against the
+  command line's `cwd`. `--version` is handled by GApplication (`setVersion`).
+  `--help` is handled by onda's command-line handler (with
+  `HANDLES_COMMAND_LINE` and no registered main options, GApplication disables
+  built-in help and forwards it). Unknown options → error printed to the
+  caller's stderr, still start.
 
 ### 10.3 Pending queue (load gate)
 

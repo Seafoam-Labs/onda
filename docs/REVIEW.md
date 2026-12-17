@@ -24,6 +24,16 @@ override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 - Sections updated: §2, §3 item 1, §11.1, §11.2, §12 Phase 1, §13 item 6
 - Diagram: unchanged (build wiring only)
 
+## Phase 1 bootstrap/CLI findings — accepted December 17, 2026
+
+- Reviewer: project maintainer
+- Change: `--version` handled by GApplication (`setVersion`); `--help` handled
+  by onda's command-line handler because GApplication disables built-in help
+  under `HANDLES_COMMAND_LINE` with no registered main options; unknown options
+  are reported to the caller's stderr and the app still starts
+- Sections updated: §10.2
+- Diagram: unchanged
+
 ## Phase 1 render surface findings — accepted December 17, 2026
 
 - Reviewer: project maintainer

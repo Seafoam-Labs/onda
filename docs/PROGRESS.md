@@ -5,6 +5,39 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 1 batch 3: Bootstrap, CLI and minimal UI, December 17, 2026
+
+Added `src/app.zig` and `src/cli.zig`; `src/main.zig` now passes the real
+`std.process.Init` argv to GApplication.
+
+- App: GApplication `org.aqueous.Onda` with `handles_command_line` and
+  `setVersion("0.0.0")`; window with libpearl Style, `GtkOverlay` (GtkGLArea
+  main child + Pearl control bar overlay with previous/play-pause/next/stop
+  icon buttons wired to standard mpv commands).
+- Pending queue: files arriving before render-context readiness are queued FIFO;
+  `Surface` now reports context ready/failure through a callback, and the queue
+  is released on either outcome (first file `replace`, rest `append`).
+- CLI: pure parser in `cli.zig` resolves relative paths against the command
+  line's `cwd`, keeps URLs intact, reports unknown options to the caller's
+  stderr and still starts, honors `--`, and detects `--help`/`-h`.
+  `--version` is handled by GApplication.
+- Added cli unit tests (relative path/URL, unknown options/`--`, help flag).
+- Known gap: the §10.3 audio-only pre-realize exemption is not implemented yet;
+  all files arriving before context readiness wait for the context result
+  (context-failure release is implemented).
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, 8/8 tests.
+- `./zig-out/bin/onda --version`: prints `onda 0.0.0`, exits 0.
+- `./zig-out/bin/onda --help`: prints usage, exits 0 without opening a window.
+- Temporary instrumentation (not committed) verified: file before realize queued
+  then loaded `replace` after context ready; two files loaded `replace` then
+  `append`; relative path from `/tmp/opencode` resolved to absolute; second
+  instance invoked while primary ran exited 0 and primary loaded its files
+  (`replace`/`append`); unknown option prints error and keeps running.
+
 ## Phase 1 batch 2: Surface render spike, December 17, 2026
 
 Added `src/surface.zig` implementing spec §6:

@@ -16,18 +16,25 @@ extern var epoxy_glGetIntegerv: *const fn (pname: c_uint, data: [*c]c_int) callc
 const GL_FRAMEBUFFER_BINDING: c_uint = 0x8CA6;
 const GL_RGBA8: c_int = 0x8058;
 
+pub const ContextHandler = struct {
+    context: ?*anyopaque = null,
+    callback: *const fn (context: ?*anyopaque, ready: bool) void,
+};
+
 pub const Surface = struct {
     player: *player.Player,
     area: *gtk.GLArea,
+    context_handler: ?ContextHandler = null,
     rc: ?*mpv.mpv_render_context = null,
     render_pending: std.atomic.Value(bool) = .init(false),
     shutting_down: std.atomic.Value(bool) = .init(false),
     has_frame: bool = false,
 
-    pub fn init(self: *Surface, owner: *player.Player) *gtk.GLArea {
+    pub fn init(self: *Surface, owner: *player.Player, context_handler: ?ContextHandler) *gtk.GLArea {
         self.* = .{
             .player = owner,
             .area = gtk.GLArea.new(),
+            .context_handler = context_handler,
         };
         self.area.setAllowedApis(.{ .gl = true, .gles = true });
         self.area.setAutoRender(0);
@@ -90,11 +97,22 @@ pub const Surface = struct {
         const code = mpv.mpv_render_context_create(&rc, handle, &params);
         if (code < 0) {
             std.log.err("mpv render context creation failed: {s}", .{player.errorString(code)});
+            self.notifyContext(false);
             return;
         }
-        const context = rc orelse return;
+        const context = rc orelse {
+            self.notifyContext(false);
+            return;
+        };
         self.rc = context;
         mpv.mpv_render_context_set_update_callback(context, updateCallback, @ptrCast(self));
+        self.notifyContext(true);
+    }
+
+    fn notifyContext(self: *Surface, ready: bool) void {
+        if (self.context_handler) |handler| {
+            handler.callback(handler.context, ready);
+        }
     }
 
     fn widgetRealize(_: *gtk.Widget, self: *Surface) callconv(.c) void {
@@ -103,6 +121,7 @@ pub const Surface = struct {
         if (self.area.getError()) |err| {
             const message = if (err.f_message) |m| std.mem.span(m) else "unknown";
             std.log.err("GtkGLArea context error: {s}", .{message});
+            self.notifyContext(false);
             return;
         }
         self.createRenderContext();
