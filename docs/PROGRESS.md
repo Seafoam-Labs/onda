@@ -5,6 +5,293 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 1 review fixes and localization, December 17, 2026
+
+Applied fixes for the pre-merge review findings:
+
+- `Pending`: preserve FIFO and CLI playlist semantics with audio-only exemption.
+  An audio-only file is loaded immediately only when no earlier file is queued;
+  queued files append after an exempt load, and when a video precedes an
+  audio-only file both stay queued in order. Added mixed-order test.
+- `Player.drain`: re-arm with `glib.idleAdd` instead of `g_main_context_invoke`;
+  the latter calls directly when the main thread owns the default context,
+  defeating the bounded-drain return. Wakeup callback still uses invoke.
+- `Surface`: make the GLArea context current before render API cleanup
+  (`set_update_callback`/`render_context_free`) in unrealize and teardown,
+  queue an initial render after context creation, and log if current context
+  cannot be established.
+- `Surface`/`App`: context-creation failure now passes its error detail to
+  `App`, which shows a Pearl `status(.failure, ...)` overlay with translated
+  title/detail (hidden if a later context creation succeeds).
+- `Input`: held keys store/match hardware `keycode` (with keyval fallback), so
+  modifier changes between press/release do not strand `keyup`; send release-all
+  on toplevel `is-active` loss as well as area focus leave. Added keycode test.
+- Localization: added `src/i18n.zig` using the installed libpearl-i18n module
+  (`pearl_i18n`: `catalog`, `locale`, `format`) wired in `build.zig`; loads
+  `onda.mo` from user/XDG data dirs in locale preference order and falls back
+  to English source strings. Routed CLI help, unknown-option error, control-bar
+  tooltips, and context-failure status strings through `i18n.tr`/`i18n.format`.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **17/17** (including i18n fallback/format and mixed
+  pending-order/keycode tests).
+- Runtime: video/audio playback + `q`/`Ctrl+Q`/window close/SIGTERM exit 0;
+  `SPACE` forwarded and mpv `pause` set to 1; no GL-current warnings.
+- Context failure UI simulated with a temporary patch (removed): app stayed
+  alive and exited cleanly on window close.
+- Localization verified with a temporary pt_BR `.mo` in a temporary
+  `XDG_DATA_DIRS`: `--help` and unknown-option message rendered translated;
+  catalog removed afterwards. English fallback printed original text.
+- Packaging remains deferred by maintainer decision.
+
+## Phase 1 batch 6: Audio-only pre-realize exemption, December 17, 2026
+
+Implemented the §10.3 load gate in a new display-free module and wired it into `App`:
+
+- `src/pending.zig`: FIFO pending queue and `Loader` callback interface.
+  `isAudioOnly` uses GIO content-type guessing (`g_content_type_guess` by
+  filename/URL, stripping URL query/fragment) — MIME/extension pre-check, no
+  file read and no mpv touch; accepts only certain `audio/*` types, excluding
+  audio playlist types (`audio/x-mpegurl`, `audio/x-scpls`, `audio/x-ms-asx`);
+  ambiguous/uncertain types wait for context (conservative, never stranded).
+- `Pending.accept`: loads audio-only files immediately when context is not
+  ready, queues everything else FIFO; first actual load of an invocation uses
+  `replace`, later ones `append`. `Pending.release` drains queued files in FIFO
+  order on context ready or context-creation failure and marks the gate open.
+  App now delegates pending handling to `Pending`; removed the duplicate
+  `context_ready` field and manual drain loop.
+- Resolves the batch 3 known gap.
+- Added 3 pending tests (audio-only classification, FIFO exemption/release,
+  direct loading once ready).
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **14/14**.
+- Delayed-context runtime checks with temporary instrumentation (removed):
+  - audio-only CLI file loaded immediately before context creation
+    (`replace=true`), then context created; exit 0.
+  - video CLI file waited; loaded `replace=true` only after context ready;
+    exit 0.
+  - mixed video+audio CLI: audio loaded immediately, video released after
+    context ready; exit 0.
+  - context failure (`ready=false`) released queued video; exit 0.
+- Normal startup with audio-only and video files exits 0 on `q`.
+
+## Phase 1 batch 5: Teardown and probe wrap-up, December 17, 2026
+
+Implemented the §10.4 teardown sequence and wired all triggers:
+
+- `Player`: split into `beginShutdown`, `clearWakeupCallback`,
+  `invalidateIdles` (`glib.Source.removeByUserData`), and `terminate`;
+  `deinit` composes them. `Surface` similarly exposes `beginShutdown`,
+  `clearUpdateCallback`, `invalidateIdles`, `releaseRenderContext`, and
+  `deinit`; unrealize clears the update callback and removes pending render
+  idles before freeing the render context (§6.5, §8.4).
+- `App`: added `beginTeardown` (stops input, sets player/surface shutting-down
+  flags), `requestShutdown` for window close/`MPV_EVENT_SHUTDOWN`/SIGTERM
+  (`glibunix2` signal source), and ordered teardown in `deinit`: clear mpv
+  wakeup callback → clear render update callback → remove drain/render idles →
+  free render context → `mpv_terminate_destroy` → destroy window/input, free
+  pending, `Style.deinit`, unref GApplication. Window close-request is
+  cancelled so GTK's window destruction happens at the end of the ordered
+  sequence; a destroy handler clears the window pointer.
+- `Input`: `shutdown` flag/stop; callbacks ignore events after teardown starts.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass (11/11).
+- Runtime trigger checks with `/tmp/opencode/onda-long.mp4` (active playback):
+  window close (`wlrctl toplevel close`), `q`, `Ctrl+Q`, and SIGTERM all
+  exited with status 0. Temporary instrumentation (removed) confirmed the
+  exact order: begin → clear wakeup → clear update callback → invalidate
+  idles → free render context → terminate mpv → destroy window →
+  Style/GApplication release, for SIGTERM, window close, and `q`.
+- `--version`, `--help`, and unknown-option startup still behave as before.
+- hwdec criterion: with `MPV_HOME=/tmp/opencode/mpv-hwdec` containing
+  `hwdec=auto-safe`, log showed `Using hardware decoding (nvdec)`,
+  `VO: [libmpv] 320x240 cuda[nv12]`, and temporary property probe reported
+  `hwdec-current=nvdec`; without it, `hwdec-current=no`. (RTX 4070 SUPER,
+  Wayland/GLES 3.2; no fallback needed here.)
+- Fractional-scale check: moved an actively playing window from DP-2
+  (scale 1.0) to HDMI-A-1 (scale 1.300781) with `aqueousctl window move`.
+  Allocation 1409×811, `gtk_widget_get_scale_factor()=2`,
+  `gdk.Surface.getScale()=1.3`, GtkGLArea resize/GL viewport 2818×1622 =
+  allocation × integer scale factor; frames re-rendered and `q` exited 0.
+- Probe wrap-up: ledger updated (5, 8, 12 resolved; 3 note); spec §6.4, §6.6,
+  §9.1, §9.5, §13 amended and recorded in `docs/REVIEW.md`; diagram L node
+  updated. §9.1 priority conflict reported: GTK APPLICATION priority is 600,
+  below libpearl's component provider 601.
+
+Deferred, not in this batch: §10.3 audio-only pre-realize exemption and mouse/
+wheel forwarding (probe 3 coordinate mapping, Phase 2).
+
+## Phase 1 batch 4: Input and window behavior, December 17, 2026
+
+Added `src/input.zig` and wired it into `App`:
+
+- Explicit keyval→mpv key-name mapping (`keyName`): modifiers, special keys,
+  F1–F24, keypad, printable Unicode text; modifier-only keys and unmappable
+  keys dropped; unit tests for mapping/modifiers/reserved keys.
+- Window-level `GtkEventControllerKey` in capture phase with focus guard
+  (`area.hasFocus()`); GDK key press/release → `keydown`/`keyup`; held-key set
+  drops GDK autorepeat; focus leave sends `keyup` release-all; pointer press on
+  video grabs focus.
+- Reserved GUI keys: `Ctrl+Q` sends mpv `quit` (app exits via
+  `MPV_EVENT_SHUTDOWN`); `Ctrl+O` and `Ctrl+,` are consumed placeholders until
+  Phases 4/5.
+- `Player.observeProperty` / `Player.getPropertyFlag`; `fullscreen` property
+  observer bridged to `gtk_window_fullscreen` / `unfullscreen`.
+- `Surface`: GLArea resize queues render; window retains focus on initial
+  present (`setFocus` + `grabFocus`).
+- Discovered and recorded libmpv API defaults (`config=no`,
+  `input-default-bindings=no`); added `config=yes` and
+  `input-default-bindings=yes` overrides so user config/default bindings load.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass (11/11, including 3 new input tests).
+- Runtime with temporary instrumentation + `wtype`/`wlrctl`:
+  - `SPACE` → `pause` property changed `false`→`true`; key down/up forwarded.
+  - `f` → `fullscreen` property true; `wlrctl toplevel find ... state:fullscreen`
+    returned success; `Escape` reverted fullscreen (find failed).
+  - `Ctrl+Q` exited the app with status 0.
+  - Compositor maximize/unmaximize resize kept the app alive.
+  - Temporary hide/show of the GLArea kept the app alive; focus moved to a
+    control-bar button and `SPACE` activated the button instead of mpv (focus
+    guard).
+  - Mouse/wheel forwarding remains Phase 2 scope (§12).
+
+## Phase 1 batch 3: Bootstrap, CLI and minimal UI, December 17, 2026
+
+Added `src/app.zig` and `src/cli.zig`; `src/main.zig` now passes the real
+`std.process.Init` argv to GApplication.
+
+- App: GApplication `org.aqueous.Onda` with `handles_command_line` and
+  `setVersion("0.0.0")`; window with libpearl Style, `GtkOverlay` (GtkGLArea
+  main child + Pearl control bar overlay with previous/play-pause/next/stop
+  icon buttons wired to standard mpv commands).
+- Pending queue: files arriving before render-context readiness are queued FIFO;
+  `Surface` now reports context ready/failure through a callback, and the queue
+  is released on either outcome (first file `replace`, rest `append`).
+- CLI: pure parser in `cli.zig` resolves relative paths against the command
+  line's `cwd`, keeps URLs intact, reports unknown options to the caller's
+  stderr and still starts, honors `--`, and detects `--help`/`-h`.
+  `--version` is handled by GApplication.
+- Added cli unit tests (relative path/URL, unknown options/`--`, help flag).
+- Known gap: the §10.3 audio-only pre-realize exemption is not implemented yet;
+  all files arriving before context readiness wait for the context result
+  (context-failure release is implemented).
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, 8/8 tests.
+- `./zig-out/bin/onda --version`: prints `onda 0.0.0`, exits 0.
+- `./zig-out/bin/onda --help`: prints usage, exits 0 without opening a window.
+- Temporary instrumentation (not committed) verified: file before realize queued
+  then loaded `replace` after context ready; two files loaded `replace` then
+  `append`; relative path from `/tmp/opencode` resolved to absolute; second
+  instance invoked while primary ran exited 0 and primary loaded its files
+  (`replace`/`append`); unknown option prints error and keeps running.
+
+## Phase 1 batch 2: Surface render spike, December 17, 2026
+
+Added `src/surface.zig` implementing spec §6:
+
+- `GtkGLArea` with both GL and GLES allowed, auto-render off, realize/unrealize/
+  render signals connected.
+- Render context creation on realize after `makeCurrent`; backend display handle
+  via `gdkwayland4.WaylandDisplay.getWlDisplay` or
+  `gdkx114.X11Display.getXdisplay`; `epoxy_eglGetProcAddress` callback;
+  update callback coalescing to `g_main_context_invoke` -> `queueRender`.
+- Render signal: `mpv_render_context_update`, query bound FBO via
+  `epoxy_glGetIntegerv(GL_FRAMEBUFFER_BINDING)`, physical-pixel viewport from
+  allocation × scale factor, `mpv_opengl_fbo{GL_RGBA8}`, `FLIP_Y=1`.
+- Unrealize clears update callback before freeing the render context; pending
+  render idles check `rc == null`/`shutting_down`.
+
+Also fixed two runtime requirements discovered by the probe:
+
+- `Player.init` sets `LC_NUMERIC=C` before `mpv_create` (libmpv refuses to create
+  under a non-C numeric locale); this fixed `CreateFailed` on the local pt_BR
+  environment.
+- Added `vo=libmpv` as an explicit option override (§5.1) — without it mpv
+  0.42 auto-probed `gpu-next` and opened a standalone VO instead of using the
+  render context.
+
+Temporary render probe (not committed) on the local Wayland session and under
+`GDK_BACKEND=x11`:
+
+- GtkGLArea realized with GLES 3.2 (`api.gles=true`); desktop-GL-only failed
+  (`could not create GL context`).
+- `mpv_render_context_create` succeeded; `VO: [libmpv]` and frames rendered
+  (`surface.rc != null`, `surface.has_frame == true`); no unresolved GL proc
+  logged.
+- `mpv 0.42` render backend logs `libmpv_render` / legacy `gpu` renderer, no
+  `gpu-next` logs.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass (5/5 after adding surface declaration test).
+
+## Phase 1 batch 1: Player wrapper, December 17, 2026
+
+Added `src/player.zig` with the libmpv wrapper skeleton from spec §5 and
+§8.1–§8.2:
+
+- `Player.init` creates libmpv, applies exactly the four §5.1 overrides, calls
+  `mpv_initialize`, sets the wakeup callback, and requests `"warn"` log level.
+- Sync `Player.command` accepts arbitrary `[:0]const u8` argv, builds the
+  NULL-terminated array, and maps mpv error codes to `MpvError` (full
+  `MPV_ERROR_*` set plus `Unknown`); `errorString` wraps `mpv_error_string`.
+- Wakeup callback only sets the atomic `drain_pending` flag and schedules
+  `g_main_context_invoke`; `Player.drain` is the bounded main-thread drain
+  (256 events) with re-arm. Callback idles check `shutting_down`.
+- `Player.deinit` sets `shutting_down`, clears the wakeup callback, and calls
+  `mpv_terminate_destroy` (render-context teardown comes with Surface).
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, 4/4 tests (option override set, error mapping,
+  error strings, test-root import).
+- Temporary runtime smoke (`Player.init` with the four overrides, `cycle pause`
+  command, `Player.deinit`) passed locally; not retained in the test suite
+  because §12.4 test scope is display-free pure logic.
+- Player is not yet wired into the GApplication/window; no playback check yet.
+
+## Phase 1 build wiring, December 16, 2026
+
+Added `.zigversion` (`0.17.1`), `build.zig.zon`, `build.zig`, `bindings/mpv.h`,
+and a minimal `src/main.zig` bootstrap (GApplication `org.aqueous.Onda` with
+`handles_command_line`, libpearl Style, and smoke references to libmpv/epoxy).
+
+Build wiring notes:
+
+- Zig 0.17.1 rejects absolute paths in `build.zig.zon` (`expected path relative
+  to build root; found absolute path`), and package paths are intended to be
+  build-root relative. Spec §11 was amended to consume the installed libpearl
+  source tree from host-system paths in `build.zig` (`-Dlibpearl-prefix`, default
+  `/usr/share/zig/libpearl`) by constructing the `libpearl_pure` and facade
+  modules directly and linking `pearl-1`; no symlink and no manifest libpearl
+  dependency. See `docs/REVIEW.md`.
+- `gtk.Application.new("org.aqueous.Onda", .{ .handles_command_line = true })`
+  compiles against the pinned gobject 0.3.2 bindings.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass (no unit tests yet).
+- `zig build` binary `ldd` contains `libpearl-1.so.0`, `libgtk-4.so.1`,
+  `libmpv.so.2`, `libepoxy.so.0`.
+- GUI window not launched yet; render spike and remaining probes pending.
+
 ## Repository baseline, December 16, 2026
 
 Specification v1 (locked) is committed with the architecture diagram, README,
