@@ -38,3 +38,7 @@ pub fn main() void {
     std.debug.print("mpv client API {d}.{d}\n", .{ version >> 16, version & 0xffff });
     _ = epoxy_eglGetProcAddress;
 }
+
+test {
+    _ = @import("player.zig");
+}

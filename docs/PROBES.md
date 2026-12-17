@@ -18,7 +18,7 @@ ambiguity, stop and report it before implementing around it.
 | 4 | GL API forcing (`gtk_gl_area_set_allowed_apis`) — desktop GL vs GLES requirement | Open | |
 | 5 | Appearance Snapshot acquisition outside Pearl shell (`selection`/`wire`); fallback | Open | |
 | 6 | zig-gobject `Application` flags field for `HANDLES_COMMAND_LINE`; backend display-getter module/extern wiring | In progress | Verified: `gio.ApplicationFlags` field is `handles_command_line`; `gtk.Application.new(..., .{ .handles_command_line = true })` compiles. Backend getters exist as gobject modules `gdkwayland4` (`WaylandDisplay.getWlDisplay`) and `gdkx114` (`X11Display.getXdisplay`); not yet exercised in-app. (Former `-Dsystem-core` dependency-option sub-probe removed by the 2026-12-16 build-wiring spec amendment.) |
-| 7 | `mpv_request_log_messages` min level string | Open | |
+| 7 | `mpv_request_log_messages` min level string | Resolved | `/usr/include/mpv/client.h` documents valid levels as `no fatal error warn info v debug trace`; `"warn"` is valid and is used by `Player.init` (`src/player.zig`). |
 | 8 | Overlay style tokens from libpearl (else onda-local CSS fallback) | Open | |
 | 9 | MPRIS D-Bus binding (Phase 5) — no new thread zone | Open | |
 | 10 | Settings storage convention (Phase 5) | Open | |
