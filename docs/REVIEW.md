@@ -30,6 +30,18 @@ override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 - Sections updated: §3 item 1, §11.1, §11.2, §11.3, §12 Phase 1
 - Diagram: unchanged (build wiring only)
 
+## Phase 5 playlist append action amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: keep Open/Ctrl+O/chooser as playlist replacement, and add an Add
+  button in the playlist panel header that opens the multi-select chooser in
+  append mode. Selected files append in order; the first uses `loadfile
+  append+play` so it starts only when nothing is playing, and the rest use
+  `append`. The pending queue carries the load action so pre-readiness
+  enqueuing preserves replace/append/append+play.
+- Sections updated: §3 item 9, §9.3, §12 Phase 5
+- Diagram: unchanged
+
 ## Phase 5 theming support amendment — accepted December 18, 2026
 
 - Reviewer: project maintainer

@@ -37,6 +37,8 @@ const surface = @import("ui/surface.zig");
 const toast = @import("ui/toast.zig");
 const top_bar = @import("ui/top_bar.zig");
 
+const FileChooserMode = enum { open, append };
+
 pub const App = struct {
     allocator: std.mem.Allocator,
     gtk_app: *gtk.Application,
@@ -65,6 +67,7 @@ pub const App = struct {
     window: ?*gtk.Window = null,
     overlay: ?*gtk.Overlay = null,
     file_chooser: ?*gtk.FileChooserNative = null,
+    file_chooser_mode: FileChooserMode = .open,
     status_overlay: status_overlay.StatusOverlay = .{},
     toast: toast.Toast = .{},
     feedback: feedback.Feedback = .{},
@@ -749,7 +752,7 @@ pub const App = struct {
         if (self.shutting_down) return;
         switch (action) {
             .quit => self.runCommand(&.{"quit"}),
-            .open => self.openFileChooser(),
+            .open => self.openFileChooser(.open),
             .preferences => self.setSettingsVisible(true),
         }
     }
@@ -900,19 +903,26 @@ pub const App = struct {
 
     fn onOpenFileAction(context: *anyopaque) void {
         const self = actionApp(context) orelse return;
-        self.openFileChooser();
+        self.openFileChooser(.open);
     }
 
-    fn openFileChooser(self: *App) void {
+    fn onPlaylistAddFiles(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.openFileChooser(.append);
+    }
+
+    fn openFileChooser(self: *App, mode: FileChooserMode) void {
         if (self.shutting_down or !self.ui_initialized) return;
         if (self.settings_visible) self.setSettingsVisible(false);
         if (self.file_chooser != null) return;
         const window = self.window orelse return;
+        const title = if (mode == .append) i18n.tr("Add to Playlist") else i18n.tr("Open File");
+        const accept = if (mode == .append) i18n.tr("Add") else i18n.tr("Open");
         const dialog = gtk.FileChooserNative.new(
-            i18n.tr("Open File").ptr,
+            title.ptr,
             window,
             .open,
-            i18n.tr("Open").ptr,
+            accept.ptr,
             i18n.tr("Cancel").ptr,
         );
         const chooser: *gtk.FileChooser = dialog.as(gtk.FileChooser);
@@ -922,22 +932,24 @@ pub const App = struct {
         native.setTransientFor(window);
         _ = gtk.NativeDialog.signals.response.connect(native, *App, onFileChooserResponse, self, .{});
         self.file_chooser = dialog;
+        self.file_chooser_mode = mode;
         native.show();
     }
 
     fn onFileChooserResponse(_: *gtk.NativeDialog, response_id: c_int, self: *App) callconv(.c) void {
         const dialog = self.file_chooser orelse return;
+        const mode = self.file_chooser_mode;
         self.file_chooser = null;
         if (!self.shutting_down and response_id == @backingInt(gtk.ResponseType.accept)) {
             const chooser: *gtk.FileChooser = dialog.as(gtk.FileChooser);
             const model = chooser.getFiles();
-            self.acceptChooserFiles(model);
+            self.acceptChooserFiles(model, mode);
             model.unref();
         }
         dialog.unref();
     }
 
-    fn acceptChooserFiles(self: *App, model: *gio.ListModel) void {
+    fn acceptChooserFiles(self: *App, model: *gio.ListModel, mode: FileChooserMode) void {
         const count = model.getNItems();
         if (count == 0) return;
         var files: std.ArrayList([:0]u8) = .empty;
@@ -958,10 +970,17 @@ pub const App = struct {
             };
         }
         if (files.items.len == 0) return;
-        self.acceptFiles(files.items) catch |err| {
-            std.log.err("failed to queue chooser files: {s}", .{@errorName(err)});
-            self.showToastFormatted("Open failed: {error}", @errorName(err));
-        };
+        if (mode == .append) {
+            self.acceptAppendFiles(files.items) catch |err| {
+                std.log.err("failed to queue playlist files: {s}", .{@errorName(err)});
+                self.showToastFormatted("Add failed: {error}", @errorName(err));
+            };
+        } else {
+            self.acceptFiles(files.items) catch |err| {
+                std.log.err("failed to queue chooser files: {s}", .{@errorName(err)});
+                self.showToastFormatted("Open failed: {error}", @errorName(err));
+            };
+        }
     }
 
     fn fileIdentifier(self: *App, file: *gio.File) !?[:0]u8 {
@@ -1049,6 +1068,7 @@ pub const App = struct {
             .play_index = onPlaylistPlayIndex,
             .move = onPlaylistMove,
             .remove = onPlaylistRemove,
+            .add_files = onPlaylistAddFiles,
             .close = onPlaylistClose,
         };
     }
@@ -1208,17 +1228,25 @@ pub const App = struct {
         try self.pending.accept(self.allocator, files, self.pendingLoader());
     }
 
+    fn acceptAppendFiles(self: *App, files: []const [:0]u8) !void {
+        try self.pending.acceptAppendPlay(self.allocator, files, self.pendingLoader());
+    }
+
     fn pendingLoader(self: *App) pending.Loader {
         return .{ .context = @ptrCast(self), .callback = onPendingLoad };
     }
 
-    fn onPendingLoad(context: ?*anyopaque, file: [:0]const u8, replace: bool) void {
+    fn onPendingLoad(context: ?*anyopaque, file: [:0]const u8, action: pending.Action) void {
         const self: *App = @ptrCast(@alignCast(context orelse return));
-        self.loadFile(file, replace);
+        self.loadFile(file, action);
     }
 
-    fn loadFile(self: *App, file: [:0]const u8, replace: bool) void {
-        const action: [:0]const u8 = if (replace) "replace" else "append";
+    fn loadFile(self: *App, file: [:0]const u8, action_kind: pending.Action) void {
+        const action: [:0]const u8 = switch (action_kind) {
+            .replace => "replace",
+            .append => "append",
+            .append_play => "append+play",
+        };
         self.player.command(&.{ "loadfile", file, action }) catch |err| {
             std.log.err("loadfile failed for {s}: {s}", .{ file, @errorName(err) });
             self.showToastFormatted("Load failed: {error}", @errorName(err));

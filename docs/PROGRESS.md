@@ -25,12 +25,17 @@ checks not run with the reason. The normative specification is
 - `src/app.zig`: playlist panel handlers issue standard mpv
   `playlist-move` and `playlist-remove` commands; `src/ui/overlay_style.zig`
   styles drag handles and drop markers.
+- Playlist panel header `+` button opens the multi-select chooser in append
+  mode (`Add to Playlist` / `Add`). `src/bootstrap/pending.zig` now carries
+  `replace`, `append`, or `append_play` per queued entry; Add uses
+  `append+play` for the first selected file and `append` for the rest, while
+  Open/Ctrl+O and the Open chooser still use replace. Added pending-queue test.
 - No live GUI verification was performed; static and unit checks passed.
 
 Checks actually run:
 
 - `zig build`: pass.
-- `zig build test`: pass, **77/77**.
+- `zig build test`: pass, **78/78**.
 - `zig build test -Doptimize=ReleaseSafe`: pass.
 - `zig fmt --check src`: clean.
 - `git diff --check`: clean.

@@ -19,6 +19,7 @@ pub const Handlers = struct {
     play_index: *const fn (context: *anyopaque, index: u32) void,
     move: *const fn (context: *anyopaque, from: u32, to: u32) void,
     remove: *const fn (context: *anyopaque, index: u32) void,
+    add_files: *const fn (context: *anyopaque) void,
     close: *const fn (context: *anyopaque) void,
 };
 
@@ -79,6 +80,9 @@ pub const PlaylistPanel = struct {
         title.setWrap(0);
         title.as(gtk.Widget).setHexpand(1);
         header.append(title.as(gtk.Widget));
+        const add = pearl.widgets.iconButton("list-add-symbolic", i18n.tr("Add files to playlist").ptr);
+        _ = gtk.Button.signals.clicked.connect(add, *PlaylistPanel, onAddClicked, self, .{});
+        header.append(add.as(gtk.Widget));
         const close = pearl.widgets.iconButton("pearl-window-close-symbolic", i18n.tr("Close playlist").ptr);
         _ = gtk.Button.signals.clicked.connect(close, *PlaylistPanel, onCloseClicked, self, .{});
         header.append(close.as(gtk.Widget));
@@ -297,6 +301,11 @@ pub const PlaylistPanel = struct {
         if (self.shutting_down or self.syncing) return;
         if (position >= self.entry_count) return;
         self.handlers.play_index(self.handlers.context, position);
+    }
+
+    fn onAddClicked(_: *gtk.Button, self: *PlaylistPanel) callconv(.c) void {
+        if (self.shutting_down) return;
+        self.handlers.add_files(self.handlers.context);
     }
 
     fn onCloseClicked(_: *gtk.Button, self: *PlaylistPanel) callconv(.c) void {

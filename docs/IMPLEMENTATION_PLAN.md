@@ -120,7 +120,7 @@ persistent chrome and common feedback are Pearl.
    regardless of which control widget has focus, reserving only Tab/Shift+Tab
    for GTK focus traversal; pointer input is bounded by overlay/widget hit areas;
    tiny reserved GUI key set (§7). (Supersedes locked onda-owned shortcuts.)
-9. **Playlist**: mpv is truth via NODE observers; open replaces, drop appends;
+9. **Playlist**: mpv is truth via NODE observers; open replaces, drop and the playlist Add chooser append (the first added item uses `append+play` so an idle player starts);
    custom GListModel + own row factory.
 10. **File chooser**: `GtkFileChooserNative` (portal; avoids the known GVFS abort).
 11. **Instance/lifecycle**: single instance, `HANDLES_COMMAND_LINE`, second launch
@@ -607,8 +607,12 @@ The binding stays mpv's; the window action is onda's projection.
   highlight/duration/index). Use libpearl row styling primitives, not its listBind.
 - Current item highlight from `playlist-pos` (or `playlist-playing-pos`).
 - Open replaces (`loadfile replace`); drop appends (`loadfile append`); CLI first
-  replace, rest append. View edits (Phase 5) → `playlist-move`/`playlist-remove`;
-  suppress echo (mpv events re-update the view) mid-edit.
+  replace, rest append. The playlist panel's Add button opens the multi-select
+  chooser in append mode: selected files are added in order with
+  `loadfile <url> append+play` for the first item (starts only when nothing is
+  currently playing) and `append` for the rest. View edits (Phase 5) →
+  `playlist-move`/`playlist-remove`; suppress echo (mpv events re-update the
+  view) mid-edit.
 
 ### 9.4 Error / loading / feedback
 
@@ -817,8 +821,9 @@ keys + forwarding, loading/error states, open via chooser
 MPRIS (D-Bus via GIO/GDBus through the pinned zig-gobject bindings; no new thread
 zone violating Rule 1), preferences + settings storage (`$XDG_CONFIG_HOME/onda/preferences.json`
 and `last-good.json`), theming support (published Pearl palette + portal
-appearance with GTK prefer-dark fallback), playlist reorder/remove, extra mpv
-options (format/validation/init-vs-runtime; rejected option reported, onda still
+appearance with GTK prefer-dark fallback), playlist reorder/remove and
+add-to-playlist append action, extra mpv options
+(format/validation/init-vs-runtime; rejected option reported, onda still
 starts).
 - MPRIS bus name `org.mpris.MediaPlayer2.onda` (single-instance GApplication; no
   instance suffix); remote control + track/state visible to other apps.
