@@ -133,6 +133,11 @@ pub const PlaylistPanel = struct {
         root.setMarginBottom(@max(16, margin));
     }
 
+    pub fn setTopMargin(self: *PlaylistPanel, margin: c_int) void {
+        const root = self.root orelse return;
+        root.setMarginTop(@max(16, margin));
+    }
+
     pub fn setVisible(self: *PlaylistPanel, visible: bool) void {
         const root = self.root orelse return;
         self.visible = visible;

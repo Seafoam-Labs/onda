@@ -8,7 +8,6 @@ const preferences = @import("../controller/preferences.zig");
 
 pub const Handlers = struct {
     context: *anyopaque,
-    toggle: *const fn (context: *anyopaque) void,
     close: *const fn (context: *anyopaque) void,
     save: *const fn (context: *anyopaque, panel: *PreferencesPanel) void,
 };
@@ -17,7 +16,6 @@ pub const PreferencesPanel = struct {
     allocator: std.mem.Allocator = std.heap.c_allocator,
     handlers: Handlers = undefined,
     root: ?*gtk.Widget = null,
-    button: ?*gtk.Button = null,
     entries_box: ?*gtk.Box = null,
     error_label: ?*gtk.Label = null,
     rows: std.ArrayList(Row) = .empty,
@@ -43,18 +41,6 @@ pub const PreferencesPanel = struct {
             .handlers = handlers,
         };
 
-        const button = pearl.widgets.iconButton("pearl-emblem-system-symbolic", i18n.tr("Preferences").ptr);
-        const button_widget = button.as(gtk.Widget);
-        button_widget.addCssClass("onda-preferences-button");
-        button_widget.setHalign(.start);
-        button_widget.setValign(.start);
-        button_widget.setMarginStart(16);
-        button_widget.setMarginEnd(16);
-        button_widget.setMarginTop(16);
-        button_widget.setMarginBottom(16);
-        _ = gtk.Button.signals.clicked.connect(button, *PreferencesPanel, onToggleClicked, self, .{});
-        self.button = button;
-
         const card = pearl.widgets.card();
         const root = card.as(gtk.Widget);
         root.addCssClass("onda-preferences-panel");
@@ -65,7 +51,7 @@ pub const PreferencesPanel = struct {
         root.setSizeRequest(420, -1);
         root.setMarginStart(16);
         root.setMarginEnd(16);
-        root.setMarginTop(72);
+        root.setMarginTop(16);
         root.setMarginBottom(16);
         card.setSpacing(10);
         self.root = root;
@@ -154,18 +140,9 @@ pub const PreferencesPanel = struct {
         return self.visible;
     }
 
-    pub fn setControlsVisible(self: *PreferencesPanel, visible: bool) void {
-        const button = self.button orelse return;
-        const widget = button.as(gtk.Widget);
-        if (visible) {
-            widget.removeCssClass("onda-controls-hidden");
-            widget.setCanTarget(1);
-            widget.setCanFocus(1);
-        } else {
-            widget.addCssClass("onda-controls-hidden");
-            widget.setCanTarget(0);
-            widget.setCanFocus(0);
-        }
+    pub fn setTopMargin(self: *PreferencesPanel, margin: c_int) void {
+        const root = self.root orelse return;
+        root.setMarginTop(@max(16, margin));
     }
 
     pub fn setPointerSuppressed(self: *PreferencesPanel, suppressed: bool) void {
@@ -241,11 +218,6 @@ pub const PreferencesPanel = struct {
             entries_box.remove(row_widget);
             return err;
         };
-    }
-
-    fn onToggleClicked(_: *gtk.Button, self: *PreferencesPanel) callconv(.c) void {
-        if (self.shutting_down) return;
-        self.handlers.toggle(self.handlers.context);
     }
 
     fn onCloseClicked(_: *gtk.Button, self: *PreferencesPanel) callconv(.c) void {

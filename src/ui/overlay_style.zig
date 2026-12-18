@@ -6,6 +6,62 @@ const gtk = @import("gtk4");
 pub const priority: c_uint = 602;
 
 const stylesheet =
+    \\.onda-top-bar {
+    \\  background: var(--pearl-container);
+    \\  color: var(--pearl-text);
+    \\  min-height: 46px;
+    \\  padding: 0 12px;
+    \\  border-bottom: 1px solid alpha(var(--pearl-outline), 0.22);
+    \\  box-shadow: none;
+    \\}
+    \\.onda-top-bar .onda-top-bar-brand {
+    \\  font-weight: 600;
+    \\}
+    \\.onda-top-bar .onda-top-bar-brand image {
+    \\  color: var(--pearl-primary);
+    \\}
+    \\.onda-top-bar .onda-top-bar-title {
+    \\  font-weight: 600;
+    \\}
+    \\.onda-top-bar button.pearl-icon {
+    \\  background: transparent;
+    \\  border: 1px solid transparent;
+    \\  box-shadow: none;
+    \\  min-width: 24px;
+    \\  min-height: 24px;
+    \\  padding: 6px;
+    \\}
+    \\.onda-top-bar button.pearl-icon:hover {
+    \\  background: alpha(var(--pearl-text), 0.08);
+    \\}
+    \\.onda-top-bar button.pearl-icon:active {
+    \\  background: alpha(var(--pearl-text), 0.14);
+    \\}
+    \\.onda-top-bar button.pearl-icon:checked {
+    \\  background: var(--pearl-primary-container);
+    \\  color: var(--pearl-on-container);
+    \\}
+    \\.onda-top-bar windowcontrols button {
+    \\  background: transparent;
+    \\  border: 1px solid transparent;
+    \\  box-shadow: none;
+    \\  min-width: 28px;
+    \\  min-height: 28px;
+    \\  padding: 0;
+    \\}
+    \\.onda-top-bar windowcontrols button:hover {
+    \\  background: alpha(var(--pearl-text), 0.08);
+    \\}
+    \\.onda-top-bar-overlay {
+    \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
+    \\  transform: translateY(0px);
+    \\  opacity: 1;
+    \\}
+    \\.onda-top-bar-overlay.onda-topbar-hidden {
+    \\  transition: transform 200ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in;
+    \\  transform: translateY(-72px);
+    \\  opacity: 0;
+    \\}
     \\.onda-control-bar {
     \\  background: alpha(var(--pearl-container), 0.94);
     \\  border: 1px solid alpha(var(--pearl-outline), 0.32);
@@ -73,23 +129,6 @@ const stylesheet =
     \\}
     \\.onda-toast label {
     \\  color: var(--pearl-text);
-    \\}
-    \\.onda-preferences-button {
-    \\  background: alpha(var(--pearl-container), 0.94);
-    \\  border: 1px solid alpha(var(--pearl-outline), 0.32);
-    \\  border-radius: 999px;
-    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-surface), 0.45);
-    \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
-    \\  transform: translateY(0px);
-    \\  opacity: 1;
-    \\}
-    \\.onda-preferences-button.onda-controls-hidden {
-    \\  transition: transform 200ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in;
-    \\  transform: translateY(-64px);
-    \\  opacity: 0;
-    \\}
-    \\.pearl-light .onda-preferences-button {
-    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-outline), 0.45);
     \\}
     \\.onda-preferences-panel {
     \\  background: alpha(var(--pearl-container), 0.94);

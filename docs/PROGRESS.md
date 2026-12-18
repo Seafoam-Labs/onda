@@ -5,6 +5,36 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 5 layout experiment (draft): solid top bar, December 18, 2026
+
+- Replaced the floating top-left Preferences button with a solid top bar in
+  windowed mode, built as a native `GtkHeaderBar` titlebar via
+  `window.setTitlebar` (the Phyto/Dome decoration pattern). It carries the
+  `onda` brand plus Open, Playlist, and Preferences actions; the bottom control
+  bar now contains only player controls (seek/time, transport, volume/mute,
+  track menus, fullscreen).
+- Fullscreen uses a matching in-window `GtkHeaderBar` overlay without window
+  controls because GTK hides the native CSD titlebar in fullscreen. It follows
+  the existing pointer-idle visibility state with the same slide/fade
+  treatment, so the top bar is persistent windowed but hides/reveals with the
+  controls in fullscreen.
+- Playlist and Preferences panels and the toast offset their top inset for the
+  fullscreen top-bar overlay; Preferences opens directly below the top bar.
+  Minimum window size, initial video sizing, and `window-scale` account for
+  the titlebar height. Brand/action buttons and window buttons use Pearl palette
+  variables in the onda-local provider.
+- Specification, diagram, and review record are intentionally untouched while
+  the layout is being evaluated live. No live GUI verification was performed;
+  static and unit checks passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **75/75**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
 ## Phase 5 batch 2: Live theming support, December 18, 2026
 
 - Extended `src/controller/appearance.zig`: validates and parses Pearl’s

@@ -34,6 +34,7 @@ const preferences_panel = @import("ui/preferences_panel.zig");
 const status_overlay = @import("ui/status_overlay.zig");
 const surface = @import("ui/surface.zig");
 const toast = @import("ui/toast.zig");
+const top_bar = @import("ui/top_bar.zig");
 
 pub const App = struct {
     allocator: std.mem.Allocator,
@@ -50,12 +51,14 @@ pub const App = struct {
     player: player.Player = undefined,
     surface: surface.Surface = undefined,
     input: input.Input = undefined,
+    top_bar: top_bar.TopBar = .{},
     control_bar: control_bar.ControlBar = .{},
     playlist_panel: playlist_panel.PlaylistPanel = .{},
     playlist_visible: bool = false,
     controls_hovered: bool = false,
     panel_hovered: bool = false,
     preferences_hovered: bool = false,
+    top_bar_hovered: bool = false,
     suppressed_press_fullscreen: bool = false,
     visibility: overlay_visibility.Visibility = .{},
     cursor: cursor_autohide.CursorAutohide = .{},
@@ -232,6 +235,7 @@ pub const App = struct {
         }
         if (self.ui_initialized) {
             self.preferences_panel.shutdown();
+            self.top_bar.shutdown();
             self.control_bar.shutdown();
             self.playlist_panel.shutdown();
             self.status_overlay.shutdown();
@@ -372,6 +376,12 @@ pub const App = struct {
         window.setDefaultSize(800, 450);
         self.style.apply(window.as(gtk.Widget));
         if (self.appearance_reduced_motion) window.as(gtk.Widget).addCssClass("pearl-reduced-motion");
+        self.top_bar.init(self.topBarHandlers());
+        if (self.top_bar.titlebar) |header| {
+            window.setTitlebar(header.as(gtk.Widget));
+            self.attachTopBarHover(header.as(gtk.Widget));
+        }
+        _ = gobject.Object.signals.notify.connect(window.as(gobject.Object), *App, onWindowNotify, self, .{});
         _ = gtk.Widget.signals.destroy.connect(window.as(gtk.Widget), *App, onWindowDestroy, self, .{});
         _ = gtk.Window.signals.close_request.connect(window, *App, onCloseRequest, self, .{});
 
@@ -401,16 +411,16 @@ pub const App = struct {
         overlay.addOverlay(panel_widget);
         overlay.setMeasureOverlay(panel_widget, 0);
         self.preferences_panel.init(self.allocator, self.preferencesPanelHandlers(), self.preferences.mpv_options.items);
-        if (self.preferences_panel.button) |button| {
-            const button_widget = button.as(gtk.Widget);
-            self.attachPreferencesHover(button_widget);
-            overlay.addOverlay(button_widget);
-            overlay.setMeasureOverlay(button_widget, 0);
-        }
         if (self.preferences_panel.root) |preferences_widget| {
             self.attachPreferencesHover(preferences_widget);
             overlay.addOverlay(preferences_widget);
             overlay.setMeasureOverlay(preferences_widget, 0);
+        }
+        if (self.top_bar.overlay) |topbar_overlay| {
+            const topbar_widget = topbar_overlay.as(gtk.Widget);
+            self.attachTopBarHover(topbar_widget);
+            overlay.addOverlay(topbar_widget);
+            overlay.setMeasureOverlay(topbar_widget, 0);
         }
         self.status_overlay.init(overlay);
         self.toast.init(overlay);
@@ -439,12 +449,13 @@ pub const App = struct {
             cursor_autohide.parsePolicy(self.cache.cursor_autohide),
             self.cache.cursor_autohide_fs_only,
         );
+        self.syncFullscreenChrome();
         self.applyControlsVisibility();
         self.ui_initialized = true;
         self.playlist_panel.setCount(self.cache.playlist.count);
         self.playlist_panel.setEntries(&self.cache.playlist);
         self.playlist_panel.setVisible(self.playlist_visible);
-        self.control_bar.setPlaylistOpen(self.playlist_visible);
+        self.top_bar.setPlaylistOpen(self.playlist_visible);
         self.control_bar.updateTracks(&self.cache.tracks);
         self.feedback.resetBaseline(self.feedbackSnapshot());
         self.seek_tick_source = glib.timeoutAdd(@intCast(seekbar.tick_poll_ms), onSeekTick, @ptrCast(self));
@@ -571,6 +582,32 @@ pub const App = struct {
         self.setPanelHovered(false);
     }
 
+    fn attachTopBarHover(self: *App, widget: *gtk.Widget) void {
+        const motion = gtk.EventControllerMotion.new();
+        motion.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.EventControllerMotion.signals.enter.connect(motion, *App, onTopBarEnter, self, .{});
+        _ = gtk.EventControllerMotion.signals.motion.connect(motion, *App, onTopBarMotion, self, .{});
+        _ = gtk.EventControllerMotion.signals.leave.connect(motion, *App, onTopBarLeave, self, .{});
+        widget.addController(motion.as(gtk.EventController));
+    }
+
+    fn onTopBarEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
+        self.setTopBarHovered(true);
+    }
+
+    fn onTopBarMotion(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
+        self.setTopBarHovered(true);
+    }
+
+    fn onTopBarLeave(_: *gtk.EventControllerMotion, self: *App) callconv(.c) void {
+        self.setTopBarHovered(false);
+    }
+
+    fn setTopBarHovered(self: *App, over: bool) void {
+        self.top_bar_hovered = over;
+        self.refreshPointerOverControls();
+    }
+
     fn attachPreferencesHover(self: *App, widget: *gtk.Widget) void {
         const motion = gtk.EventControllerMotion.new();
         motion.as(gtk.EventController).setPropagationPhase(.capture);
@@ -611,7 +648,7 @@ pub const App = struct {
         if (self.shutting_down) return;
         const now_ms = monotonicMs();
         self.cursor.pointerActivity(now_ms);
-        const over = self.controls_hovered or self.panel_hovered or self.preferences_hovered;
+        const over = self.controls_hovered or self.panel_hovered or self.preferences_hovered or self.top_bar_hovered;
         if (self.visibility.setPointerOverControls(over, now_ms)) self.applyControlsVisibility();
         self.syncCursor(now_ms);
     }
@@ -650,7 +687,7 @@ pub const App = struct {
     fn applyControlsVisibility(self: *App) void {
         const root = self.control_bar.root orelse return;
         const visible = self.visibility.visible;
-        self.preferences_panel.setControlsVisible(visible);
+        self.top_bar.setControlsVisible(visible);
         if (visible) {
             root.removeCssClass("onda-controls-hidden");
             root.setCanTarget(1);
@@ -686,8 +723,6 @@ pub const App = struct {
             .stop = onStopAction,
             .mute = onMuteAction,
             .fullscreen = onFullscreenAction,
-            .playlist_toggle = onPlaylistToggleAction,
-            .open_file = onOpenFileAction,
             .track_selected = onTrackSelectedAction,
             .volume_changed = onVolumeChangedAction,
             .seek_pressed = onSeekPressedAction,
@@ -742,10 +777,18 @@ pub const App = struct {
         }
     }
 
+    fn topBarHandlers(self: *App) top_bar.Handlers {
+        return .{
+            .context = @ptrCast(self),
+            .open_file = onOpenFileAction,
+            .playlist_toggle = onPlaylistToggleAction,
+            .preferences_toggle = onPreferencesToggle,
+        };
+    }
+
     fn preferencesPanelHandlers(self: *App) preferences_panel.Handlers {
         return .{
             .context = @ptrCast(self),
-            .toggle = onPreferencesToggle,
             .close = onPreferencesClose,
             .save = onPreferencesSave,
         };
@@ -1029,7 +1072,7 @@ pub const App = struct {
                 self.refreshPointerOverControls();
             }
         }
-        self.control_bar.setPlaylistOpen(visible);
+        self.top_bar.setPlaylistOpen(visible);
         if (visible) {
             self.showControlsActivity();
             self.syncCursor(monotonicMs());
@@ -1288,6 +1331,13 @@ pub const App = struct {
         return 1;
     }
 
+    fn onWindowNotify(_: *gobject.Object, pspec: *gobject.ParamSpec, self: *App) callconv(.c) void {
+        if (self.shutting_down) return;
+        const name = std.mem.span(pspec.f_name orelse return);
+        if (!std.mem.eql(u8, name, gtk.Window.properties.fullscreened.name)) return;
+        self.syncFullscreenChrome();
+    }
+
     fn onWindowDestroy(_: *gtk.Widget, self: *App) callconv(.c) void {
         self.window = null;
     }
@@ -1301,17 +1351,39 @@ pub const App = struct {
     fn applyFullscreen(self: *App, fullscreen: bool) void {
         const window = self.window orelse return;
         if (fullscreen) window.fullscreen() else window.unfullscreen();
+        self.syncFullscreenChrome();
+        self.top_bar_hovered = false;
         if (self.controls_hovered or self.panel_hovered or self.preferences_hovered) {
             self.setPointerSuppressed(true);
         }
+        self.refreshPointerOverControls();
+    }
+
+    fn syncFullscreenChrome(self: *App) void {
+        const fullscreen = if (self.window) |window| window.isFullscreen() != 0 else self.cache.fullscreen;
+        self.top_bar.setFullscreen(fullscreen);
+        const fullscreen_inset = if (fullscreen) self.top_bar.height() else 0;
+        self.playlist_panel.setTopMargin(16 + fullscreen_inset);
+        self.preferences_panel.setTopMargin(16 + fullscreen_inset);
+        self.toast.setTopMargin(24 + fullscreen_inset);
+    }
+
+    fn minimumWindowSize(self: *App) window_sizing.Size {
+        const bar = self.control_bar.minimumSize();
+        const header = self.top_bar.minimumSize();
+        return .{
+            .width = @max(bar.width, header.width),
+            .height = bar.height + header.height,
+        };
     }
 
     fn updateMinimumWindowSize(self: *App) void {
         const window = self.window orelse return;
-        const minimum = self.control_bar.minimumSize();
+        const bar = self.control_bar.minimumSize();
+        const minimum = self.minimumWindowSize();
         self.min_window_size = minimum;
         window.as(gtk.Widget).setSizeRequest(minimum.width, minimum.height);
-        self.playlist_panel.setBottomMargin(minimum.height + 8);
+        self.playlist_panel.setBottomMargin(bar.height + 8);
     }
 
     fn applyWindowScale(self: *App) void {
@@ -1328,7 +1400,7 @@ pub const App = struct {
         const video_width = self.player.getPropertyInt64("dwidth") catch return orelse return;
         const video_height = self.player.getPropertyInt64("dheight") catch return orelse return;
         const size = window_bridge.scaledSize(video_width, video_height, scale) orelse return;
-        window.setDefaultSize(size.width, size.height);
+        window.setDefaultSize(size.width, size.height + self.top_bar.height());
         self.applied_window_scale = scale;
     }
 
@@ -1353,8 +1425,11 @@ pub const App = struct {
         const minimum = if (self.min_window_size.width > 0 and self.min_window_size.height > 0)
             self.min_window_size
         else
-            self.control_bar.minimumSize();
-        const target = window_sizing.atLeast(base, minimum);
+            self.minimumWindowSize();
+        const target = window_sizing.atLeast(.{
+            .width = base.width,
+            .height = base.height + self.top_bar.height(),
+        }, minimum);
         window.setDefaultSize(target.width, target.height);
         self.applied_video_width = video_width;
         self.applied_video_height = video_height;

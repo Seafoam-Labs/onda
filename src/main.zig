@@ -85,5 +85,6 @@ test {
     _ = @import("ui/surface.zig");
     _ = @import("ui/targetable.zig");
     _ = @import("ui/toast.zig");
+    _ = @import("ui/top_bar.zig");
     _ = @import("ui/track_menu.zig");
 }
