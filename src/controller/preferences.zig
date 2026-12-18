@@ -2,8 +2,9 @@
 
 const std = @import("std");
 const glib = @import("glib2");
+const settings = @import("settings.zig");
 
-pub const schema_version: u32 = 1;
+pub const schema_version: u32 = 2;
 pub const max_options: usize = 64;
 pub const max_file_bytes: usize = 65536;
 pub const max_option_name: usize = 64;
@@ -22,6 +23,7 @@ pub const Option = struct {
 pub const Preferences = struct {
     version: u32 = schema_version,
     mpv_options: std.ArrayList(Option) = .empty,
+    playback: settings.Playback = .{},
 
     pub fn deinit(self: *Preferences, allocator: std.mem.Allocator) void {
         for (self.mpv_options.items) |*option| option.deinit(allocator);
@@ -39,6 +41,8 @@ pub const ParseError = error{
     InvalidOptionName,
     InvalidOptionValue,
     DuplicateOption,
+    InvalidSettingValue,
+    ConflictingOption,
 };
 
 pub fn validateOptionName(name: []const u8) ParseError!void {
@@ -73,14 +77,30 @@ pub fn validateOptions(options: []const Option) ParseError!void {
     }
 }
 
+pub fn validatePreferences(prefs: *const Preferences) ParseError!void {
+    try validateOptions(prefs.mpv_options.items);
+    for (prefs.mpv_options.items) |option| {
+        if (prefs.playback.definesOption(option.name)) return error.ConflictingOption;
+    }
+}
+
 const FileOption = struct {
     name: []const u8,
     value: []const u8,
 };
 
+const FilePlayback = struct {
+    keep_open: ?[]const u8 = null,
+    keep_open_pause: ?bool = null,
+    start_paused: ?bool = null,
+    shuffle: ?bool = null,
+    hr_seek: ?[]const u8 = null,
+};
+
 const FileDocument = struct {
     version: u32,
     mpv_options: []const FileOption = &.{},
+    playback: ?FilePlayback = null,
 };
 
 pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Preferences {
@@ -95,7 +115,8 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
     };
     defer parsed.deinit();
 
-    if (parsed.value.version != schema_version) return error.UnsupportedVersion;
+    if (parsed.value.version != 1 and parsed.value.version != schema_version) return error.UnsupportedVersion;
+    if (parsed.value.version == 1 and parsed.value.playback != null) return error.InvalidJson;
     const options = parsed.value.mpv_options;
     if (options.len > max_options) return error.TooManyOptions;
 
@@ -112,20 +133,42 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
         errdefer allocator.free(value);
         try result.mpv_options.append(allocator, .{ .name = name, .value = value });
     }
+    if (parsed.value.version == schema_version) {
+        if (parsed.value.playback) |file_playback| {
+            if (file_playback.keep_open) |text| {
+                result.playback.keep_open = settings.parseKeepOpen(text) orelse return error.InvalidSettingValue;
+            }
+            result.playback.keep_open_pause = file_playback.keep_open_pause;
+            result.playback.start_paused = file_playback.start_paused;
+            result.playback.shuffle = file_playback.shuffle;
+            if (file_playback.hr_seek) |text| {
+                result.playback.hr_seek = settings.parseHrSeek(text) orelse return error.InvalidSettingValue;
+            }
+        }
+    }
+    try validatePreferences(&result);
     return result;
 }
 
 pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseError![]u8 {
-    try validateOptions(prefs.mpv_options.items);
+    try validatePreferences(prefs);
     const out_options = allocator.alloc(FileOption, prefs.mpv_options.items.len) catch return error.OutOfMemory;
     defer allocator.free(out_options);
     for (prefs.mpv_options.items, 0..) |option, index| {
         out_options[index] = .{ .name = option.name, .value = option.value };
     }
+    const out_playback: ?FilePlayback = if (prefs.playback.isEmpty()) null else .{
+        .keep_open = if (prefs.playback.keep_open) |value| value.text() else null,
+        .keep_open_pause = prefs.playback.keep_open_pause,
+        .start_paused = prefs.playback.start_paused,
+        .shuffle = prefs.playback.shuffle,
+        .hr_seek = if (prefs.playback.hr_seek) |value| value.text() else null,
+    };
     return std.json.Stringify.valueAlloc(allocator, FileDocument{
         .version = prefs.version,
         .mpv_options = out_options,
-    }, .{ .whitespace = .indent_2 }) catch return error.OutOfMemory;
+        .playback = out_playback,
+    }, .{ .whitespace = .indent_2, .emit_null_optional_fields = false }) catch return error.OutOfMemory;
 }
 
 pub const Paths = struct {
@@ -257,10 +300,48 @@ test "preferences reject malformed, unknown, duplicate and invalid options" {
     const allocator = std.testing.allocator;
 
     try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"unknown\":true}"));
-    try std.testing.expectError(error.UnsupportedVersion, parse(allocator, "{\"version\":2}"));
+    try std.testing.expectError(error.UnsupportedVersion, parse(allocator, "{\"version\":3}"));
+    try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":2,\"unknown\":true}"));
     try std.testing.expectError(error.InvalidOptionName, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"bad name\",\"value\":\"1\"}]}"));
     try std.testing.expectError(error.InvalidOptionValue, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"speed\",\"value\":\"\"}]}"));
     try std.testing.expectError(error.DuplicateOption, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"speed\",\"value\":\"1\"},{\"name\":\"speed\",\"value\":\"2\"}]}"));
+}
+
+test "preferences migrate v1 and round-trip typed playback overrides" {
+    const allocator = std.testing.allocator;
+
+    var migrated = try parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"speed\",\"value\":\"1.25\"}]}");
+    defer migrated.deinit(allocator);
+    try std.testing.expectEqual(schema_version, migrated.version);
+    try std.testing.expectEqual(@as(usize, 1), migrated.mpv_options.items.len);
+    try std.testing.expect(migrated.playback.isEmpty());
+
+    var prefs: Preferences = .{};
+    defer prefs.deinit(allocator);
+    try prefs.playback.setValue(.playback_keep_open, .{ .choice = "always" });
+    try prefs.playback.setValue(.playback_keep_open_pause, .{ .flag = false });
+    try prefs.playback.setValue(.playback_start_paused, .{ .flag = true });
+    try prefs.playback.setValue(.playback_shuffle, .{ .flag = true });
+    try prefs.playback.setValue(.playback_hr_seek, .{ .choice = "absolute" });
+
+    const bytes = try serialize(allocator, &prefs);
+    defer allocator.free(bytes);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"version\": 2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"playback\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "null") == null);
+
+    var parsed = try parse(allocator, bytes);
+    defer parsed.deinit(allocator);
+    try std.testing.expectEqual(settings.KeepOpen.always, parsed.playback.keep_open.?);
+    try std.testing.expectEqual(@as(?bool, false), parsed.playback.keep_open_pause);
+    try std.testing.expectEqual(@as(?bool, true), parsed.playback.start_paused);
+    try std.testing.expectEqual(@as(?bool, true), parsed.playback.shuffle);
+    try std.testing.expectEqual(settings.HrSeek.absolute, parsed.playback.hr_seek.?);
+
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"playback\":{\"keep_open\":\"maybe\"}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"playback\":{\"hr_seek\":\"alwaysish\"}}"));
+    try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"playback\":{\"keep_open\":\"no\"}}"));
+    try std.testing.expectError(error.ConflictingOption, parse(allocator, "{\"version\":2,\"playback\":{\"keep_open\":\"yes\"},\"mpv_options\":[{\"name\":\"keep-open\",\"value\":\"no\"}]}"));
 }
 
 test "preferences storage persists, recovers last-good, and falls back to defaults" {

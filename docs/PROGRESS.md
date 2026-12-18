@@ -5,6 +5,55 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 5 settings Batch 1: schema v2 foundation + Playback, December 18, 2026
+
+- Added `src/controller/settings.zig`: typed settings catalog foundation
+  (`SettingId`, `OptionSpec`, `Value`) with the Playback specs
+  (`keep-open`, `keep-open-pause`, `pause`, `shuffle`, `hr-seek`), validation,
+  mpv option conversion, effective-value parsing, default lookup, and pure
+  override-persistence decisions (`shouldPersistValue`), with unit tests.
+- Extended `src/controller/preferences.zig` to schema v2:
+  - version 1 files migrate automatically while preserving `mpv_options`;
+  - optional typed `playback` overrides serialize without null fields;
+  - strict validation rejects invalid choices and conflicts between typed
+    playback overrides and duplicate raw `mpv_options`;
+  - existing `last-good.json`/defaults recovery remains unchanged.
+- Extended `src/ui/settings_screen.zig`:
+  - Playback page uses libpearl cards/form rows with `GtkDropDown`/`GtkSwitch`
+    controls, localized labels/descriptions, and a reset action for dropdown
+    rows with persisted overrides (toggles have no redundant clear action);
+  - opening settings reloads typed controls from saved overrides plus mpv's
+    effective option values; Cancel re-discards edits on next open; Advanced
+    rows now also reload from saved preferences;
+  - collect/save only persists typed controls changed from effective mpv values
+    or already carrying an override; reset clears the override.
+- Extended `src/app.zig`:
+  - startup merges typed playback overrides before Advanced `mpv_options` into
+    the pre-initialize `ExtraOption` list;
+  - settings save validates first, applies changed playback options via
+    `applyRuntimeOption`, restores the catalog default at runtime when an
+    override is cleared, reports restart-required/rejected options, and saves
+    schema v2;
+  - the existing settings-open pause/resume behavior is preserved.
+- Headless private-bus smoke verification (isolated `dbus-run-session`, isolated
+  XDG dirs, headless Broadway service mode with `ao=null`):
+  - a v2 preferences file with `playback.shuffle = true` started with MPRIS
+    `Shuffle = true` and `LoopStatus = None`;
+  - a v1 preferences file with raw `loop-file = inf` migrated/loaded and started
+    with MPRIS `LoopStatus = Track`, confirming preservation of v1
+    `mpv_options`.
+- No live GUI verification was performed; probe 11 remains in progress.
+  Normative specification, diagram, and review record are unchanged for this
+  batch (Batch 6 wrap-up will handle accepted amendments).
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **90/90**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
 ## Phase 5 MPRIS, December 18, 2026
 
 - Added `src/mpris.zig`: GDBus through the existing `gio2`/`glib2` bindings on

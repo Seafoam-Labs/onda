@@ -19,6 +19,7 @@ const media_filter = @import("controller/media_filter.zig");
 const overlay_visibility = @import("controller/overlay_visibility.zig");
 const playlist = @import("controller/playlist.zig");
 const preferences = @import("controller/preferences.zig");
+const settings_model = @import("controller/settings.zig");
 const state = @import("controller/state.zig");
 const seekbar = @import("controller/seekbar.zig");
 const theme_observer = @import("controller/theme_observer.zig");
@@ -124,7 +125,21 @@ pub const App = struct {
         self.preferences_recovered = loaded.source == .last_good;
         self.preferences_reset = loaded.source == .defaults and loaded.replaced_invalid;
 
-        const extra_options = self.allocator.alloc(player.ExtraOption, self.preferences.mpv_options.items.len) catch |err| {
+        var playback_pairs: std.ArrayList(settings_model.MpvOption) = .empty;
+        defer playback_pairs.deinit(self.allocator);
+        self.preferences.playback.appendOptions(self.allocator, &playback_pairs) catch |err| {
+            self.preferences.deinit(self.allocator);
+            var cleanup_paths = paths;
+            cleanup_paths.deinit(self.allocator);
+            self.preferences_paths = null;
+            self.overlay_style.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+            return err;
+        };
+
+        const extra_count = playback_pairs.items.len + self.preferences.mpv_options.items.len;
+        const extra_options = self.allocator.alloc(player.ExtraOption, extra_count) catch |err| {
             self.preferences.deinit(self.allocator);
             var cleanup_paths = paths;
             cleanup_paths.deinit(self.allocator);
@@ -135,8 +150,14 @@ pub const App = struct {
             return err;
         };
         defer self.allocator.free(extra_options);
-        for (self.preferences.mpv_options.items, 0..) |option, index| {
-            extra_options[index] = .{ .name = option.name, .value = option.value };
+        var extra_index: usize = 0;
+        for (playback_pairs.items) |pair| {
+            extra_options[extra_index] = .{ .name = pair.name, .value = pair.value };
+            extra_index += 1;
+        }
+        for (self.preferences.mpv_options.items) |option| {
+            extra_options[extra_index] = .{ .name = option.name, .value = option.value };
+            extra_index += 1;
         }
 
         self.player.init(self.allocator, .{ .context = self, .callback = onPlayerEvent }, extra_options, &self.option_issues) catch |err| {
@@ -420,7 +441,8 @@ pub const App = struct {
         panel_widget.addController(panel_motion.as(gtk.EventController));
         overlay.addOverlay(panel_widget);
         overlay.setMeasureOverlay(panel_widget, 0);
-        self.settings_screen.init(self.allocator, self.settingsScreenHandlers(), self.preferences.mpv_options.items);
+        const initial_effective_playback = settings_model.loadEffectivePlayback(self.allocator, &self.player);
+        self.settings_screen.init(self.allocator, self.settingsScreenHandlers(), &self.preferences, initial_effective_playback);
         if (self.settings_screen.root) |settings_widget| {
             overlay.addOverlay(settings_widget);
             overlay.setMeasureOverlay(settings_widget, 0);
@@ -883,6 +905,7 @@ pub const App = struct {
         self.top_bar.setPreferencesOpen(visible);
         self.top_bar.setPinnedVisible(visible);
         if (visible) {
+            self.reloadSettingsScreen();
             self.controls_hovered = false;
             self.panel_hovered = false;
             self.suppress_pause_feedback_events = 0;
@@ -911,46 +934,99 @@ pub const App = struct {
         }
     }
 
+    fn reloadSettingsScreen(self: *App) void {
+        if (!self.ui_initialized) return;
+        const effective = settings_model.loadEffectivePlayback(self.allocator, &self.player);
+        self.settings_screen.reload(&self.preferences, effective);
+    }
+
+    fn showReservedOptionError(screen: *settings_screen.SettingsScreen, name: []const u8) void {
+        var buffer: [256]u8 = undefined;
+        const text = i18n.format(
+            &buffer,
+            "Option '{option}' is reserved and cannot be overridden.",
+            &.{.{ .name = "option", .value = name }},
+        ) catch i18n.tr("Reserved option.");
+        screen.showError(text);
+    }
+
+    fn applySettingsOption(
+        self: *App,
+        screen: *settings_screen.SettingsScreen,
+        name: [:0]const u8,
+        value: [:0]const u8,
+        restart_needed: *bool,
+    ) bool {
+        switch (self.player.applyRuntimeOption(name, value)) {
+            .applied => return true,
+            .requires_restart => {
+                restart_needed.* = true;
+                return true;
+            },
+            .rejected => |err| {
+                var buffer: [512]u8 = undefined;
+                const text = i18n.format(
+                    &buffer,
+                    "Option '{option}' was rejected: {error}",
+                    &.{ .{ .name = "option", .value = name }, .{ .name = "error", .value = @errorName(err) } },
+                ) catch i18n.tr("The operation failed.");
+                screen.showError(text);
+                return false;
+            },
+        }
+    }
+
     fn onSettingsSave(context: *anyopaque, screen: *settings_screen.SettingsScreen) void {
         const self = actionApp(context) orelse return;
         if (self.shutting_down) return;
         var next: preferences.Preferences = .{};
         defer next.deinit(self.allocator);
+        screen.collectPlayback(&next.playback) catch {
+            screen.showError(i18n.tr("Unable to read preferences."));
+            return;
+        };
         screen.collectOptions(self.allocator, &next.mpv_options) catch {
             screen.showError(i18n.tr("Unable to read preferences."));
             return;
         };
-        preferences.validateOptions(next.mpv_options.items) catch |err| {
+        preferences.validatePreferences(&next) catch |err| {
             screen.showError(preferencesErrorText(err));
             return;
         };
-        var restart_needed = false;
         for (next.mpv_options.items) |option| {
             if (player.isReservedOption(option.name)) {
-                var buffer: [256]u8 = undefined;
-                const text = i18n.format(
-                    &buffer,
-                    "Option '{option}' is reserved and cannot be overridden.",
-                    &.{.{ .name = "option", .value = option.name }},
-                ) catch i18n.tr("Reserved option.");
-                screen.showError(text);
+                showReservedOptionError(screen, option.name);
                 return;
             }
-            switch (self.player.applyRuntimeOption(option.name, option.value)) {
-                .applied => {},
-                .requires_restart => restart_needed = true,
-                .rejected => |err| {
-                    var buffer: [512]u8 = undefined;
-                    const text = i18n.format(
-                        &buffer,
-                        "Option '{option}' was rejected: {error}",
-                        &.{ .{ .name = "option", .value = option.name }, .{ .name = "error", .value = @errorName(err) } },
-                    ) catch i18n.tr("The operation failed.");
-                    screen.showError(text);
-                    return;
-                },
-            }
         }
+
+        var old_playback_options: std.ArrayList(settings_model.MpvOption) = .empty;
+        defer old_playback_options.deinit(self.allocator);
+        self.preferences.playback.appendOptions(self.allocator, &old_playback_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
+        var new_playback_options: std.ArrayList(settings_model.MpvOption) = .empty;
+        defer new_playback_options.deinit(self.allocator);
+        next.playback.appendOptions(self.allocator, &new_playback_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
+
+        var restart_needed = false;
+        for (new_playback_options.items) |option| {
+            if (playbackOptionUnchanged(old_playback_options.items, option)) continue;
+            if (!self.applySettingsOption(screen, option.name, option.value, &restart_needed)) return;
+        }
+        for (old_playback_options.items) |option| {
+            if (playbackOptionPresent(new_playback_options.items, option.name)) continue;
+            const default_value = settings_model.defaultMpvValueForOption(option.name) orelse continue;
+            if (!self.applySettingsOption(screen, option.name, default_value, &restart_needed)) return;
+        }
+        for (next.mpv_options.items) |option| {
+            if (!self.applySettingsOption(screen, option.name, option.value, &restart_needed)) return;
+        }
+
         const paths = self.preferences_paths orelse {
             screen.showError(i18n.tr("Preferences storage is unavailable."));
             return;
@@ -989,6 +1065,8 @@ pub const App = struct {
             error.InvalidOptionName => i18n.tr("Option names must use only letters, digits, '.', '_' or '-'."),
             error.InvalidOptionValue => i18n.tr("Option values must be non-empty single-line text."),
             error.DuplicateOption => i18n.tr("Each mpv option may only be listed once."),
+            error.InvalidSettingValue => i18n.tr("A setting value is invalid."),
+            error.ConflictingOption => i18n.tr("An option managed by Settings cannot also appear in extra mpv options."),
         };
     }
 
@@ -1729,3 +1807,19 @@ pub const App = struct {
         self.status_overlay.showFailure(title, detail);
     }
 };
+
+fn playbackOptionPresent(options: []const settings_model.MpvOption, name: []const u8) bool {
+    for (options) |option| {
+        if (std.mem.eql(u8, option.name, name)) return true;
+    }
+    return false;
+}
+
+fn playbackOptionUnchanged(old_options: []const settings_model.MpvOption, new_option: settings_model.MpvOption) bool {
+    for (old_options) |old_option| {
+        if (std.mem.eql(u8, old_option.name, new_option.name)) {
+            return std.mem.eql(u8, old_option.value, new_option.value);
+        }
+    }
+    return false;
+}

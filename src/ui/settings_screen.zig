@@ -5,6 +5,7 @@ const gtk = @import("gtk4");
 const pearl = @import("pearl");
 const i18n = @import("../bootstrap/i18n.zig");
 const preferences = @import("../controller/preferences.zig");
+const settings = @import("../controller/settings.zig");
 
 pub const Handlers = struct {
     context: *anyopaque,
@@ -83,6 +84,45 @@ fn pageGroup(page: Page) Group {
     };
 }
 
+fn settingTitle(id: settings.SettingId) [:0]const u8 {
+    return switch (id) {
+        .playback_keep_open => i18n.tr("Keep open"),
+        .playback_keep_open_pause => i18n.tr("Pause when kept open"),
+        .playback_start_paused => i18n.tr("Start paused"),
+        .playback_shuffle => i18n.tr("Shuffle playlist on load"),
+        .playback_hr_seek => i18n.tr("Seeking precision"),
+    };
+}
+
+fn settingDescription(id: settings.SettingId) [:0]const u8 {
+    return switch (id) {
+        .playback_keep_open => i18n.tr("Choose what mpv does when the current file ends."),
+        .playback_keep_open_pause => i18n.tr("Pause at end-of-file when Keep open is active."),
+        .playback_start_paused => i18n.tr("Open new files paused instead of starting playback immediately."),
+        .playback_shuffle => i18n.tr("Shuffle files and loaded playlists using mpv's shuffle option."),
+        .playback_hr_seek => i18n.tr("Control when mpv uses precise seeks beyond keyframes."),
+    };
+}
+
+fn choiceLabel(id: settings.SettingId, value: []const u8) [:0]const u8 {
+    switch (id) {
+        .playback_keep_open => {
+            if (std.mem.eql(u8, value, "no")) return i18n.tr("Stop at end");
+            if (std.mem.eql(u8, value, "yes")) return i18n.tr("Pause at end");
+            if (std.mem.eql(u8, value, "always")) return i18n.tr("Always pause at end");
+        },
+        .playback_hr_seek => {
+            if (std.mem.eql(u8, value, "default")) return i18n.tr("Default");
+            if (std.mem.eql(u8, value, "absolute")) return i18n.tr("Absolute seeks");
+            if (std.mem.eql(u8, value, "yes")) return i18n.tr("Precise when possible");
+            if (std.mem.eql(u8, value, "always")) return i18n.tr("Always precise");
+            if (std.mem.eql(u8, value, "no")) return i18n.tr("Fast (keyframes)");
+        },
+        else => {},
+    }
+    return i18n.tr("Unknown");
+}
+
 pub const SettingsScreen = struct {
     allocator: std.mem.Allocator = std.heap.c_allocator,
     handlers: Handlers = undefined,
@@ -93,6 +133,7 @@ pub const SettingsScreen = struct {
     entries_box: ?*gtk.Box = null,
     error_label: ?*gtk.Label = null,
     rows: std.ArrayList(Row) = .empty,
+    playback_rows: std.ArrayList(PlaybackRow) = .empty,
     nav_buttons: [page_order.len]?*gtk.ToggleButton = @splat(null),
     selected_page: usize = 0,
     updating_nav: bool = false,
@@ -106,11 +147,26 @@ pub const SettingsScreen = struct {
         remove: *gtk.Button,
     };
 
+    const PlaybackControl = union(enum) {
+        flag: *gtk.Switch,
+        choice: *gtk.DropDown,
+    };
+
+    const PlaybackRow = struct {
+        spec: *const settings.OptionSpec,
+        control: PlaybackControl,
+        reset: ?*gtk.Button = null,
+        effective: settings.Value,
+        had_override: bool,
+        reset_pending: bool = false,
+    };
+
     pub fn init(
         self: *SettingsScreen,
         allocator: std.mem.Allocator,
         handlers: Handlers,
-        options: []const preferences.Option,
+        initial_preferences: *const preferences.Preferences,
+        effective_playback: settings.Playback,
     ) void {
         self.* = .{
             .allocator = allocator,
@@ -173,10 +229,10 @@ pub const SettingsScreen = struct {
             body_widget.addCssClass("onda-settings-page");
             body_widget.setHexpand(1);
             body_widget.setVexpand(1);
-            if (page == .advanced) {
-                self.buildAdvancedPage(body);
-            } else {
-                self.buildPlaceholderPage(body);
+            switch (page) {
+                .playback => self.buildPlaybackPage(body),
+                .advanced => self.buildAdvancedPage(body),
+                else => self.buildPlaceholderPage(body),
             }
             scroller.setChild(body_widget);
             _ = stack.addNamed(scroller.as(gtk.Widget), pageName(page));
@@ -205,11 +261,7 @@ pub const SettingsScreen = struct {
 
         root.append(main_widget);
 
-        for (options) |option| {
-            self.appendRow(option.name, option.value) catch |err| {
-                std.log.err("failed to add settings row: {s}", .{@errorName(err)});
-            };
-        }
+        self.reload(initial_preferences, effective_playback);
         self.selectPage(0);
     }
 
@@ -303,6 +355,88 @@ pub const SettingsScreen = struct {
         body.append(card_widget);
     }
 
+    fn buildPlaybackPage(self: *SettingsScreen, body: *gtk.Box) void {
+        const card = pearl.widgets.card();
+        const card_widget = card.as(gtk.Widget);
+        card_widget.addCssClass("onda-settings-card");
+        card.setSpacing(12);
+
+        const title = pearl.widgets.label(i18n.tr("Player defaults").ptr, "pearl-card-title");
+        title.setWrap(0);
+        title.as(gtk.Widget).setHexpand(1);
+        card.append(title.as(gtk.Widget));
+
+        const description = pearl.widgets.label(
+            i18n.tr("These controls configure standard mpv options. Untouched controls keep your mpv configuration.").ptr,
+            "pearl-secondary",
+        );
+        description.setWrap(1);
+        card.append(description.as(gtk.Widget));
+
+        for (settings.playback_specs, 0..) |_, index| {
+            const spec = &settings.playback_specs[index];
+            self.appendPlaybackRow(card, spec) catch |err| {
+                std.log.err("failed to add playback setting: {s}", .{@errorName(err)});
+            };
+        }
+        body.append(card_widget);
+    }
+
+    fn appendPlaybackRow(self: *SettingsScreen, host: *gtk.Box, spec: *const settings.OptionSpec) !void {
+        const title = settingTitle(spec.id);
+        const description = settingDescription(spec.id);
+
+        const control_row = pearl.widgets.row(8);
+        const control_row_widget = control_row.as(gtk.Widget);
+        control_row_widget.setHalign(.end);
+        control_row_widget.setValign(.center);
+
+        var control: PlaybackControl = undefined;
+        var reset: ?*gtk.Button = null;
+        switch (spec.kind) {
+            .flag => {
+                const toggle = gtk.Switch.new();
+                toggle.as(gtk.Widget).setHalign(.end);
+                toggle.as(gtk.Widget).setValign(.center);
+                pearl.widgets.name(toggle.as(gtk.Widget), title.ptr);
+                control = .{ .flag = toggle };
+                control_row.append(toggle.as(gtk.Widget));
+            },
+            .choice => {
+                var labels: [16]?[*:0]const u8 = @splat(null);
+                if (spec.choices.len + 1 > labels.len) return error.TooManyChoices;
+                for (spec.choices, 0..) |choice, index| {
+                    labels[index] = choiceLabel(spec.id, choice.value).ptr;
+                }
+                const dropdown = gtk.DropDown.newFromStrings(@ptrCast(&labels));
+                dropdown.as(gtk.Widget).setHalign(.end);
+                dropdown.as(gtk.Widget).setValign(.center);
+                pearl.widgets.name(dropdown.as(gtk.Widget), title.ptr);
+                control = .{ .choice = dropdown };
+                control_row.append(dropdown.as(gtk.Widget));
+
+                const clear = pearl.widgets.iconButton("view-refresh-symbolic", i18n.tr("Clear override and use mpv default").ptr);
+                const clear_widget = clear.as(gtk.Widget);
+                clear_widget.addCssClass("flat");
+                clear_widget.setValign(.center);
+                clear_widget.setVisible(0);
+                _ = gtk.Button.signals.clicked.connect(clear, *SettingsScreen, onPlaybackResetClicked, self, .{});
+                control_row.append(clear_widget);
+                reset = clear;
+            },
+        }
+
+        pearl.widgets.formRow(host, title, description, control_row_widget);
+
+        try self.playback_rows.append(self.allocator, .{
+            .spec = spec,
+            .control = control,
+            .reset = reset,
+            .effective = spec.default,
+            .had_override = false,
+        });
+    }
+
     fn buildAdvancedPage(self: *SettingsScreen, body: *gtk.Box) void {
         const card = pearl.widgets.card();
         const card_widget = card.as(gtk.Widget);
@@ -336,6 +470,36 @@ pub const SettingsScreen = struct {
         card.append(add_widget);
 
         body.append(card_widget);
+    }
+
+    pub fn reload(self: *SettingsScreen, prefs: *const preferences.Preferences, effective_playback: settings.Playback) void {
+        if (self.shutting_down) return;
+        for (self.playback_rows.items) |*row| {
+            const override = prefs.playback.getValue(row.spec.id);
+            const effective = effective_playback.getValue(row.spec.id) orelse row.spec.default;
+            const display = override orelse effective;
+            setPlaybackRowValue(row, display) catch |err| {
+                std.log.warn("failed to load setting '{s}': {s}", .{ row.spec.mpv_name, @errorName(err) });
+            };
+            row.effective = effective;
+            row.had_override = override != null;
+            row.reset_pending = false;
+            if (row.reset) |reset| reset.as(gtk.Widget).setVisible(@intFromBool(row.had_override));
+        }
+        self.reloadAdvancedRows(prefs.mpv_options.items) catch |err| {
+            std.log.err("failed to reload extra mpv options: {s}", .{@errorName(err)});
+            self.showError(i18n.tr("Unable to load extra mpv options."));
+        };
+    }
+
+    fn reloadAdvancedRows(self: *SettingsScreen, options: []const preferences.Option) !void {
+        if (self.entries_box) |box| {
+            for (self.rows.items) |row| box.remove(row.root);
+        }
+        self.rows.clearRetainingCapacity();
+        for (options) |option| {
+            try self.appendRow(option.name, option.value);
+        }
     }
 
     pub fn setVisible(self: *SettingsScreen, visible: bool) void {
@@ -372,11 +536,21 @@ pub const SettingsScreen = struct {
         self.shutting_down = true;
         self.rows.deinit(self.allocator);
         self.rows = .empty;
+        self.playback_rows.deinit(self.allocator);
+        self.playback_rows = .empty;
     }
 
     pub fn showError(self: *SettingsScreen, text: [:0]const u8) void {
         const label = self.error_label orelse return;
         label.setText(text.ptr);
+    }
+
+    pub fn collectPlayback(self: *const SettingsScreen, out: *settings.Playback) settings.SetError!void {
+        for (self.playback_rows.items) |*row| {
+            const current = try readPlaybackRow(row);
+            if (!settings.shouldPersistValue(row.effective, current, row.spec.default, row.had_override, row.reset_pending)) continue;
+            try out.setValue(row.spec.id, current);
+        }
     }
 
     pub fn collectOptions(self: *const SettingsScreen, allocator: std.mem.Allocator, out: *std.ArrayList(preferences.Option)) !void {
@@ -499,7 +673,51 @@ pub const SettingsScreen = struct {
             }
         }
     }
+
+    fn onPlaybackResetClicked(reset: *gtk.Button, self: *SettingsScreen) callconv(.c) void {
+        if (self.shutting_down) return;
+        for (self.playback_rows.items) |*row| {
+            const row_reset = row.reset orelse continue;
+            if (row_reset != reset) continue;
+            setPlaybackRowValue(row, row.spec.default) catch return;
+            row.reset_pending = true;
+            reset.as(gtk.Widget).setVisible(0);
+            return;
+        }
+    }
 };
+
+fn setPlaybackRowValue(row: *const SettingsScreen.PlaybackRow, value: settings.Value) settings.SetError!void {
+    switch (row.control) {
+        .flag => |toggle| switch (value) {
+            .flag => |enabled| toggle.setActive(@intFromBool(enabled)),
+            .choice => return error.InvalidValue,
+        },
+        .choice => |dropdown| switch (value) {
+            .choice => |text| {
+                for (row.spec.choices, 0..) |choice, index| {
+                    if (std.mem.eql(u8, choice.value, text)) {
+                        dropdown.setSelected(@intCast(index));
+                        return;
+                    }
+                }
+                return error.InvalidValue;
+            },
+            .flag => return error.InvalidValue,
+        },
+    }
+}
+
+fn readPlaybackRow(row: *const SettingsScreen.PlaybackRow) settings.SetError!settings.Value {
+    return switch (row.control) {
+        .flag => |toggle| .{ .flag = toggle.getActive() != 0 },
+        .choice => |dropdown| blk: {
+            const selected = dropdown.getSelected();
+            if (@as(usize, @intCast(selected)) >= row.spec.choices.len) return error.InvalidValue;
+            break :blk .{ .choice = row.spec.choices[@intCast(selected)].value };
+        },
+    };
+}
 
 test "settings screen declarations compile" {
     std.testing.refAllDecls(@This());
