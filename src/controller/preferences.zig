@@ -25,10 +25,12 @@ pub const Preferences = struct {
     mpv_options: std.ArrayList(Option) = .empty,
     playback: settings.Playback = .{},
     video: settings.Video = .{},
+    audio: settings.Audio = .{},
 
     pub fn deinit(self: *Preferences, allocator: std.mem.Allocator) void {
         for (self.mpv_options.items) |*option| option.deinit(allocator);
         self.mpv_options.deinit(allocator);
+        self.audio.deinit(allocator);
         self.* = .{};
     }
 };
@@ -81,7 +83,10 @@ pub fn validateOptions(options: []const Option) ParseError!void {
 pub fn validatePreferences(prefs: *const Preferences) ParseError!void {
     try validateOptions(prefs.mpv_options.items);
     for (prefs.mpv_options.items) |option| {
-        if (prefs.playback.definesOption(option.name) or prefs.video.definesOption(option.name)) {
+        if (prefs.playback.definesOption(option.name) or
+            prefs.video.definesOption(option.name) or
+            prefs.audio.definesOption(option.name))
+        {
             return error.ConflictingOption;
         }
     }
@@ -112,12 +117,36 @@ const FileVideo = struct {
     hue: ?f64 = null,
 };
 
+const FileAudio = struct {
+    languages: ?[]const u8 = null,
+    pitch_correction: ?bool = null,
+    normalize_downmix: ?bool = null,
+    delay: ?f64 = null,
+    channels: ?[]const u8 = null,
+    volume_max: ?f64 = null,
+};
+
 const FileDocument = struct {
     version: u32,
     mpv_options: []const FileOption = &.{},
     playback: ?FilePlayback = null,
     video: ?FileVideo = null,
+    audio: ?FileAudio = null,
 };
+
+fn setVideoNumber(allocator: std.mem.Allocator, video: *settings.Video, id: settings.SettingId, value: f64) ParseError!void {
+    video.setValue(allocator, id, .{ .number = value }) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.InvalidValue => error.InvalidSettingValue,
+    };
+}
+
+fn setAudioNumber(allocator: std.mem.Allocator, audio: *settings.Audio, id: settings.SettingId, value: f64) ParseError!void {
+    audio.setValue(allocator, id, .{ .number = value }) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.InvalidValue => error.InvalidSettingValue,
+    };
+}
 
 pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Preferences {
     if (bytes.len > max_file_bytes) return error.FileTooLarge;
@@ -132,7 +161,7 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
     defer parsed.deinit();
 
     if (parsed.value.version != 1 and parsed.value.version != schema_version) return error.UnsupportedVersion;
-    if (parsed.value.version == 1 and (parsed.value.playback != null or parsed.value.video != null)) return error.InvalidJson;
+    if (parsed.value.version == 1 and (parsed.value.playback != null or parsed.value.video != null or parsed.value.audio != null)) return error.InvalidJson;
     const options = parsed.value.mpv_options;
     if (options.len > max_options) return error.TooManyOptions;
 
@@ -173,21 +202,25 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
                 result.video.rotate = degrees;
             }
             result.video.interpolation = file_video.interpolation;
-            if (file_video.brightness) |value| {
-                result.video.setValue(.video_brightness, .{ .number = value }) catch return error.InvalidSettingValue;
+            if (file_video.brightness) |value| try setVideoNumber(allocator, &result.video, .video_brightness, value);
+            if (file_video.contrast) |value| try setVideoNumber(allocator, &result.video, .video_contrast, value);
+            if (file_video.gamma) |value| try setVideoNumber(allocator, &result.video, .video_gamma, value);
+            if (file_video.saturation) |value| try setVideoNumber(allocator, &result.video, .video_saturation, value);
+            if (file_video.hue) |value| try setVideoNumber(allocator, &result.video, .video_hue, value);
+        }
+        if (parsed.value.audio) |file_audio| {
+            if (file_audio.languages) |text| {
+                const trimmed = std.mem.trim(u8, text, " \t\r\n");
+                if (trimmed.len > 0 and !settings.validLanguageList(trimmed)) return error.InvalidSettingValue;
+                result.audio.languages = try allocator.dupeSentinel(u8, trimmed, 0);
             }
-            if (file_video.contrast) |value| {
-                result.video.setValue(.video_contrast, .{ .number = value }) catch return error.InvalidSettingValue;
+            result.audio.pitch_correction = file_audio.pitch_correction;
+            result.audio.normalize_downmix = file_audio.normalize_downmix;
+            if (file_audio.delay) |value| try setAudioNumber(allocator, &result.audio, .audio_delay, value);
+            if (file_audio.channels) |text| {
+                result.audio.channels = settings.parseAudioChannels(text) orelse return error.InvalidSettingValue;
             }
-            if (file_video.gamma) |value| {
-                result.video.setValue(.video_gamma, .{ .number = value }) catch return error.InvalidSettingValue;
-            }
-            if (file_video.saturation) |value| {
-                result.video.setValue(.video_saturation, .{ .number = value }) catch return error.InvalidSettingValue;
-            }
-            if (file_video.hue) |value| {
-                result.video.setValue(.video_hue, .{ .number = value }) catch return error.InvalidSettingValue;
-            }
+            if (file_audio.volume_max) |value| try setAudioNumber(allocator, &result.audio, .audio_volume_max, value);
         }
     }
     try validatePreferences(&result);
@@ -219,11 +252,20 @@ pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseE
         .saturation = prefs.video.saturation,
         .hue = prefs.video.hue,
     };
+    const out_audio: ?FileAudio = if (prefs.audio.isEmpty()) null else .{
+        .languages = prefs.audio.languages,
+        .pitch_correction = prefs.audio.pitch_correction,
+        .normalize_downmix = prefs.audio.normalize_downmix,
+        .delay = prefs.audio.delay,
+        .channels = if (prefs.audio.channels) |value| value.text() else null,
+        .volume_max = prefs.audio.volume_max,
+    };
     return std.json.Stringify.valueAlloc(allocator, FileDocument{
         .version = prefs.version,
         .mpv_options = out_options,
         .playback = out_playback,
         .video = out_video,
+        .audio = out_audio,
     }, .{ .whitespace = .indent_2, .emit_null_optional_fields = false }) catch return error.OutOfMemory;
 }
 
@@ -374,11 +416,11 @@ test "preferences migrate v1 and round-trip typed playback overrides" {
 
     var prefs: Preferences = .{};
     defer prefs.deinit(allocator);
-    try prefs.playback.setValue(.playback_keep_open, .{ .choice = "always" });
-    try prefs.playback.setValue(.playback_keep_open_pause, .{ .flag = false });
-    try prefs.playback.setValue(.playback_start_paused, .{ .flag = true });
-    try prefs.playback.setValue(.playback_shuffle, .{ .flag = true });
-    try prefs.playback.setValue(.playback_hr_seek, .{ .choice = "absolute" });
+    try prefs.playback.setValue(allocator, .playback_keep_open, .{ .choice = "always" });
+    try prefs.playback.setValue(allocator, .playback_keep_open_pause, .{ .flag = false });
+    try prefs.playback.setValue(allocator, .playback_start_paused, .{ .flag = true });
+    try prefs.playback.setValue(allocator, .playback_shuffle, .{ .flag = true });
+    try prefs.playback.setValue(allocator, .playback_hr_seek, .{ .choice = "absolute" });
 
     const bytes = try serialize(allocator, &prefs);
     defer allocator.free(bytes);
@@ -405,15 +447,15 @@ test "preferences round-trip typed video overrides and reject invalid values" {
 
     var prefs: Preferences = .{};
     defer prefs.deinit(allocator);
-    try prefs.video.setValue(.video_hwdec, .{ .choice = "auto-safe" });
-    try prefs.video.setValue(.video_deinterlace, .{ .choice = "auto" });
-    try prefs.video.setValue(.video_rotate, .{ .choice = "90" });
-    try prefs.video.setValue(.video_interpolation, .{ .flag = true });
-    try prefs.video.setValue(.video_brightness, .{ .number = -25 });
-    try prefs.video.setValue(.video_contrast, .{ .number = 12.5 });
-    try prefs.video.setValue(.video_gamma, .{ .number = 5 });
-    try prefs.video.setValue(.video_saturation, .{ .number = -10 });
-    try prefs.video.setValue(.video_hue, .{ .number = 20 });
+    try prefs.video.setValue(allocator, .video_hwdec, .{ .choice = "auto-safe" });
+    try prefs.video.setValue(allocator, .video_deinterlace, .{ .choice = "auto" });
+    try prefs.video.setValue(allocator, .video_rotate, .{ .choice = "90" });
+    try prefs.video.setValue(allocator, .video_interpolation, .{ .flag = true });
+    try prefs.video.setValue(allocator, .video_brightness, .{ .number = -25 });
+    try prefs.video.setValue(allocator, .video_contrast, .{ .number = 12.5 });
+    try prefs.video.setValue(allocator, .video_gamma, .{ .number = 5 });
+    try prefs.video.setValue(allocator, .video_saturation, .{ .number = -10 });
+    try prefs.video.setValue(allocator, .video_hue, .{ .number = 20 });
 
     const bytes = try serialize(allocator, &prefs);
     defer allocator.free(bytes);
@@ -440,6 +482,44 @@ test "preferences round-trip typed video overrides and reject invalid values" {
     try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"video\":{\"contrast\":-101}}"));
     try std.testing.expectError(error.ConflictingOption, parse(allocator, "{\"version\":2,\"video\":{\"hwdec\":\"auto\"},\"mpv_options\":[{\"name\":\"hwdec\",\"value\":\"no\"}]}"));
     try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"video\":{\"hwdec\":\"no\"}}"));
+}
+
+test "preferences round-trip typed audio overrides and reject invalid values" {
+    const allocator = std.testing.allocator;
+
+    var prefs: Preferences = .{};
+    defer prefs.deinit(allocator);
+    try prefs.audio.setValue(allocator, .audio_languages, .{ .text = "eng,jpn" });
+    try prefs.audio.setValue(allocator, .audio_pitch_correction, .{ .flag = false });
+    try prefs.audio.setValue(allocator, .audio_normalize_downmix, .{ .flag = true });
+    try prefs.audio.setValue(allocator, .audio_delay, .{ .number = 0.25 });
+    try prefs.audio.setValue(allocator, .audio_channels, .{ .choice = "stereo" });
+    try prefs.audio.setValue(allocator, .audio_volume_max, .{ .number = 200 });
+
+    const bytes = try serialize(allocator, &prefs);
+    defer allocator.free(bytes);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"audio\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"languages\": \"eng,jpn\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "null") == null);
+
+    var parsed = try parse(allocator, bytes);
+    defer parsed.deinit(allocator);
+    try std.testing.expectEqualStrings("eng,jpn", parsed.audio.languages.?);
+    try std.testing.expectEqual(@as(?bool, false), parsed.audio.pitch_correction);
+    try std.testing.expectEqual(@as(?bool, true), parsed.audio.normalize_downmix);
+    try std.testing.expectEqual(@as(?f64, 0.25), parsed.audio.delay);
+    try std.testing.expectEqual(settings.AudioChannels.stereo, parsed.audio.channels.?);
+    try std.testing.expectEqual(@as(?f64, 200), parsed.audio.volume_max);
+
+    var empty_languages = try parse(allocator, "{\"version\":2,\"audio\":{\"languages\":\"\"}}");
+    defer empty_languages.deinit(allocator);
+    try std.testing.expectEqualStrings("", empty_languages.audio.languages.?);
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"audio\":{\"languages\":\"eng\\njpn\"}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"audio\":{\"channels\":\"7.1\"}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"audio\":{\"delay\":3601}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"audio\":{\"volume_max\":99}}"));
+    try std.testing.expectError(error.ConflictingOption, parse(allocator, "{\"version\":2,\"audio\":{\"languages\":\"eng\"},\"mpv_options\":[{\"name\":\"alang\",\"value\":\"jpn\"}]}"));
+    try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"audio\":{\"languages\":\"eng\"}}"));
 }
 
 test "preferences storage persists, recovers last-good, and falls back to defaults" {

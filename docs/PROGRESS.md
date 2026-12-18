@@ -5,6 +5,31 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 5 settings Batch 3: Audio, December 18, 2026
+
+- Extended `src/controller/settings.zig`:
+  - added Audio specs: `alang` (preferred audio language list), `audio-pitch-correction`, `audio-normalize-downmix`, `audio-delay` (seconds, spin control), `audio-channels` (auto-safe / auto / mono / stereo / 5.1), and `volume-max` (100–1000%, spin control).
+  - added text values (`Value.text`) and owned language-list storage in `Audio`, with trimming, UTF-8/control-character/length validation, allocator-aware `setValue`, and cleanup in `Audio.deinit`.
+  - explicit empty language overrides are representable (overriding `mpv.conf` to an empty list), while UI reset still removes the override and restores the catalog default.
+  - effective loading maps Audio options into `settings.Effective`, including raw unrecognized `audio-channels` values from `mpv.conf`.
+- Extended `src/controller/preferences.zig` schema v2 with the optional `audio` section, serialization, strict validation, conflict checks, and round-trip/migration/invalid-value tests. `Preferences.deinit` now releases owned language strings.
+- Extended `src/ui/settings_screen.zig`:
+  - replaced the Audio placeholder with Track defaults, Processing, and Sync and volume cards;
+  - added text-entry support for language lists, numeric spin buttons (`GtkSpinButton`) for delay and maximum volume, dropdowns and toggles, with clear-override actions only on non-toggle controls;
+  - generalized setting sections/rows across Video and Audio, with stable owned effective-text copies for diffing and cleanup on reload/shutdown.
+- Extended `src/app.zig` startup/save handling to include Audio overrides and runtime default restoration when an override is cleared.
+- Headless private-bus smoke verification (isolated `dbus-run-session`, isolated XDG dirs, headless Broadway service mode with `ao=null`): a v2 preferences file containing all Audio overrides started successfully with no rejected-option errors and MPRIS reported `PlaybackStatus = Stopped`.
+- No live GUI verification was performed; probe 11 remains in progress.
+  Normative specification, diagram, and review record are unchanged for this batch.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **98/98**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
 ## Phase 5 settings Batch 2: Video, December 18, 2026
 
 - Extended `src/controller/settings.zig`:

@@ -101,6 +101,12 @@ fn settingTitle(id: settings.SettingId) [:0]const u8 {
         .video_gamma => i18n.tr("Gamma"),
         .video_saturation => i18n.tr("Saturation"),
         .video_hue => i18n.tr("Hue"),
+        .audio_languages => i18n.tr("Preferred audio languages"),
+        .audio_pitch_correction => i18n.tr("Preserve pitch"),
+        .audio_normalize_downmix => i18n.tr("Normalize downmix"),
+        .audio_delay => i18n.tr("Audio delay"),
+        .audio_channels => i18n.tr("Audio channels"),
+        .audio_volume_max => i18n.tr("Maximum volume"),
     };
 }
 
@@ -120,6 +126,12 @@ fn settingDescription(id: settings.SettingId) [:0]const u8 {
         .video_gamma => i18n.tr("Adjust video gamma (-100 to 100)."),
         .video_saturation => i18n.tr("Adjust video saturation (-100 to 100)."),
         .video_hue => i18n.tr("Adjust video hue (-100 to 100)."),
+        .audio_languages => i18n.tr("Language preference list for automatic audio track selection (comma-separated, for example eng,jpn)."),
+        .audio_pitch_correction => i18n.tr("Keep audio pitch unchanged when playback speed changes."),
+        .audio_normalize_downmix => i18n.tr("Normalize volume when downmixing multi-channel audio."),
+        .audio_delay => i18n.tr("Shift audio timing relative to video, in seconds."),
+        .audio_channels => i18n.tr("Force an output channel layout; mpv falls back automatically when needed."),
+        .audio_volume_max => i18n.tr("Upper limit for volume in percent (100 to 1000)."),
     };
 }
 
@@ -154,6 +166,13 @@ fn choiceLabel(id: settings.SettingId, value: []const u8) [:0]const u8 {
             if (std.mem.eql(u8, value, "180")) return i18n.tr("180°");
             if (std.mem.eql(u8, value, "270")) return i18n.tr("270°");
         },
+        .audio_channels => {
+            if (std.mem.eql(u8, value, "auto-safe")) return i18n.tr("Auto (safe)");
+            if (std.mem.eql(u8, value, "auto")) return i18n.tr("Auto");
+            if (std.mem.eql(u8, value, "mono")) return i18n.tr("Mono");
+            if (std.mem.eql(u8, value, "stereo")) return i18n.tr("Stereo");
+            if (std.mem.eql(u8, value, "5.1")) return i18n.tr("5.1");
+        },
         else => {},
     }
     return i18n.tr("Unknown");
@@ -171,6 +190,7 @@ pub const SettingsScreen = struct {
     rows: std.ArrayList(Row) = .empty,
     playback_rows: std.ArrayList(SettingRow) = .empty,
     video_rows: std.ArrayList(SettingRow) = .empty,
+    audio_rows: std.ArrayList(SettingRow) = .empty,
     nav_buttons: [page_order.len]?*gtk.ToggleButton = @splat(null),
     selected_page: usize = 0,
     updating_nav: bool = false,
@@ -198,6 +218,8 @@ pub const SettingsScreen = struct {
         flag: *gtk.Switch,
         choice: ChoiceControl,
         number: NumericControl,
+        spin: *gtk.SpinButton,
+        text: *gtk.Entry,
     };
 
     const SettingRow = struct {
@@ -209,6 +231,7 @@ pub const SettingsScreen = struct {
         reset_pending: bool = false,
         unknown_effective: ?[:0]u8 = null,
         unknown_index: ?c_uint = null,
+        effective_text: ?[:0]u8 = null,
     };
 
     pub fn init(
@@ -282,6 +305,7 @@ pub const SettingsScreen = struct {
             switch (page) {
                 .playback => self.buildPlaybackPage(body),
                 .video => self.buildVideoPage(body),
+                .audio => self.buildAudioPage(body),
                 .advanced => self.buildAdvancedPage(body),
                 else => self.buildPlaceholderPage(body),
             }
@@ -443,29 +467,67 @@ pub const SettingsScreen = struct {
             .video_saturation,
             .video_hue,
         };
-        self.appendVideoSection(
+        self.appendSettingSection(
             body,
+            &self.video_rows,
             i18n.tr("Decoding"),
             i18n.tr("Hardware decoding and deinterlacing."),
             &decoding,
         );
-        self.appendVideoSection(
+        self.appendSettingSection(
             body,
+            &self.video_rows,
             i18n.tr("Transform"),
             i18n.tr("Rotation and motion interpolation."),
             &transform,
         );
-        self.appendVideoSection(
+        self.appendSettingSection(
             body,
+            &self.video_rows,
             i18n.tr("Picture"),
             i18n.tr("Brightness, contrast, gamma, saturation and hue adjustments."),
             &picture,
         );
     }
 
-    fn appendVideoSection(
+    fn buildAudioPage(self: *SettingsScreen, body: *gtk.Box) void {
+        const track_defaults = [_]settings.SettingId{.audio_languages};
+        const processing = [_]settings.SettingId{
+            .audio_pitch_correction,
+            .audio_normalize_downmix,
+            .audio_channels,
+        };
+        const sync_volume = [_]settings.SettingId{
+            .audio_delay,
+            .audio_volume_max,
+        };
+        self.appendSettingSection(
+            body,
+            &self.audio_rows,
+            i18n.tr("Track defaults"),
+            i18n.tr("Language preference for automatic audio track selection."),
+            &track_defaults,
+        );
+        self.appendSettingSection(
+            body,
+            &self.audio_rows,
+            i18n.tr("Processing"),
+            i18n.tr("Pitch, downmix and output channel layout."),
+            &processing,
+        );
+        self.appendSettingSection(
+            body,
+            &self.audio_rows,
+            i18n.tr("Sync and volume"),
+            i18n.tr("Audio delay and volume limit."),
+            &sync_volume,
+        );
+    }
+
+    fn appendSettingSection(
         self: *SettingsScreen,
         body: *gtk.Box,
+        rows: *std.ArrayList(SettingRow),
         title_text: [:0]const u8,
         description_text: [:0]const u8,
         ids: []const settings.SettingId,
@@ -485,8 +547,8 @@ pub const SettingsScreen = struct {
         card.append(description.as(gtk.Widget));
 
         for (ids) |id| {
-            self.appendSettingRow(&self.video_rows, card, settings.specForId(id)) catch |err| {
-                std.log.err("failed to add video setting: {s}", .{@errorName(err)});
+            self.appendSettingRow(rows, card, settings.specForId(id)) catch |err| {
+                std.log.err("failed to add setting: {s}", .{@errorName(err)});
             };
         }
         body.append(card_widget);
@@ -530,26 +592,54 @@ pub const SettingsScreen = struct {
                 control_row.append(dropdown.as(gtk.Widget));
                 reset = self.appendClearButton(control_row);
             },
-            .number => {
-                const scale = gtk.Scale.newWithRange(.horizontal, spec.min_value, spec.max_value, spec.step);
-                scale.setDrawValue(0);
-                scale.setDigits(@intCast(spec.decimals));
-                scale.as(gtk.Range).setRoundDigits(@intCast(spec.decimals));
-                const scale_widget = scale.as(gtk.Widget);
-                scale_widget.setSizeRequest(180, -1);
-                scale_widget.setHalign(.end);
-                scale_widget.setValign(.center);
-                pearl.widgets.name(scale_widget, title.ptr);
-                _ = gtk.Range.signals.value_changed.connect(scale.as(gtk.Range), *SettingsScreen, onSettingNumberChanged, self, .{});
+            .number => switch (spec.number_style) {
+                .slider => {
+                    const scale = gtk.Scale.newWithRange(.horizontal, spec.min_value, spec.max_value, spec.step);
+                    scale.setDrawValue(0);
+                    scale.setDigits(@intCast(spec.decimals));
+                    scale.as(gtk.Range).setRoundDigits(@intCast(spec.decimals));
+                    const scale_widget = scale.as(gtk.Widget);
+                    scale_widget.setSizeRequest(180, -1);
+                    scale_widget.setHalign(.end);
+                    scale_widget.setValign(.center);
+                    pearl.widgets.name(scale_widget, title.ptr);
+                    _ = gtk.Range.signals.value_changed.connect(scale.as(gtk.Range), *SettingsScreen, onSettingNumberChanged, self, .{});
 
-                const value_label = pearl.widgets.label("0", "pearl-secondary");
-                value_label.as(gtk.Widget).setHalign(.end);
-                value_label.as(gtk.Widget).setValign(.center);
-                value_label.as(gtk.Widget).setSizeRequest(36, -1);
+                    const value_label = pearl.widgets.label("0", "pearl-secondary");
+                    value_label.as(gtk.Widget).setHalign(.end);
+                    value_label.as(gtk.Widget).setValign(.center);
+                    value_label.as(gtk.Widget).setSizeRequest(36, -1);
 
-                control = .{ .number = .{ .scale = scale, .value_label = value_label } };
-                control_row.append(scale_widget);
-                control_row.append(value_label.as(gtk.Widget));
+                    control = .{ .number = .{ .scale = scale, .value_label = value_label } };
+                    control_row.append(scale_widget);
+                    control_row.append(value_label.as(gtk.Widget));
+                    reset = self.appendClearButton(control_row);
+                },
+                .spin => {
+                    const spin = gtk.SpinButton.newWithRange(spec.min_value, spec.max_value, spec.step);
+                    spin.setDigits(@intCast(spec.decimals));
+                    spin.setNumeric(1);
+                    const spin_widget = spin.as(gtk.Widget);
+                    spin_widget.setSizeRequest(120, -1);
+                    spin_widget.setHalign(.end);
+                    spin_widget.setValign(.center);
+                    pearl.widgets.name(spin_widget, title.ptr);
+                    control = .{ .spin = spin };
+                    control_row.append(spin_widget);
+                    reset = self.appendClearButton(control_row);
+                },
+            },
+            .text => {
+                const entry = gtk.Entry.new();
+                const entry_widget = entry.as(gtk.Widget);
+                entry_widget.setSizeRequest(200, -1);
+                entry_widget.setHalign(.end);
+                entry_widget.setValign(.center);
+                entry.setMaxLength(@intCast(settings.max_language_list));
+                entry.setPlaceholderText(i18n.tr("eng,jpn").ptr);
+                pearl.widgets.name(entry_widget, title.ptr);
+                control = .{ .text = entry };
+                control_row.append(entry_widget);
                 reset = self.appendClearButton(control_row);
             },
         }
@@ -615,6 +705,7 @@ pub const SettingsScreen = struct {
         if (self.shutting_down) return;
         self.reloadRows(self.playback_rows.items, &prefs.playback, &effective.playback, effective);
         self.reloadRows(self.video_rows.items, &prefs.video, &effective.video, effective);
+        self.reloadRows(self.audio_rows.items, &prefs.audio, &effective.audio, effective);
         self.reloadAdvancedRows(prefs.mpv_options.items) catch |err| {
             std.log.err("failed to reload extra mpv options: {s}", .{@errorName(err)});
             self.showError(i18n.tr("Unable to load extra mpv options."));
@@ -629,7 +720,7 @@ pub const SettingsScreen = struct {
         effective: *const settings.Effective,
     ) void {
         for (rows) |*row| {
-            self.clearRowUnknownChoice(row);
+            self.clearRowLoadedText(row);
             const override = prefs_section.getValue(row.spec.id);
             var effective_value = effective_section.getValue(row.spec.id);
             if (effective_value == null) {
@@ -650,7 +741,15 @@ pub const SettingsScreen = struct {
                     }
                 }
             }
-            const final_effective = settings.normalizeValue(row.spec, effective_value orelse row.spec.default);
+            var final_effective = settings.normalizeValue(row.spec, effective_value orelse row.spec.default);
+            if (row.spec.kind == .text) {
+                if (final_effective == .text) {
+                    if (self.allocator.dupeSentinel(u8, final_effective.text, 0) catch null) |owned| {
+                        row.effective_text = owned;
+                        final_effective = .{ .text = owned };
+                    }
+                }
+            }
             const display = override orelse final_effective;
             setSettingRowValue(row, display) catch |err| {
                 std.log.warn("failed to load setting '{s}': {s}", .{ row.spec.mpv_name, @errorName(err) });
@@ -662,10 +761,14 @@ pub const SettingsScreen = struct {
         }
     }
 
-    fn clearRowUnknownChoice(self: *SettingsScreen, row: *SettingRow) void {
+    fn clearRowLoadedText(self: *SettingsScreen, row: *SettingRow) void {
         if (row.unknown_effective) |text| {
             self.allocator.free(text);
             row.unknown_effective = null;
+        }
+        if (row.effective_text) |text| {
+            self.allocator.free(text);
+            row.effective_text = null;
         }
         if (row.unknown_index) |index| {
             switch (row.control) {
@@ -718,20 +821,24 @@ pub const SettingsScreen = struct {
     pub fn shutdown(self: *SettingsScreen) void {
         if (self.shutting_down) return;
         self.shutting_down = true;
-        for (self.playback_rows.items) |*row| {
-            if (row.unknown_effective) |text| self.allocator.free(text);
-            row.unknown_effective = null;
-        }
-        for (self.video_rows.items) |*row| {
-            if (row.unknown_effective) |text| self.allocator.free(text);
-            row.unknown_effective = null;
-        }
+        for (self.playback_rows.items) |*row| self.freeRowLoadedText(row);
+        for (self.video_rows.items) |*row| self.freeRowLoadedText(row);
+        for (self.audio_rows.items) |*row| self.freeRowLoadedText(row);
         self.rows.deinit(self.allocator);
         self.rows = .empty;
         self.playback_rows.deinit(self.allocator);
         self.playback_rows = .empty;
         self.video_rows.deinit(self.allocator);
         self.video_rows = .empty;
+        self.audio_rows.deinit(self.allocator);
+        self.audio_rows = .empty;
+    }
+
+    fn freeRowLoadedText(self: *SettingsScreen, row: *SettingRow) void {
+        if (row.unknown_effective) |text| self.allocator.free(text);
+        row.unknown_effective = null;
+        if (row.effective_text) |text| self.allocator.free(text);
+        row.effective_text = null;
     }
 
     pub fn showError(self: *SettingsScreen, text: [:0]const u8) void {
@@ -740,11 +847,15 @@ pub const SettingsScreen = struct {
     }
 
     pub fn collectPlayback(self: *const SettingsScreen, out: *settings.Playback) settings.SetError!void {
-        return collectRows(self.playback_rows.items, out);
+        return collectRows(self.allocator, self.playback_rows.items, out);
     }
 
     pub fn collectVideo(self: *const SettingsScreen, out: *settings.Video) settings.SetError!void {
-        return collectRows(self.video_rows.items, out);
+        return collectRows(self.allocator, self.video_rows.items, out);
+    }
+
+    pub fn collectAudio(self: *const SettingsScreen, out: *settings.Audio) settings.SetError!void {
+        return collectRows(self.allocator, self.audio_rows.items, out);
     }
 
     pub fn collectOptions(self: *const SettingsScreen, allocator: std.mem.Allocator, out: *std.ArrayList(preferences.Option)) !void {
@@ -871,7 +982,8 @@ pub const SettingsScreen = struct {
     fn onSettingResetClicked(reset: *gtk.Button, self: *SettingsScreen) callconv(.c) void {
         if (self.shutting_down) return;
         if (resetSettingRow(self.playback_rows.items, reset)) return;
-        _ = resetSettingRow(self.video_rows.items, reset);
+        if (resetSettingRow(self.video_rows.items, reset)) return;
+        _ = resetSettingRow(self.audio_rows.items, reset);
     }
 
     fn onSettingNumberChanged(scale: *gtk.Range, self: *SettingsScreen) callconv(.c) void {
@@ -882,14 +994,17 @@ pub const SettingsScreen = struct {
         for (self.video_rows.items) |*row| {
             if (updateNumberLabel(row, scale)) return;
         }
+        for (self.audio_rows.items) |*row| {
+            if (updateNumberLabel(row, scale)) return;
+        }
     }
 };
 
-fn collectRows(rows: []const SettingsScreen.SettingRow, out: anytype) settings.SetError!void {
+fn collectRows(allocator: std.mem.Allocator, rows: []const SettingsScreen.SettingRow, out: anytype) settings.SetError!void {
     for (rows) |*row| {
         const current = try readSettingRow(row);
         if (!settings.shouldPersistValue(row.effective, current, row.spec.default, row.had_override, row.reset_pending)) continue;
-        try out.setValue(row.spec.id, current);
+        try out.setValue(allocator, row.spec.id, current);
     }
 }
 
@@ -925,7 +1040,7 @@ fn setSettingRowValue(row: *const SettingsScreen.SettingRow, value: settings.Val
     switch (row.control) {
         .flag => |toggle| switch (value) {
             .flag => |enabled| toggle.setActive(@intFromBool(enabled)),
-            .choice, .number => return error.InvalidValue,
+            .choice, .number, .text => return error.InvalidValue,
         },
         .choice => |choice_control| switch (value) {
             .choice => |text| {
@@ -945,7 +1060,7 @@ fn setSettingRowValue(row: *const SettingsScreen.SettingRow, value: settings.Val
                 }
                 return error.InvalidValue;
             },
-            .flag, .number => return error.InvalidValue,
+            .flag, .number, .text => return error.InvalidValue,
         },
         .number => |numeric| switch (value) {
             .number => |number| {
@@ -955,7 +1070,15 @@ fn setSettingRowValue(row: *const SettingsScreen.SettingRow, value: settings.Val
                 const text = formatNumber(&buffer, row.spec, snapped) orelse return;
                 numeric.value_label.setText(text.ptr);
             },
-            .flag, .choice => return error.InvalidValue,
+            .flag, .choice, .text => return error.InvalidValue,
+        },
+        .spin => |spin| switch (value) {
+            .number => |number| spin.setValue(settings.snapNumber(row.spec, number)),
+            .flag, .choice, .text => return error.InvalidValue,
+        },
+        .text => |entry| switch (value) {
+            .text => |text| entry.as(gtk.Editable).setText(text.ptr),
+            .flag, .choice, .number => return error.InvalidValue,
         },
     }
 }
@@ -976,6 +1099,8 @@ fn readSettingRow(row: *const SettingsScreen.SettingRow) settings.SetError!setti
             return error.InvalidValue;
         },
         .number => |numeric| .{ .number = settings.snapNumber(row.spec, numeric.scale.as(gtk.Range).getValue()) },
+        .spin => |spin| .{ .number = settings.snapNumber(row.spec, spin.getValue()) },
+        .text => |entry| .{ .text = std.mem.span(entry.as(gtk.Editable).getText()) },
     };
 }
 

@@ -3,8 +3,9 @@
 const std = @import("std");
 const player = @import("../player/player.zig");
 
-pub const SetError = error{InvalidValue};
+pub const SetError = error{ InvalidValue, OutOfMemory };
 pub const Allocator = std.mem.Allocator;
+pub const max_language_list: usize = 256;
 
 pub const SettingId = enum {
     playback_keep_open,
@@ -22,9 +23,17 @@ pub const SettingId = enum {
     video_gamma,
     video_saturation,
     video_hue,
+
+    audio_languages,
+    audio_pitch_correction,
+    audio_normalize_downmix,
+    audio_delay,
+    audio_channels,
+    audio_volume_max,
 };
 
-pub const ControlKind = enum { flag, choice, number };
+pub const ControlKind = enum { flag, choice, number, text };
+pub const NumberStyle = enum { slider, spin };
 
 pub const Choice = struct {
     value: [:0]const u8,
@@ -34,6 +43,7 @@ pub const Value = union(enum) {
     flag: bool,
     choice: [:0]const u8,
     number: f64,
+    text: [:0]const u8,
 };
 
 pub const OptionSpec = struct {
@@ -45,6 +55,7 @@ pub const OptionSpec = struct {
     max_value: f64 = 0,
     step: f64 = 1,
     decimals: u8 = 0,
+    number_style: NumberStyle = .slider,
     default: Value,
 };
 
@@ -109,6 +120,42 @@ pub const Deinterlace = enum {
         };
     }
 };
+
+pub const AudioChannels = enum {
+    @"auto-safe",
+    auto,
+    mono,
+    stereo,
+    @"5.1",
+
+    pub fn text(self: AudioChannels) [:0]const u8 {
+        return switch (self) {
+            .@"auto-safe" => "auto-safe",
+            .auto => "auto",
+            .mono => "mono",
+            .stereo => "stereo",
+            .@"5.1" => "5.1",
+        };
+    }
+};
+
+pub fn parseAudioChannels(text: []const u8) ?AudioChannels {
+    if (std.mem.eql(u8, text, "auto-safe")) return .@"auto-safe";
+    if (std.mem.eql(u8, text, "auto")) return .auto;
+    if (std.mem.eql(u8, text, "mono")) return .mono;
+    if (std.mem.eql(u8, text, "stereo")) return .stereo;
+    if (std.mem.eql(u8, text, "5.1")) return .@"5.1";
+    return null;
+}
+
+pub fn validLanguageList(text: []const u8) bool {
+    if (text.len == 0 or text.len > max_language_list) return false;
+    if (!std.unicode.utf8ValidateSlice(text)) return false;
+    for (text) |ch| {
+        if (ch == 0 or ch < 0x20 or ch == 0x7f) return false;
+    }
+    return true;
+}
 
 pub fn parseKeepOpen(text: []const u8) ?KeepOpen {
     if (std.mem.eql(u8, text, "no")) return .no;
@@ -211,6 +258,14 @@ const video_rotate_choices = [_]Choice{
     .{ .value = "90" },
     .{ .value = "180" },
     .{ .value = "270" },
+};
+
+const audio_channels_choices = [_]Choice{
+    .{ .value = "auto-safe" },
+    .{ .value = "auto" },
+    .{ .value = "mono" },
+    .{ .value = "stereo" },
+    .{ .value = "5.1" },
 };
 
 pub const playback_specs = [_]OptionSpec{
@@ -323,11 +378,64 @@ pub const video_specs = [_]OptionSpec{
     },
 };
 
+pub const audio_specs = [_]OptionSpec{
+    .{
+        .id = .audio_languages,
+        .mpv_name = "alang",
+        .kind = .text,
+        .default = .{ .text = "" },
+    },
+    .{
+        .id = .audio_pitch_correction,
+        .mpv_name = "audio-pitch-correction",
+        .kind = .flag,
+        .default = .{ .flag = true },
+    },
+    .{
+        .id = .audio_normalize_downmix,
+        .mpv_name = "audio-normalize-downmix",
+        .kind = .flag,
+        .default = .{ .flag = false },
+    },
+    .{
+        .id = .audio_channels,
+        .mpv_name = "audio-channels",
+        .kind = .choice,
+        .choices = &audio_channels_choices,
+        .default = .{ .choice = "auto-safe" },
+    },
+    .{
+        .id = .audio_delay,
+        .mpv_name = "audio-delay",
+        .kind = .number,
+        .min_value = -3600,
+        .max_value = 3600,
+        .step = 0.05,
+        .decimals = 2,
+        .number_style = .spin,
+        .default = .{ .number = 0 },
+    },
+    .{
+        .id = .audio_volume_max,
+        .mpv_name = "volume-max",
+        .kind = .number,
+        .min_value = 100,
+        .max_value = 1000,
+        .step = 5,
+        .decimals = 0,
+        .number_style = .spin,
+        .default = .{ .number = 130 },
+    },
+};
+
 pub fn specForId(id: SettingId) *const OptionSpec {
     for (&playback_specs) |*spec| {
         if (spec.id == id) return spec;
     }
     for (&video_specs) |*spec| {
+        if (spec.id == id) return spec;
+    }
+    for (&audio_specs) |*spec| {
         if (spec.id == id) return spec;
     }
     unreachable;
@@ -359,7 +467,8 @@ pub const Playback = struct {
         };
     }
 
-    pub fn setValue(self: *Playback, id: SettingId, value: Value) SetError!void {
+    pub fn setValue(self: *Playback, allocator: Allocator, id: SettingId, value: Value) SetError!void {
+        _ = allocator;
         switch (id) {
             .playback_keep_open => {
                 self.keep_open = parseKeepOpen(try choiceText(value)) orelse return error.InvalidValue;
@@ -444,7 +553,8 @@ pub const Video = struct {
         };
     }
 
-    pub fn setValue(self: *Video, id: SettingId, value: Value) SetError!void {
+    pub fn setValue(self: *Video, allocator: Allocator, id: SettingId, value: Value) SetError!void {
+        _ = allocator;
         switch (id) {
             .video_hwdec => {
                 self.hwdec = parseHwdec(try choiceText(value)) orelse return error.InvalidValue;
@@ -515,24 +625,122 @@ pub const Video = struct {
     }
 };
 
+pub const Audio = struct {
+    languages: ?[:0]u8 = null,
+    pitch_correction: ?bool = null,
+    normalize_downmix: ?bool = null,
+    delay: ?f64 = null,
+    channels: ?AudioChannels = null,
+    volume_max: ?f64 = null,
+
+    pub fn deinit(self: *Audio, allocator: Allocator) void {
+        if (self.languages) |text| allocator.free(text);
+        self.* = .{};
+    }
+
+    pub fn isEmpty(self: *const Audio) bool {
+        return self.languages == null and
+            self.pitch_correction == null and
+            self.normalize_downmix == null and
+            self.delay == null and
+            self.channels == null and
+            self.volume_max == null;
+    }
+
+    pub fn getValue(self: *const Audio, id: SettingId) ?Value {
+        return switch (id) {
+            .audio_languages => if (self.languages) |text| .{ .text = text } else null,
+            .audio_pitch_correction => if (self.pitch_correction) |value| .{ .flag = value } else null,
+            .audio_normalize_downmix => if (self.normalize_downmix) |value| .{ .flag = value } else null,
+            .audio_delay => if (self.delay) |value| .{ .number = value } else null,
+            .audio_channels => if (self.channels) |value| .{ .choice = value.text() } else null,
+            .audio_volume_max => if (self.volume_max) |value| .{ .number = value } else null,
+            else => null,
+        };
+    }
+
+    pub fn setValue(self: *Audio, allocator: Allocator, id: SettingId, value: Value) SetError!void {
+        switch (id) {
+            .audio_languages => {
+                const text = std.mem.trim(u8, try textValue(value), " \t\r\n");
+                if (text.len > 0 and !validLanguageList(text)) return error.InvalidValue;
+                const next = try allocator.dupeSentinel(u8, text, 0);
+                if (self.languages) |old| allocator.free(old);
+                self.languages = next;
+            },
+            .audio_pitch_correction => {
+                self.pitch_correction = try flagValue(value);
+            },
+            .audio_normalize_downmix => {
+                self.normalize_downmix = try flagValue(value);
+            },
+            .audio_delay => {
+                self.delay = try numberForId(id, value);
+            },
+            .audio_channels => {
+                self.channels = parseAudioChannels(try choiceText(value)) orelse return error.InvalidValue;
+            },
+            .audio_volume_max => {
+                self.volume_max = try numberForId(id, value);
+            },
+            else => return error.InvalidValue,
+        }
+    }
+
+    pub fn appendOptions(self: *const Audio, allocator: Allocator, out: *std.ArrayList(MpvOption)) Allocator.Error!void {
+        if (self.languages) |value| {
+            try appendOption(allocator, out, "alang", .{ .text = value });
+        }
+        if (self.pitch_correction) |value| {
+            try appendOption(allocator, out, "audio-pitch-correction", .{ .flag = value });
+        }
+        if (self.normalize_downmix) |value| {
+            try appendOption(allocator, out, "audio-normalize-downmix", .{ .flag = value });
+        }
+        if (self.delay) |value| {
+            try appendOption(allocator, out, "audio-delay", .{ .number = value });
+        }
+        if (self.channels) |value| {
+            try appendOption(allocator, out, "audio-channels", .{ .choice = value.text() });
+        }
+        if (self.volume_max) |value| {
+            try appendOption(allocator, out, "volume-max", .{ .number = value });
+        }
+    }
+
+    pub fn definesOption(self: *const Audio, name: []const u8) bool {
+        for (audio_specs) |spec| {
+            if (self.getValue(spec.id) != null and std.mem.eql(u8, spec.mpv_name, name)) return true;
+        }
+        return false;
+    }
+};
+
 fn choiceText(value: Value) SetError![:0]const u8 {
     return switch (value) {
         .choice => |text| text,
-        .flag, .number => error.InvalidValue,
+        .flag, .number, .text => error.InvalidValue,
     };
 }
 
 fn flagValue(value: Value) SetError!bool {
     return switch (value) {
         .flag => |enabled| enabled,
-        .choice, .number => error.InvalidValue,
+        .choice, .number, .text => error.InvalidValue,
     };
 }
 
 fn numberValue(value: Value) SetError!f64 {
     return switch (value) {
         .number => |number| number,
-        .flag, .choice => error.InvalidValue,
+        .flag, .choice, .text => error.InvalidValue,
+    };
+}
+
+fn textValue(value: Value) SetError![:0]const u8 {
+    return switch (value) {
+        .text => |text| text,
+        .flag, .choice, .number => error.InvalidValue,
     };
 }
 
@@ -562,7 +770,7 @@ pub fn snapNumber(spec: *const OptionSpec, value: f64) f64 {
 pub fn normalizeValue(spec: *const OptionSpec, value: Value) Value {
     return switch (value) {
         .number => |number| .{ .number = snapNumber(spec, number) },
-        .flag, .choice => value,
+        .flag, .choice, .text => value,
     };
 }
 
@@ -575,6 +783,7 @@ pub fn formatValue(allocator: Allocator, value: Value) Allocator.Error![:0]u8 {
         .flag => |enabled| allocator.dupeSentinel(u8, boolText(enabled), 0),
         .choice => |text| allocator.dupeSentinel(u8, text, 0),
         .number => |number| std.fmt.allocPrintSentinel(allocator, "{d}", .{number}, 0),
+        .text => |text| allocator.dupeSentinel(u8, text, 0),
     };
 }
 
@@ -588,15 +797,19 @@ pub fn valueEql(a: Value, b: Value) bool {
     return switch (a) {
         .flag => |left| switch (b) {
             .flag => |right| left == right,
-            .choice, .number => false,
+            .choice, .number, .text => false,
         },
         .choice => |left| switch (b) {
             .choice => |right| std.mem.eql(u8, left, right),
-            .flag, .number => false,
+            .flag, .number, .text => false,
         },
         .number => |left| switch (b) {
             .number => |right| left == right,
-            .flag, .choice => false,
+            .flag, .choice, .text => false,
+        },
+        .text => |left| switch (b) {
+            .text => |right| std.mem.eql(u8, left, right),
+            .flag, .choice, .number => false,
         },
     };
 }
@@ -635,6 +848,7 @@ pub fn parseEffective(spec: *const OptionSpec, raw: []const u8) ?Value {
             if (!numberInRange(spec, value)) break :blk null;
             break :blk .{ .number = value };
         },
+        .text => null,
     };
 }
 
@@ -646,11 +860,13 @@ pub const RawChoice = struct {
 pub const Effective = struct {
     playback: Playback = .{},
     video: Video = .{},
+    audio: Audio = .{},
     raw_choices: std.ArrayList(RawChoice) = .empty,
 
     pub fn deinit(self: *Effective, allocator: Allocator) void {
         for (self.raw_choices.items) |raw| allocator.free(raw.value);
         self.raw_choices.deinit(allocator);
+        self.audio.deinit(allocator);
         self.* = .{};
     }
 
@@ -686,10 +902,13 @@ fn loadChoiceSpec(
     if (parseEffective(spec, raw)) |value| {
         switch (spec.id) {
             .playback_keep_open, .playback_hr_seek => {
-                result.playback.setValue(spec.id, value) catch {};
+                result.playback.setValue(allocator, spec.id, value) catch {};
             },
             .video_hwdec, .video_deinterlace, .video_rotate => {
-                result.video.setValue(spec.id, value) catch {};
+                result.video.setValue(allocator, spec.id, value) catch {};
+            },
+            .audio_channels => {
+                result.audio.setValue(allocator, spec.id, value) catch {};
             },
             else => {},
         }
@@ -711,10 +930,13 @@ fn loadEffectiveSpec(
             const enabled = player_ref.getPropertyFlag(spec.mpv_name) catch null orelse return;
             switch (spec.id) {
                 .playback_keep_open_pause, .playback_start_paused, .playback_shuffle => {
-                    result.playback.setValue(spec.id, .{ .flag = enabled }) catch {};
+                    result.playback.setValue(allocator, spec.id, .{ .flag = enabled }) catch {};
                 },
                 .video_interpolation => {
-                    result.video.setValue(spec.id, .{ .flag = enabled }) catch {};
+                    result.video.setValue(allocator, spec.id, .{ .flag = enabled }) catch {};
+                },
+                .audio_pitch_correction, .audio_normalize_downmix => {
+                    result.audio.setValue(allocator, spec.id, .{ .flag = enabled }) catch {};
                 },
                 else => {},
             }
@@ -729,7 +951,22 @@ fn loadEffectiveSpec(
                 .video_saturation,
                 .video_hue,
                 => {
-                    result.video.setValue(spec.id, .{ .number = number }) catch {};
+                    result.video.setValue(allocator, spec.id, .{ .number = number }) catch {};
+                },
+                .audio_delay, .audio_volume_max => {
+                    result.audio.setValue(allocator, spec.id, .{ .number = number }) catch {};
+                },
+                else => {},
+            }
+        },
+        .text => {
+            const raw = player_ref.getPropertyString(spec.mpv_name) catch null orelse return;
+            defer allocator.free(raw);
+            const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+            if (trimmed.len == 0) return;
+            switch (spec.id) {
+                .audio_languages => {
+                    result.audio.setValue(allocator, spec.id, .{ .text = raw }) catch {};
                 },
                 else => {},
             }
@@ -741,6 +978,7 @@ pub fn loadEffective(allocator: Allocator, player_ref: *player.Player) Effective
     var result: Effective = .{};
     for (&playback_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
     for (&video_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
+    for (&audio_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
     return result;
 }
 
@@ -751,17 +989,20 @@ pub fn defaultValueForOption(name: []const u8) ?Value {
     for (video_specs) |spec| {
         if (std.mem.eql(u8, spec.mpv_name, name)) return spec.default;
     }
+    for (audio_specs) |spec| {
+        if (std.mem.eql(u8, spec.mpv_name, name)) return spec.default;
+    }
     return null;
 }
 
 test "playback catalog maps typed values to mpv options" {
     const allocator = std.testing.allocator;
     var playback: Playback = .{};
-    try playback.setValue(.playback_keep_open, .{ .choice = "always" });
-    try playback.setValue(.playback_keep_open_pause, .{ .flag = false });
-    try playback.setValue(.playback_start_paused, .{ .flag = true });
-    try playback.setValue(.playback_shuffle, .{ .flag = true });
-    try playback.setValue(.playback_hr_seek, .{ .choice = "absolute" });
+    try playback.setValue(allocator, .playback_keep_open, .{ .choice = "always" });
+    try playback.setValue(allocator, .playback_keep_open_pause, .{ .flag = false });
+    try playback.setValue(allocator, .playback_start_paused, .{ .flag = true });
+    try playback.setValue(allocator, .playback_shuffle, .{ .flag = true });
+    try playback.setValue(allocator, .playback_hr_seek, .{ .choice = "absolute" });
 
     var options: std.ArrayList(MpvOption) = .empty;
     defer deinitMpvOptions(allocator, &options);
@@ -790,15 +1031,15 @@ test "playback catalog maps typed values to mpv options" {
 test "video catalog maps typed values and numbers to mpv options" {
     const allocator = std.testing.allocator;
     var video: Video = .{};
-    try video.setValue(.video_hwdec, .{ .choice = "auto-safe" });
-    try video.setValue(.video_deinterlace, .{ .choice = "auto" });
-    try video.setValue(.video_rotate, .{ .choice = "90" });
-    try video.setValue(.video_interpolation, .{ .flag = true });
-    try video.setValue(.video_brightness, .{ .number = -25 });
-    try video.setValue(.video_contrast, .{ .number = 12.5 });
-    try video.setValue(.video_gamma, .{ .number = 0 });
-    try video.setValue(.video_saturation, .{ .number = 10 });
-    try video.setValue(.video_hue, .{ .number = -5 });
+    try video.setValue(allocator, .video_hwdec, .{ .choice = "auto-safe" });
+    try video.setValue(allocator, .video_deinterlace, .{ .choice = "auto" });
+    try video.setValue(allocator, .video_rotate, .{ .choice = "90" });
+    try video.setValue(allocator, .video_interpolation, .{ .flag = true });
+    try video.setValue(allocator, .video_brightness, .{ .number = -25 });
+    try video.setValue(allocator, .video_contrast, .{ .number = 12.5 });
+    try video.setValue(allocator, .video_gamma, .{ .number = 0 });
+    try video.setValue(allocator, .video_saturation, .{ .number = 10 });
+    try video.setValue(allocator, .video_hue, .{ .number = -5 });
 
     var options: std.ArrayList(MpvOption) = .empty;
     defer deinitMpvOptions(allocator, &options);
@@ -824,29 +1065,85 @@ test "video catalog maps typed values and numbers to mpv options" {
     try std.testing.expect(valueEql(.{ .number = 0 }, defaultValueForOption("brightness").?));
 }
 
+test "audio catalog maps values, text and numbers to mpv options" {
+    const allocator = std.testing.allocator;
+    var audio: Audio = .{};
+    defer audio.deinit(allocator);
+    try audio.setValue(allocator, .audio_languages, .{ .text = "  eng,jpn \n" });
+    try audio.setValue(allocator, .audio_pitch_correction, .{ .flag = false });
+    try audio.setValue(allocator, .audio_normalize_downmix, .{ .flag = true });
+    try audio.setValue(allocator, .audio_delay, .{ .number = 0.25 });
+    try audio.setValue(allocator, .audio_channels, .{ .choice = "stereo" });
+    try audio.setValue(allocator, .audio_volume_max, .{ .number = 200 });
+
+    var options: std.ArrayList(MpvOption) = .empty;
+    defer deinitMpvOptions(allocator, &options);
+    try audio.appendOptions(allocator, &options);
+    try std.testing.expectEqual(@as(usize, 6), options.items.len);
+    try std.testing.expectEqualStrings("alang", options.items[0].name);
+    try std.testing.expectEqualStrings("eng,jpn", options.items[0].value);
+    try std.testing.expectEqualStrings("audio-pitch-correction", options.items[1].name);
+    try std.testing.expectEqualStrings("no", options.items[1].value);
+    try std.testing.expectEqualStrings("audio-normalize-downmix", options.items[2].name);
+    try std.testing.expectEqualStrings("yes", options.items[2].value);
+    try std.testing.expectEqualStrings("audio-delay", options.items[3].name);
+    try std.testing.expectEqualStrings("0.25", options.items[3].value);
+    try std.testing.expectEqualStrings("audio-channels", options.items[4].name);
+    try std.testing.expectEqualStrings("stereo", options.items[4].value);
+    try std.testing.expectEqualStrings("volume-max", options.items[5].name);
+    try std.testing.expectEqualStrings("200", options.items[5].value);
+    try std.testing.expect(audio.definesOption("alang"));
+    try std.testing.expect(audio.definesOption("volume-max"));
+    try std.testing.expect(!audio.definesOption("hwdec"));
+    try std.testing.expect(valueEql(.{ .number = 130 }, defaultValueForOption("volume-max").?));
+    try std.testing.expect(valueEql(.{ .choice = "auto-safe" }, defaultValueForOption("audio-channels").?));
+}
+
+test "audio catalog validates language lists and numeric ranges" {
+    const allocator = std.testing.allocator;
+    var audio: Audio = .{};
+    defer audio.deinit(allocator);
+    try std.testing.expectError(error.InvalidValue, audio.setValue(allocator, .audio_channels, .{ .choice = "7.1" }));
+    try std.testing.expectError(error.InvalidValue, audio.setValue(allocator, .audio_delay, .{ .number = 3601 }));
+    try std.testing.expectError(error.InvalidValue, audio.setValue(allocator, .audio_volume_max, .{ .number = 99 }));
+    try std.testing.expectError(error.InvalidValue, audio.setValue(allocator, .audio_volume_max, .{ .number = 1001 }));
+    try std.testing.expectError(error.InvalidValue, audio.setValue(allocator, .audio_languages, .{ .text = "eng\njpn" }));
+    try std.testing.expectError(error.InvalidValue, audio.setValue(allocator, .audio_languages, .{ .flag = true }));
+    var long_languages: [max_language_list + 1]u8 = @splat('a');
+    try std.testing.expectError(error.InvalidValue, audio.setValue(allocator, .audio_languages, .{ .text = @ptrCast(long_languages[0..] ++ .{0}) }));
+
+    try audio.setValue(allocator, .audio_languages, .{ .text = "eng" });
+    try std.testing.expectEqualStrings("eng", audio.languages.?);
+    try audio.setValue(allocator, .audio_languages, .{ .text = "   " });
+    try std.testing.expectEqualStrings("", audio.languages.?);
+    try std.testing.expectError(error.InvalidValue, audio.setValue(allocator, .audio_pitch_correction, .{ .number = 1 }));
+}
+
 test "playback catalog validates value kinds and choices" {
+    const allocator = std.testing.allocator;
     var playback: Playback = .{};
-    try std.testing.expectError(error.InvalidValue, playback.setValue(.playback_keep_open, .{ .flag = true }));
-    try std.testing.expectError(error.InvalidValue, playback.setValue(.playback_keep_open, .{ .choice = "maybe" }));
-    try std.testing.expectError(error.InvalidValue, playback.setValue(.playback_keep_open_pause, .{ .choice = "yes" }));
-    try std.testing.expectError(error.InvalidValue, playback.setValue(.playback_hr_seek, .{ .choice = "sometimes" }));
-    try std.testing.expectError(error.InvalidValue, playback.setValue(.video_brightness, .{ .number = 10 }));
-    try playback.setValue(.playback_hr_seek, .{ .choice = "always" });
+    try std.testing.expectError(error.InvalidValue, playback.setValue(allocator, .playback_keep_open, .{ .flag = true }));
+    try std.testing.expectError(error.InvalidValue, playback.setValue(allocator, .playback_keep_open, .{ .choice = "maybe" }));
+    try std.testing.expectError(error.InvalidValue, playback.setValue(allocator, .playback_keep_open_pause, .{ .choice = "yes" }));
+    try std.testing.expectError(error.InvalidValue, playback.setValue(allocator, .playback_hr_seek, .{ .choice = "sometimes" }));
+    try std.testing.expectError(error.InvalidValue, playback.setValue(allocator, .video_brightness, .{ .number = 10 }));
+    try playback.setValue(allocator, .playback_hr_seek, .{ .choice = "always" });
     try std.testing.expectEqual(HrSeek.always, playback.hr_seek.?);
 }
 
 test "video catalog validates values and ranges" {
+    const allocator = std.testing.allocator;
     var video: Video = .{};
-    try std.testing.expectError(error.InvalidValue, video.setValue(.video_hwdec, .{ .choice = "nvdec" }));
-    try std.testing.expectError(error.InvalidValue, video.setValue(.video_deinterlace, .{ .choice = "sometimes" }));
-    try std.testing.expectError(error.InvalidValue, video.setValue(.video_rotate, .{ .choice = "45" }));
-    try std.testing.expectError(error.InvalidValue, video.setValue(.video_interpolation, .{ .number = 1 }));
-    try std.testing.expectError(error.InvalidValue, video.setValue(.video_brightness, .{ .number = 101 }));
-    try std.testing.expectError(error.InvalidValue, video.setValue(.video_brightness, .{ .number = -101 }));
-    try std.testing.expectError(error.InvalidValue, video.setValue(.video_brightness, .{ .number = std.math.nan(f64) }));
-    try std.testing.expectError(error.InvalidValue, video.setValue(.video_brightness, .{ .flag = true }));
-    try std.testing.expectError(error.InvalidValue, video.setValue(.playback_shuffle, .{ .flag = true }));
-    try video.setValue(.video_brightness, .{ .number = 100 });
+    try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_hwdec, .{ .choice = "nvdec" }));
+    try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_deinterlace, .{ .choice = "sometimes" }));
+    try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_rotate, .{ .choice = "45" }));
+    try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_interpolation, .{ .number = 1 }));
+    try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_brightness, .{ .number = 101 }));
+    try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_brightness, .{ .number = -101 }));
+    try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_brightness, .{ .number = std.math.nan(f64) }));
+    try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_brightness, .{ .flag = true }));
+    try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .playback_shuffle, .{ .flag = true }));
+    try video.setValue(allocator, .video_brightness, .{ .number = 100 });
     try std.testing.expectEqual(@as(?f64, 100), video.brightness);
 }
 
