@@ -3,10 +3,14 @@
 const std = @import("std");
 const gtk = @import("gtk4");
 const gobject = @import("gobject2");
+const graphene = @import("graphene1");
 const pearl = @import("pearl");
 const i18n = @import("../bootstrap/i18n.zig");
 const seekbar = @import("../controller/seekbar.zig");
+const tracks = @import("../controller/tracks.zig");
 const window_sizing = @import("../controller/window_sizing.zig");
+const targetable = @import("targetable.zig");
+const track_menu = @import("track_menu.zig");
 
 pub const Handlers = struct {
     context: *anyopaque,
@@ -16,6 +20,9 @@ pub const Handlers = struct {
     stop: *const fn (context: *anyopaque) void,
     mute: *const fn (context: *anyopaque) void,
     fullscreen: *const fn (context: *anyopaque) void,
+    playlist_toggle: *const fn (context: *anyopaque) void,
+    open_file: *const fn (context: *anyopaque) void,
+    track_selected: *const fn (context: *anyopaque, kind: tracks.Kind, id: ?i64) void,
     volume_changed: *const fn (context: *anyopaque, value: f64) void,
     seek_pressed: *const fn (context: *anyopaque, fraction: f64) bool,
     seek_dragged: *const fn (context: *anyopaque, fraction: f64) void,
@@ -36,6 +43,10 @@ pub const ControlBar = struct {
     volume_scale: ?*gtk.Scale = null,
     fullscreen_button: ?*gtk.Button = null,
     fullscreen_icon: ?*gtk.Image = null,
+    playlist_button: ?*gtk.ToggleButton = null,
+    updating_playlist: bool = false,
+    audio_menu: track_menu.TrackMenu = .{},
+    subtitle_menu: track_menu.TrackMenu = .{},
     seek_view: seekbar.View = .{},
     seek_hover_fraction: ?f64 = null,
     seek_display_time: ?f64 = null,
@@ -46,10 +57,15 @@ pub const ControlBar = struct {
     last_volume_icon_mute: ?bool = null,
     last_volume_icon_percent: ?u8 = null,
     last_fullscreen: ?bool = null,
+    pointer_suppressed: bool = false,
+    targetable_patch: targetable.Patch = .{},
     shutting_down: bool = false,
 
-    pub fn init(self: *ControlBar, handlers: Handlers) *gtk.Widget {
-        self.* = .{ .handlers = handlers };
+    pub fn init(self: *ControlBar, allocator: std.mem.Allocator, handlers: Handlers) *gtk.Widget {
+        self.* = .{
+            .handlers = handlers,
+            .targetable_patch = targetable.Patch.init(allocator),
+        };
 
         const bar = pearl.widgets.card();
         const bar_widget = bar.as(gtk.Widget);
@@ -162,6 +178,31 @@ pub const ControlBar = struct {
         volume_row.append(volume_widget);
         controls.append(volume_row_widget);
 
+        const track_menu_handlers = track_menu.Handlers{
+            .context = @ptrCast(self),
+            .select = onTrackSelected,
+        };
+        const audio_button = self.audio_menu.init(.audio, "pearl-audio-headphones-symbolic", i18n.tr("Audio track").ptr, track_menu_handlers);
+        controls.append(audio_button.as(gtk.Widget));
+        const subtitle_button = self.subtitle_menu.init(.sub, "media-view-subtitles-symbolic", i18n.tr("Subtitles").ptr, track_menu_handlers);
+        controls.append(subtitle_button.as(gtk.Widget));
+
+        const playlist = gtk.ToggleButton.new();
+        const playlist_button = playlist.as(gtk.Button);
+        playlist_button.setChild(pearl.widgets.icon("view-list-symbolic").as(gtk.Widget));
+        const playlist_widget = playlist.as(gtk.Widget);
+        playlist_widget.addCssClass("pearl-icon");
+        const playlist_tooltip = i18n.tr("Show playlist");
+        playlist_widget.setTooltipText(playlist_tooltip.ptr);
+        pearl.widgets.name(playlist_widget, playlist_tooltip.ptr);
+        _ = gtk.ToggleButton.signals.toggled.connect(playlist, *ControlBar, onPlaylistToggled, self, .{});
+        self.playlist_button = playlist;
+        controls.append(playlist_widget);
+
+        const open = pearl.widgets.iconButton("document-open-symbolic", i18n.tr("Open").ptr);
+        _ = gtk.Button.signals.clicked.connect(open, *ControlBar, onOpenClicked, self, .{});
+        controls.append(open.as(gtk.Widget));
+
         const fullscreen = pearl.widgets.iconButton("view-fullscreen-symbolic", i18n.tr("Fullscreen").ptr);
         self.fullscreen_button = fullscreen;
         self.fullscreen_icon = iconButtonImage(fullscreen);
@@ -232,7 +273,76 @@ pub const ControlBar = struct {
         }
     }
 
+    pub fn setPlaylistOpen(self: *ControlBar, open: bool) void {
+        const button = self.playlist_button orelse return;
+        if (button.getActive() != @intFromBool(open)) {
+            self.updating_playlist = true;
+            button.setActive(@intFromBool(open));
+            self.updating_playlist = false;
+        }
+        const tooltip = if (open) i18n.tr("Hide playlist") else i18n.tr("Show playlist");
+        button.as(gtk.Widget).setTooltipText(tooltip.ptr);
+        pearl.widgets.name(button.as(gtk.Widget), tooltip.ptr);
+    }
+
+    pub fn updateTracks(self: *ControlBar, list: *const tracks.TrackList) void {
+        self.audio_menu.update(list.slice(.audio));
+        self.subtitle_menu.update(list.slice(.sub));
+    }
+
+    pub fn menuOpen(self: *const ControlBar) bool {
+        return self.audio_menu.isOpen() or self.subtitle_menu.isOpen();
+    }
+
+    /// Keep the bar and fullscreen button targetable while making the other
+    /// controls non-targetable. Used across fullscreen layout changes so a
+    /// stationary pointer cannot drift onto a neighboring control button,
+    /// though the fullscreen button itself can still toggle back immediately.
+    pub fn setPointerSuppressed(self: *ControlBar, suppressed: bool) void {
+        if (self.pointer_suppressed == suppressed) return;
+        const root = self.root orelse {
+            self.pointer_suppressed = suppressed;
+            return;
+        };
+        self.pointer_suppressed = suppressed;
+        if (suppressed) {
+            const keep = if (self.fullscreen_button) |button| button.as(gtk.Widget) else null;
+            self.targetable_patch.setDescendantsExcept(root, false, keep);
+        } else {
+            self.targetable_patch.restore();
+        }
+    }
+
+    pub fn pointerSuppressed(self: *const ControlBar) bool {
+        return self.pointer_suppressed;
+    }
+
+    /// Tests a point in `target` coordinates against the fullscreen button's
+    /// current allocation. Used by the window-level click guard to recognize a
+    /// click on the fullscreen button even when GTK's pointer focus is stale.
+    pub fn fullscreenContains(self: *const ControlBar, target: *gtk.Widget, x: f64, y: f64) bool {
+        const button = self.fullscreen_button orelse return false;
+        var bounds: graphene.Rect = undefined;
+        if (button.as(gtk.Widget).computeBounds(target, &bounds) == 0) return false;
+        const px: f32 = @floatCast(x);
+        const py: f32 = @floatCast(y);
+        const right = bounds.f_origin.f_x + bounds.f_size.f_width;
+        const bottom = bounds.f_origin.f_y + bounds.f_size.f_height;
+        return px >= bounds.f_origin.f_x and px <= right and py >= bounds.f_origin.f_y and py <= bottom;
+    }
+
+    pub fn closeMenus(self: *ControlBar) void {
+        self.audio_menu.close();
+        self.subtitle_menu.close();
+    }
+
     pub fn shutdown(self: *ControlBar) void {
+        if (self.shutting_down) return;
+        self.targetable_patch.restore();
+        self.targetable_patch.deinit();
+        self.pointer_suppressed = false;
+        self.audio_menu.shutdown();
+        self.subtitle_menu.shutdown();
         self.shutting_down = true;
     }
 
@@ -417,6 +527,22 @@ pub const ControlBar = struct {
     fn onFullscreenClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {
         if (self.shutting_down) return;
         self.handlers.fullscreen(self.handlers.context);
+    }
+
+    fn onOpenClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down) return;
+        self.handlers.open_file(self.handlers.context);
+    }
+
+    fn onPlaylistToggled(_: *gtk.ToggleButton, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down or self.updating_playlist) return;
+        self.handlers.playlist_toggle(self.handlers.context);
+    }
+
+    fn onTrackSelected(context: *anyopaque, kind: tracks.Kind, id: ?i64) void {
+        const self: *ControlBar = @ptrCast(@alignCast(context));
+        if (self.shutting_down) return;
+        self.handlers.track_selected(self.handlers.context, kind, id);
     }
 
     fn onVolumeChanged(range: *gtk.Range, self: *ControlBar) callconv(.c) void {

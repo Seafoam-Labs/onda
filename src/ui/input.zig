@@ -161,12 +161,18 @@ pub const ActivityHandler = struct {
     callback: *const fn (context: ?*anyopaque) void,
 };
 
+pub const ReservedHandler = struct {
+    context: ?*anyopaque = null,
+    callback: *const fn (context: ?*anyopaque, action: ReservedAction) void,
+};
+
 pub const Input = struct {
     allocator: std.mem.Allocator,
     player: *player.Player,
     area: *gtk.GLArea,
     activity: ?ActivityHandler = null,
     pointer_activity: ?ActivityHandler = null,
+    reserved: ?ReservedHandler = null,
     shutting_down: bool = false,
     held: std.ArrayList(HeldKey) = .empty,
     active_buttons: [button_count]ActiveButton = @splat(.{}),
@@ -216,6 +222,10 @@ pub const Input = struct {
 
     pub fn setPointerActivityHandler(self: *Input, handler: ActivityHandler) void {
         self.pointer_activity = handler;
+    }
+
+    pub fn setReservedHandler(self: *Input, handler: ReservedHandler) void {
+        self.reserved = handler;
     }
 
     fn notifyActivity(self: *Input) void {
@@ -370,14 +380,8 @@ pub const Input = struct {
     }
 
     fn handleReserved(self: *Input, action: ReservedAction) void {
-        switch (action) {
-            .quit => {
-                self.player.command(&.{"quit"}) catch |err| {
-                    std.log.err("quit command failed: {s}", .{@errorName(err)});
-                };
-            },
-            .open, .preferences => {},
-        }
+        const handler = self.reserved orelse return;
+        handler.callback(handler.context, action);
     }
 
     fn sendMousePosition(self: *Input, x: f64, y: f64) bool {

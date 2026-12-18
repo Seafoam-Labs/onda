@@ -314,7 +314,7 @@ Drain `mpv_wait_event(ctx, 0)`; dispatch by `mpv_event_id` (client.h:1250+):
 | `MPV_EVENT_FILE_LOADED` | 8 | loaded; seed props; size window from video-params |
 | `MPV_EVENT_IDLE` | 11 | idle state |
 | `MPV_EVENT_VIDEO_RECONFIG` | 17 | re-read dimensions; resize |
-| `MPV_EVENT_SEEK` | 20 | seeking feedback |
+| `MPV_EVENT_SEEK` | 20 | seeking state / seekbar latch |
 | `MPV_EVENT_PLAYBACK_RESTART` | 21 | resume UI after seek |
 | `MPV_EVENT_PROPERTY_CHANGE` | 22 | update cache (§5.3) |
 | `MPV_EVENT_QUEUE_OVERFLOW` | 24 | log warning (drain too slow, §8.2) |
@@ -612,7 +612,8 @@ The binding stays mpv's; the window action is onda's projection.
 - Error: `status(.failure, title, detail)` with `mpv_error_string` /
   `end_file.error` / log text. Player stays usable (idle or next item).
 - Feedback toasts (Pragmatic Pearl, `osd-level=0`): Pearl transient labels for
-  seek/volume/mute/pause/speed/track changes, driven by the cache/commands.
+  volume/mute/pause/speed/track changes, driven by the cache/commands. Seek
+  position is shown by the seekbar/time labels only; no seek toast.
   **[PROBE]** libpearl has no toast widget — build a minimal Pearl-styled transient
   overlay (presentation substitution, bounded). Mirror common mpv OSD feedback;
   this approximates mpv's internal OSD triggers (documented presentation deviation).

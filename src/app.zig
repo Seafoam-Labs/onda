@@ -14,9 +14,12 @@ const i18n = @import("bootstrap/i18n.zig");
 const pending = @import("bootstrap/pending.zig");
 const appearance = @import("controller/appearance.zig");
 const cursor_autohide = @import("controller/cursor_autohide.zig");
+const feedback = @import("controller/feedback.zig");
+const media_filter = @import("controller/media_filter.zig");
 const overlay_visibility = @import("controller/overlay_visibility.zig");
 const state = @import("controller/state.zig");
 const seekbar = @import("controller/seekbar.zig");
+const tracks = @import("controller/tracks.zig");
 const window_bridge = @import("controller/window_bridge.zig");
 const window_sizing = @import("controller/window_sizing.zig");
 const events = @import("player/events.zig");
@@ -24,7 +27,10 @@ const player = @import("player/player.zig");
 const control_bar = @import("ui/control_bar.zig");
 const input = @import("ui/input.zig");
 const overlay_style = @import("ui/overlay_style.zig");
+const playlist_panel = @import("ui/playlist_panel.zig");
+const status_overlay = @import("ui/status_overlay.zig");
 const surface = @import("ui/surface.zig");
+const toast = @import("ui/toast.zig");
 
 pub const App = struct {
     allocator: std.mem.Allocator,
@@ -38,13 +44,21 @@ pub const App = struct {
     surface: surface.Surface = undefined,
     input: input.Input = undefined,
     control_bar: control_bar.ControlBar = .{},
+    playlist_panel: playlist_panel.PlaylistPanel = .{},
+    playlist_visible: bool = false,
+    controls_hovered: bool = false,
+    panel_hovered: bool = false,
+    suppressed_press_fullscreen: bool = false,
     visibility: overlay_visibility.Visibility = .{},
     cursor: cursor_autohide.CursorAutohide = .{},
     window: ?*gtk.Window = null,
     overlay: ?*gtk.Overlay = null,
-    status_widget: ?*gtk.Widget = null,
-    status_title: ?*gtk.Label = null,
-    status_detail: ?*gtk.Label = null,
+    file_chooser: ?*gtk.FileChooserNative = null,
+    status_overlay: status_overlay.StatusOverlay = .{},
+    toast: toast.Toast = .{},
+    feedback: feedback.Feedback = .{},
+    context_failed: bool = false,
+    awaiting_playback_restart: bool = false,
     seekbar: seekbar.Seekbar = .{},
     seek_latched: bool = false,
     seek_restarted: bool = false,
@@ -144,8 +158,16 @@ pub const App = struct {
             _ = glib.Source.remove(self.seek_tick_source);
             self.seek_tick_source = 0;
         }
+        if (self.file_chooser) |dialog| {
+            dialog.as(gtk.NativeDialog).hide();
+            dialog.unref();
+            self.file_chooser = null;
+        }
         if (self.ui_initialized) {
             self.control_bar.shutdown();
+            self.playlist_panel.shutdown();
+            self.status_overlay.shutdown();
+            self.toast.shutdown();
             self.input.shutdown();
             self.surface.beginShutdown();
         }
@@ -259,8 +281,9 @@ pub const App = struct {
         self.input.init(self.allocator, &self.player, window, area);
         self.input.setActivityHandler(.{ .context = @ptrCast(self), .callback = onInputActivity });
         self.input.setPointerActivityHandler(.{ .context = @ptrCast(self), .callback = onInputPointerActivity });
+        self.input.setReservedHandler(.{ .context = @ptrCast(self), .callback = onReservedAction });
         overlay.setChild(area.as(gtk.Widget));
-        const bar_widget = self.control_bar.init(self.controlBarHandlers());
+        const bar_widget = self.control_bar.init(self.allocator, self.controlBarHandlers());
         const bar_motion = gtk.EventControllerMotion.new();
         bar_motion.as(gtk.EventController).setPropagationPhase(.capture);
         _ = gtk.EventControllerMotion.signals.enter.connect(bar_motion, *App, onControlsEnter, self, .{});
@@ -268,6 +291,32 @@ pub const App = struct {
         _ = gtk.EventControllerMotion.signals.leave.connect(bar_motion, *App, onControlsLeave, self, .{});
         bar_widget.addController(bar_motion.as(gtk.EventController));
         overlay.addOverlay(bar_widget);
+        const panel_widget = self.playlist_panel.init(self.playlistPanelHandlers());
+        const panel_motion = gtk.EventControllerMotion.new();
+        panel_motion.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.EventControllerMotion.signals.enter.connect(panel_motion, *App, onPanelEnter, self, .{});
+        _ = gtk.EventControllerMotion.signals.motion.connect(panel_motion, *App, onPanelMotion, self, .{});
+        _ = gtk.EventControllerMotion.signals.leave.connect(panel_motion, *App, onPanelLeave, self, .{});
+        panel_widget.addController(panel_motion.as(gtk.EventController));
+        overlay.addOverlay(panel_widget);
+        overlay.setMeasureOverlay(panel_widget, 0);
+        self.status_overlay.init(overlay);
+        self.toast.init(overlay);
+        const pointer_motion = gtk.EventControllerMotion.new();
+        pointer_motion.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.EventControllerMotion.signals.motion.connect(pointer_motion, *App, onOverlayPointerMotion, self, .{});
+        overlay.as(gtk.Widget).addController(pointer_motion.as(gtk.EventController));
+        const pointer_click = gtk.GestureClick.new();
+        pointer_click.as(gtk.GestureSingle).setButton(0);
+        pointer_click.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.GestureClick.signals.pressed.connect(pointer_click, *App, onOverlayPointerPressed, self, .{});
+        _ = gtk.GestureClick.signals.released.connect(pointer_click, *App, onOverlayPointerReleased, self, .{});
+        overlay.as(gtk.Widget).addController(pointer_click.as(gtk.EventController));
+        const drop = gtk.DropTarget.new(0, gdk.DragAction.flags_copy);
+        var drop_types = [_]usize{ gio.File.getGObjectType(), gdk.FileList.getGObjectType() };
+        drop.setGtypes(&drop_types, drop_types.len);
+        _ = gtk.DropTarget.signals.drop.connect(drop, *App, onDrop, self, .{});
+        overlay.as(gtk.Widget).addController(drop.as(gtk.EventController));
         window.setChild(overlay.as(gtk.Widget));
 
         self.window = window;
@@ -280,6 +329,12 @@ pub const App = struct {
         );
         self.applyControlsVisibility();
         self.ui_initialized = true;
+        self.playlist_panel.setCount(self.cache.playlist.count);
+        self.playlist_panel.setEntries(&self.cache.playlist);
+        self.playlist_panel.setVisible(self.playlist_visible);
+        self.control_bar.setPlaylistOpen(self.playlist_visible);
+        self.control_bar.updateTracks(&self.cache.tracks);
+        self.feedback.resetBaseline(self.feedbackSnapshot());
         self.seek_tick_source = glib.timeoutAdd(@intCast(seekbar.tick_poll_ms), onSeekTick, @ptrCast(self));
         window.present();
         window.setFocus(area.as(gtk.Widget));
@@ -304,7 +359,8 @@ pub const App = struct {
         if (!self.seek_latched and self.seekbar.tick(now_ms)) {
             self.control_bar.updateSeekView(self.seekbar.view());
         }
-        if (self.visibility.tick(now_ms, self.seekbar.dragging)) self.applyControlsVisibility();
+        if (self.visibility.tick(now_ms, self.seekbar.dragging or self.control_bar.menuOpen())) self.applyControlsVisibility();
+        self.toast.tick(now_ms);
         self.syncCursor(now_ms);
         return @intFromBool(glib.SOURCE_CONTINUE);
     }
@@ -320,15 +376,79 @@ pub const App = struct {
     }
 
     fn onControlsEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
-        self.setPointerOverControls(true);
+        self.setControlsHovered(true);
     }
 
     fn onControlsMotion(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
-        self.setPointerOverControls(true);
+        self.setControlsHovered(true);
+    }
+
+    fn onOverlayPointerMotion(controller: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
+        if (!self.control_bar.pointerSuppressed()) return;
+        // GTK's post-layout motion event is synthesized with GDK_CURRENT_TIME
+        // (0) to refresh pointer focus after widget geometry changes. Only a
+        // real pointer event (nonzero timestamp) should re-arm the controls.
+        if (controller.as(gtk.EventController).getCurrentEventTime() == 0) return;
+        self.setPointerSuppressed(false);
+    }
+
+    fn setPointerSuppressed(self: *App, suppressed: bool) void {
+        self.control_bar.setPointerSuppressed(suppressed);
+        self.playlist_panel.setPointerSuppressed(suppressed);
+    }
+
+    fn onOverlayPointerPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *App) callconv(.c) void {
+        self.suppressed_press_fullscreen = false;
+        if (!self.control_bar.pointerSuppressed()) return;
+        const overlay_widget = if (self.overlay) |overlay| overlay.as(gtk.Widget) else return;
+        const button = gesture.as(gtk.GestureSingle).getCurrentButton();
+        self.suppressed_press_fullscreen = button == 1 and self.control_bar.fullscreenContains(overlay_widget, x, y);
+        _ = gesture.as(gtk.Gesture).setState(.claimed);
+    }
+
+    fn onOverlayPointerReleased(_: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *App) callconv(.c) void {
+        if (!self.suppressed_press_fullscreen) return;
+        self.suppressed_press_fullscreen = false;
+        if (self.shutting_down or !self.ui_initialized) return;
+        const overlay_widget = if (self.overlay) |overlay| overlay.as(gtk.Widget) else return;
+        if (self.control_bar.fullscreenContains(overlay_widget, x, y)) {
+            self.runCommand(&.{ "cycle", "fullscreen" });
+        }
     }
 
     fn onControlsLeave(_: *gtk.EventControllerMotion, self: *App) callconv(.c) void {
-        self.setPointerOverControls(false);
+        self.setControlsHovered(false);
+    }
+
+    fn onPanelEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
+        self.setPanelHovered(true);
+    }
+
+    fn onPanelMotion(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
+        self.setPanelHovered(true);
+    }
+
+    fn onPanelLeave(_: *gtk.EventControllerMotion, self: *App) callconv(.c) void {
+        self.setPanelHovered(false);
+    }
+
+    fn setControlsHovered(self: *App, over: bool) void {
+        self.controls_hovered = over;
+        self.refreshPointerOverControls();
+    }
+
+    fn setPanelHovered(self: *App, over: bool) void {
+        self.panel_hovered = over;
+        self.refreshPointerOverControls();
+    }
+
+    fn refreshPointerOverControls(self: *App) void {
+        if (self.shutting_down) return;
+        const now_ms = monotonicMs();
+        self.cursor.pointerActivity(now_ms);
+        const over = self.controls_hovered or self.panel_hovered;
+        if (self.visibility.setPointerOverControls(over, now_ms)) self.applyControlsVisibility();
+        self.syncCursor(now_ms);
     }
 
     fn showControlsActivity(self: *App) void {
@@ -343,19 +463,11 @@ pub const App = struct {
         self.syncCursor(now_ms);
     }
 
-    fn setPointerOverControls(self: *App, over: bool) void {
-        if (self.shutting_down) return;
-        const now_ms = monotonicMs();
-        self.cursor.pointerActivity(now_ms);
-        if (self.visibility.setPointerOverControls(over, now_ms)) self.applyControlsVisibility();
-        self.syncCursor(now_ms);
-    }
-
     fn syncCursor(self: *App, now_ms: i64) void {
         if (self.shutting_down or self.window == null or !self.ui_initialized) return;
         const context: cursor_autohide.Context = .{
             .fullscreen = self.cache.fullscreen,
-            .hold_visible = self.visibility.pointer_over_controls or self.seekbar.dragging,
+            .hold_visible = self.visibility.pointer_over_controls or self.seekbar.dragging or self.control_bar.menuOpen(),
         };
         if (self.cursor.sync(now_ms, context)) self.applyCursorVisibility();
     }
@@ -378,6 +490,7 @@ pub const App = struct {
             root.setCanTarget(1);
             root.setCanFocus(1);
         } else {
+            self.control_bar.closeMenus();
             root.addCssClass("onda-controls-hidden");
             root.setCanTarget(0);
             root.setCanFocus(0);
@@ -407,6 +520,9 @@ pub const App = struct {
             .stop = onStopAction,
             .mute = onMuteAction,
             .fullscreen = onFullscreenAction,
+            .playlist_toggle = onPlaylistToggleAction,
+            .open_file = onOpenFileAction,
+            .track_selected = onTrackSelectedAction,
             .volume_changed = onVolumeChangedAction,
             .seek_pressed = onSeekPressedAction,
             .seek_dragged = onSeekDraggedAction,
@@ -450,6 +566,239 @@ pub const App = struct {
         self.runCommand(&.{ "cycle", "fullscreen" });
     }
 
+    fn onReservedAction(context: ?*anyopaque, action: input.ReservedAction) void {
+        const self: *App = @ptrCast(@alignCast(context orelse return));
+        if (self.shutting_down) return;
+        switch (action) {
+            .quit => self.runCommand(&.{"quit"}),
+            .open => self.openFileChooser(),
+            .preferences => {},
+        }
+    }
+
+    fn onOpenFileAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.openFileChooser();
+    }
+
+    fn openFileChooser(self: *App) void {
+        if (self.shutting_down or !self.ui_initialized or self.file_chooser != null) return;
+        const window = self.window orelse return;
+        const dialog = gtk.FileChooserNative.new(
+            i18n.tr("Open File").ptr,
+            window,
+            .open,
+            i18n.tr("Open").ptr,
+            i18n.tr("Cancel").ptr,
+        );
+        const chooser: *gtk.FileChooser = dialog.as(gtk.FileChooser);
+        chooser.setSelectMultiple(1);
+        const native: *gtk.NativeDialog = dialog.as(gtk.NativeDialog);
+        native.setModal(1);
+        native.setTransientFor(window);
+        _ = gtk.NativeDialog.signals.response.connect(native, *App, onFileChooserResponse, self, .{});
+        self.file_chooser = dialog;
+        native.show();
+    }
+
+    fn onFileChooserResponse(_: *gtk.NativeDialog, response_id: c_int, self: *App) callconv(.c) void {
+        const dialog = self.file_chooser orelse return;
+        self.file_chooser = null;
+        if (!self.shutting_down and response_id == @backingInt(gtk.ResponseType.accept)) {
+            const chooser: *gtk.FileChooser = dialog.as(gtk.FileChooser);
+            const model = chooser.getFiles();
+            self.acceptChooserFiles(model);
+            model.unref();
+        }
+        dialog.unref();
+    }
+
+    fn acceptChooserFiles(self: *App, model: *gio.ListModel) void {
+        const count = model.getNItems();
+        if (count == 0) return;
+        var files: std.ArrayList([:0]u8) = .empty;
+        defer {
+            for (files.items) |file| self.allocator.free(file);
+            files.deinit(self.allocator);
+        }
+        var index: c_uint = 0;
+        while (index < count) : (index += 1) {
+            const object = model.getObject(index) orelse continue;
+            defer object.unref();
+            const file = gobject.ext.cast(gio.File, object) orelse continue;
+            const identifier = self.fileIdentifier(file) catch continue;
+            const path = identifier orelse continue;
+            files.append(self.allocator, path) catch {
+                self.allocator.free(path);
+                continue;
+            };
+        }
+        if (files.items.len == 0) return;
+        self.acceptFiles(files.items) catch |err| {
+            std.log.err("failed to queue chooser files: {s}", .{@errorName(err)});
+            self.showToastFormatted("Open failed: {error}", @errorName(err));
+        };
+    }
+
+    fn fileIdentifier(self: *App, file: *gio.File) !?[:0]u8 {
+        if (file.getPath()) |raw_path| {
+            defer glib.free(@ptrCast(raw_path));
+            return try self.allocator.dupeSentinel(u8, std.mem.span(raw_path), 0);
+        }
+        const raw_uri = file.getUri();
+        defer glib.free(@ptrCast(raw_uri));
+        const uri = std.mem.span(raw_uri);
+        if (uri.len == 0) return null;
+        return try self.allocator.dupeSentinel(u8, uri, 0);
+    }
+
+    fn onDrop(_: *gtk.DropTarget, value: *gobject.Value, _: f64, _: f64, self: *App) callconv(.c) c_int {
+        if (self.shutting_down or !self.ui_initialized) return 0;
+        var paths: std.ArrayList([:0]u8) = .empty;
+        defer {
+            for (paths.items) |path| self.allocator.free(path);
+            paths.deinit(self.allocator);
+        }
+        self.extractDropFiles(value, &paths) catch |err| {
+            std.log.err("failed to read dropped files: {s}", .{@errorName(err)});
+            return 1;
+        };
+        if (paths.items.len == 0) return 1;
+
+        var accepted: std.ArrayList([:0]u8) = .empty;
+        defer accepted.deinit(self.allocator);
+        var rejected: usize = 0;
+        for (paths.items) |path| {
+            if (media_filter.isMediaFile(self.allocator, path)) {
+                accepted.append(self.allocator, path) catch {
+                    rejected += 1;
+                    continue;
+                };
+            } else {
+                rejected += 1;
+            }
+        }
+        if (accepted.items.len > 0) {
+            self.pending.acceptAppend(self.allocator, accepted.items, self.pendingLoader()) catch |err| {
+                std.log.err("failed to queue dropped files: {s}", .{@errorName(err)});
+                self.showToastFormatted("Open failed: {error}", @errorName(err));
+            };
+        }
+        if (rejected > 0) self.toast.show(i18n.tr("Unsupported file dropped"), monotonicMs());
+        return 1;
+    }
+
+    fn extractDropFiles(self: *App, value: *gobject.Value, out: *std.ArrayList([:0]u8)) !void {
+        const value_type = value.f_g_type;
+        if (gobject.typeIsA(value_type, gdk.FileList.getGObjectType()) != 0) {
+            if (gobject.ext.Value.get(value, ?*gdk.FileList)) |list| {
+                const raw_head = list.getFiles();
+                if (@intFromPtr(raw_head) == 0) return;
+                const head = raw_head;
+                defer glib.SList.free(head);
+                var node: ?*glib.SList = head;
+                while (node) |item| : (node = item.f_next) {
+                    const data = item.f_data orelse continue;
+                    const file: *gio.File = @ptrCast(@alignCast(data));
+                    try self.appendDropFile(file, out);
+                }
+            }
+        } else if (gobject.typeIsA(value_type, gio.File.getGObjectType()) != 0) {
+            if (gobject.ext.Value.get(value, ?*gio.File)) |file| {
+                try self.appendDropFile(file, out);
+            }
+        }
+    }
+
+    fn appendDropFile(self: *App, file: *gio.File, out: *std.ArrayList([:0]u8)) !void {
+        const identifier = try self.fileIdentifier(file);
+        const path = identifier orelse return;
+        out.append(self.allocator, path) catch |err| {
+            self.allocator.free(path);
+            return err;
+        };
+    }
+
+    fn playlistPanelHandlers(self: *App) playlist_panel.Handlers {
+        return .{
+            .context = @ptrCast(self),
+            .play_index = onPlaylistPlayIndex,
+            .close = onPlaylistClose,
+        };
+    }
+
+    fn onPlaylistToggleAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.setPlaylistVisible(!self.playlist_visible);
+    }
+
+    fn onPlaylistClose(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.setPlaylistVisible(false);
+    }
+
+    fn onPlaylistPlayIndex(context: *anyopaque, index: u32) void {
+        const self = actionApp(context) orelse return;
+        var buffer: [24]u8 = undefined;
+        const text = formatZ(&buffer, "{d}", .{index}) orelse return;
+        self.runCommand(&.{ "playlist-play-index", text });
+        self.showControlsActivity();
+    }
+
+    fn setPlaylistVisible(self: *App, visible: bool) void {
+        if (self.shutting_down or !self.ui_initialized) return;
+        if (self.playlist_visible != visible) {
+            self.playlist_visible = visible;
+            self.playlist_panel.setVisible(visible);
+            if (!visible) {
+                self.panel_hovered = false;
+                self.refreshPointerOverControls();
+            }
+        }
+        self.control_bar.setPlaylistOpen(visible);
+        if (visible) {
+            self.showControlsActivity();
+            self.syncCursor(monotonicMs());
+        }
+    }
+
+    fn syncPlaylistEntries(self: *App) void {
+        if (!self.ui_initialized) return;
+        self.playlist_panel.setEntries(&self.cache.playlist);
+    }
+
+    fn syncPlaylistPos(self: *App) void {
+        if (!self.ui_initialized) return;
+        self.playlist_panel.setPos(self.cache.playlist.pos);
+    }
+
+    fn syncPlaylistCount(self: *App) void {
+        if (!self.ui_initialized) return;
+        self.playlist_panel.setCount(self.cache.playlist.count);
+    }
+
+    fn syncTracks(self: *App) void {
+        if (!self.ui_initialized) return;
+        self.control_bar.updateTracks(&self.cache.tracks);
+    }
+
+    fn onTrackSelectedAction(context: *anyopaque, kind: tracks.Kind, id: ?i64) void {
+        const self = actionApp(context) orelse return;
+        const property: [:0]const u8 = switch (kind) {
+            .audio => "aid",
+            .sub => "sid",
+        };
+        if (id) |track_id| {
+            var buffer: [24]u8 = undefined;
+            const value = formatZ(&buffer, "{d}", .{track_id}) orelse return;
+            self.runCommand(&.{ "set", property, value });
+        } else {
+            const off: [:0]const u8 = "no";
+            self.runCommand(&.{ "set", property, off });
+        }
+        self.showControlsActivity();
+    }
+
     fn onVolumeChangedAction(context: *anyopaque, value: f64) void {
         const self = actionApp(context) orelse return;
         var buffer: [32]u8 = undefined;
@@ -490,6 +839,7 @@ pub const App = struct {
             self.player.command(&.{ "seek", target, "absolute" }) catch |err| {
                 self.seek_latched = false;
                 self.reportCommandFailure(err);
+                return;
             };
         }
     }
@@ -519,13 +869,13 @@ pub const App = struct {
         const action: [:0]const u8 = if (replace) "replace" else "append";
         self.player.command(&.{ "loadfile", file, action }) catch |err| {
             std.log.err("loadfile failed for {s}: {s}", .{ file, @errorName(err) });
-            self.showFailureFormatted(i18n.tr("Load failed"), "Load failed: {error}", @errorName(err));
+            self.showToastFormatted("Load failed: {error}", @errorName(err));
         };
     }
 
     fn reportCommandFailure(self: *App, err: player.MpvError) void {
         std.log.err("command failed: {s}", .{@errorName(err)});
-        self.showFailureFormatted(i18n.tr("Command failed"), "Command failed: {error}", @errorName(err));
+        self.showToastFormatted("Command failed: {error}", @errorName(err));
     }
 
     fn runCommand(self: *App, args: []const [:0]const u8) void {
@@ -554,8 +904,16 @@ pub const App = struct {
         if (id == mpv.MPV_EVENT_VIDEO_RECONFIG) self.applyVideoSizing();
 
         const change = events.propertyChange(event);
-        if (id == mpv.MPV_EVENT_SEEK) self.seek_restarted = false;
-        if (id == mpv.MPV_EVENT_PLAYBACK_RESTART and self.seek_latched) self.seek_restarted = true;
+        if (id == mpv.MPV_EVENT_SEEK) {
+            self.seek_restarted = false;
+        }
+        if (id == mpv.MPV_EVENT_PLAYBACK_RESTART) {
+            if (self.seek_latched) self.seek_restarted = true;
+            if (self.awaiting_playback_restart) {
+                self.awaiting_playback_restart = false;
+                self.feedback.finishLoad(self.feedbackSnapshot());
+            }
+        }
         if (id == mpv.MPV_EVENT_START_FILE or id == mpv.MPV_EVENT_END_FILE or id == mpv.MPV_EVENT_IDLE) {
             self.seek_latched = false;
             self.seek_restarted = false;
@@ -564,16 +922,28 @@ pub const App = struct {
         }
         if (self.ui_initialized) {
             if (id == mpv.MPV_EVENT_START_FILE) {
+                self.awaiting_playback_restart = true;
+                self.feedback.beginLoad(self.feedbackSnapshot());
                 self.surface.setBlank(false);
+                if (!self.context_failed) self.showLoadingStatus();
             } else if (id == mpv.MPV_EVENT_END_FILE or id == mpv.MPV_EVENT_IDLE) {
+                self.awaiting_playback_restart = false;
+                self.feedback.endFile(self.feedbackSnapshot());
                 self.surface.setBlank(true);
+                if (!self.context_failed) self.status_overlay.hidePending();
+            } else if (id == mpv.MPV_EVENT_FILE_LOADED) {
+                if (!self.context_failed) self.status_overlay.hideAll();
             }
         }
-        if (id == mpv.MPV_EVENT_FILE_LOADED and self.surface_ready) self.clearFailure();
         if (change) |prop| {
             if (self.seek_latched and self.seek_restarted and std.mem.eql(u8, prop.name, "time-pos")) {
                 self.seek_latched = false;
                 self.seek_restarted = false;
+            }
+            if (self.ui_initialized) {
+                if (self.feedback.observeProperty(prop.name, self.feedbackSnapshot())) |feedback_event| {
+                    self.showFeedback(feedback_event);
+                }
             }
         }
         if (self.seek_latched and (!self.cache.seekable or self.cache.duration == null)) {
@@ -600,6 +970,14 @@ pub const App = struct {
                 self.applyWindowMaximized(self.cache.window_maximized);
             } else if (std.mem.eql(u8, prop.name, "video-params")) {
                 self.applyVideoSizing();
+            } else if (std.mem.eql(u8, prop.name, "playlist")) {
+                self.syncPlaylistEntries();
+            } else if (std.mem.eql(u8, prop.name, "playlist-pos")) {
+                self.syncPlaylistPos();
+            } else if (std.mem.eql(u8, prop.name, "playlist-count")) {
+                self.syncPlaylistCount();
+            } else if (std.mem.eql(u8, prop.name, "track-list")) {
+                self.syncTracks();
             }
             return;
         }
@@ -607,7 +985,12 @@ pub const App = struct {
             if (@as(c_int, @intCast(end.reason)) == mpv.MPV_END_FILE_REASON_ERROR) {
                 const detail = player.errorString(end.error_code);
                 std.log.err("playback error: {s}", .{detail});
-                self.showFailureFormatted(i18n.tr("Playback failed"), "Playback failed: {error}", detail);
+                if (!self.context_failed) {
+                    self.showFailureFormatted(i18n.tr("Playback failed"), "Playback failed: {error}", detail);
+                }
+                if (self.cache.playlist.hasNextAfterId(end.playlist_entry_id)) {
+                    self.showToastFormatted("Playback failed: {error}", detail);
+                }
             }
             return;
         }
@@ -644,6 +1027,9 @@ pub const App = struct {
     fn applyFullscreen(self: *App, fullscreen: bool) void {
         const window = self.window orelse return;
         if (fullscreen) window.fullscreen() else window.unfullscreen();
+        if (self.controls_hovered or self.panel_hovered) {
+            self.setPointerSuppressed(true);
+        }
     }
 
     fn updateMinimumWindowSize(self: *App) void {
@@ -651,6 +1037,7 @@ pub const App = struct {
         const minimum = self.control_bar.minimumSize();
         self.min_window_size = minimum;
         window.as(gtk.Widget).setSizeRequest(minimum.width, minimum.height);
+        self.playlist_panel.setBottomMargin(minimum.height + 8);
     }
 
     fn applyWindowScale(self: *App) void {
@@ -713,19 +1100,89 @@ pub const App = struct {
         if (maximized) window.maximize() else window.unmaximize();
     }
 
-    fn onSurfaceContext(context: ?*anyopaque, ready: bool, detail: []const u8) void {
-        const self: *App = @ptrCast(@alignCast(context orelse return));
-        self.surface_ready = ready;
-        self.pending.release(self.allocator, self.pendingLoader());
-        if (ready) {
-            self.clearFailure();
-        } else {
-            self.showContextFailure(detail);
+    fn feedbackSnapshot(self: *const App) feedback.Snapshot {
+        return .{
+            .pause = self.cache.pause,
+            .volume = self.cache.volume,
+            .mute = self.cache.mute,
+            .speed = self.cache.speed,
+            .loading = self.cache.loading,
+            .idle_active = self.cache.idle_active,
+            .eof_reached = self.cache.eof_reached,
+            .audio_selected = self.cache.tracks.selectedId(.audio),
+            .sub_selected = self.cache.tracks.selectedId(.sub),
+        };
+    }
+
+    fn showLoadingStatus(self: *App) void {
+        if (!self.ui_initialized) return;
+        self.status_overlay.showPending(i18n.tr("Loading"), i18n.tr("Opening media…"));
+    }
+
+    fn showFeedback(self: *App, event: feedback.Event) void {
+        if (!self.ui_initialized) return;
+        const now_ms = monotonicMs();
+        var text_buffer: [256]u8 = undefined;
+        var value_buffer: [64]u8 = undefined;
+        var label_buffer: [128]u8 = undefined;
+        switch (event) {
+            .volume => |volume| {
+                const value = formatZ(&value_buffer, "{d:.0}", .{volume}) orelse return;
+                const text = i18n.format(&text_buffer, "Volume: {value}%", &.{.{ .name = "value", .value = value }}) catch return;
+                self.toast.show(text, now_ms);
+            },
+            .mute => |muted| self.toast.show(if (muted) i18n.tr("Muted") else i18n.tr("Unmuted"), now_ms),
+            .pause => |paused| self.toast.show(if (paused) i18n.tr("Paused") else i18n.tr("Playing"), now_ms),
+            .speed => |speed| {
+                const value = formatZ(&value_buffer, "{d:.2}", .{speed}) orelse return;
+                const text = i18n.format(&text_buffer, "Speed: {speed}x", &.{.{ .name = "speed", .value = value }}) catch return;
+                self.toast.show(text, now_ms);
+            },
+            .track => |track| {
+                const label = self.trackFeedbackLabel(track.kind, track.id, &label_buffer, &value_buffer);
+                const template: [:0]const u8 = switch (track.kind) {
+                    .audio => "Audio: {track}",
+                    .sub => "Subtitles: {track}",
+                };
+                const text = i18n.format(&text_buffer, template, &.{.{ .name = "track", .value = label }}) catch return;
+                self.toast.show(text, now_ms);
+            },
         }
     }
 
-    fn clearFailure(self: *App) void {
-        if (self.status_widget) |widget| widget.setVisible(0);
+    fn trackFeedbackLabel(self: *const App, kind: tracks.Kind, id: ?i64, label_buffer: []u8, value_buffer: []u8) [:0]const u8 {
+        const track_id = id orelse return i18n.tr("Off");
+        for (self.cache.tracks.slice(kind)) |*track| {
+            if (track.id == track_id) {
+                if (track.displayLabel()) |label| return label;
+                break;
+            }
+        }
+        const id_text = formatZ(value_buffer, "{d}", .{track_id}) orelse return i18n.tr("Track");
+        return i18n.format(label_buffer, "Track {id}", &.{.{ .name = "id", .value = id_text }}) catch i18n.tr("Track");
+    }
+
+    fn showToastFormatted(self: *App, template: [:0]const u8, detail: []const u8) void {
+        if (!self.ui_initialized) return;
+        var buffer: [512]u8 = undefined;
+        const text = i18n.format(&buffer, template, &.{.{ .name = "error", .value = detail }}) catch i18n.tr("The operation failed.");
+        self.toast.show(text, monotonicMs());
+    }
+
+    fn onSurfaceContext(context: ?*anyopaque, ready: bool, detail: []const u8) void {
+        const self: *App = @ptrCast(@alignCast(context orelse return));
+        self.surface_ready = ready;
+        self.context_failed = !ready;
+        self.pending.release(self.allocator, self.pendingLoader());
+        if (ready) {
+            if (self.cache.loading) {
+                self.showLoadingStatus();
+            } else {
+                self.status_overlay.hideAll();
+            }
+        } else {
+            self.showContextFailure(detail);
+        }
     }
 
     fn showContextFailure(self: *App, detail: []const u8) void {
@@ -737,33 +1194,14 @@ pub const App = struct {
     }
 
     fn showFailureFormatted(self: *App, title: [:0]const u8, template: [:0]const u8, detail: []const u8) void {
+        if (!self.ui_initialized) return;
         var buffer: [512]u8 = undefined;
         const text = i18n.format(&buffer, template, &.{.{ .name = "error", .value = detail }}) catch i18n.tr("The operation failed.");
-        self.showFailure(title, text);
+        self.status_overlay.showFailure(title, text);
     }
 
     fn showFailure(self: *App, title: [:0]const u8, detail: [:0]const u8) void {
-        const overlay = self.overlay orelse return;
-        if (self.status_detail) |label| {
-            if (self.status_title) |title_label| title_label.setText(title.ptr);
-            label.setText(detail.ptr);
-            if (self.status_widget) |widget| widget.setVisible(1);
-            return;
-        }
-
-        const title_label = pearl.widgets.label(title.ptr, "pearl-card-title");
-        const detail_label = pearl.widgets.label(detail.ptr, "pearl-secondary");
-        const status = pearl.widgets.status(.failure, title_label, detail_label);
-        const status_widget = status.as(gtk.Widget);
-        status_widget.setHalign(.center);
-        status_widget.setValign(.center);
-        status_widget.setMarginStart(16);
-        status_widget.setMarginEnd(16);
-        status_widget.setMarginTop(16);
-        status_widget.setMarginBottom(16);
-        overlay.addOverlay(status_widget);
-        self.status_widget = status_widget;
-        self.status_title = title_label;
-        self.status_detail = detail_label;
+        if (!self.ui_initialized) return;
+        self.status_overlay.showFailure(title, detail);
     }
 };

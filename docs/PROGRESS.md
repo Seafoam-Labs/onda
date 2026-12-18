@@ -5,6 +5,329 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Seek toast removal, December 18, 2026
+
+- Amended specification §5.7 and §9.4 (recorded in `docs/REVIEW.md`) to remove
+  seek feedback toasts. The seekbar and elapsed/remaining time labels already
+  display position; seek toasts were redundant. Volume/mute/pause/speed/track
+  and error feedback remain.
+- `src/app.zig`: removed `external_seek_pending`, seekbar-release
+  `showSeekFeedback()` calls, external-seek `PLAYBACK_RESTART` toast, and the
+  `Seek: {time}` helper. Kept seekbar latch/restart handling for stale
+  `time-pos` suppression.
+- No live GUI verification was performed for this change; static and unit
+  checks passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **67/67**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `git diff --check`: clean.
+
+## Phase 4 code review fixes, December 18, 2026
+
+- `src/controller/feedback.zig`: added `Snapshot.eof_reached` and
+  `Feedback.endFile()`, and suppressed track feedback while loading, idle, at
+  EOF, or after end-of-file. Prevents mpv clearing `track-list` on normal
+  EOF/stop from producing a spurious `Audio: Off`/`Subtitles: Off` toast;
+  intentional track-off changes during playback still report. Added tests for
+  EOF/end-of-file suppression and intentional track-off feedback.
+- `src/controller/media_filter.zig`: accepted the known GIO MIME types for
+  listed extensions `rm`, `rmvb`, `asf`, and `xspf`
+  (`application/vnd.rn-realmedia`, `application/vnd.rn-realmedia-vbr`,
+  `application/vnd.ms-asf`, `application/xspf+xml`) and added assertions for
+  them.
+- `src/ui/targetable.zig`: added a small `Patch` helper that records and
+  restores prior `can_target` values instead of assuming every descendant was
+  originally targetable.
+- `src/ui/control_bar.zig`, `src/ui/playlist_panel.zig`, `src/app.zig`:
+  switched control-bar pointer suppression to `targetable.Patch` (recording
+  prior `can_target` values); extended fullscreen layout-change suppression and
+  the overlay click guard to the visible playlist panel when the pointer is over
+  it, and restore both on real pointer motion. `ControlBar` initialization now
+  receives the app allocator for patch tracking; the playlist panel suppresses
+  its root targetability while keeping visibility state authoritative.
+- No live GUI verification was performed for these follow-up changes; static
+  and unit checks passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **67/67**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `git diff --check`: clean.
+
+## Fullscreen control-bar pointer stability fix, December 18, 2026
+
+- Maintainer reported that toggling fullscreen while the pointer was over the
+  control bar could let the stationary pointer drift onto the adjacent Open
+  button after the window expanded, selecting/opening the file picker on a
+  second quick press. A captured screenshot showed the pointer still over the
+  fullscreen icon while Open had the hover highlight.
+- Root cause: GTK's synthetic post-layout motion event uses the widget-local
+  pointer coordinates cached before the window resized, so after the fullscreen
+  layout change pointer focus lands on the control that moved under those stale
+  coordinates (Open). A subsequent press is dispatched to that stale focus
+  target rather than re-picked from the new press coordinates.
+- `src/ui/control_bar.zig`: added `setPointerSuppressed()`, which keeps the bar
+  itself targetable while making all controls except the fullscreen button
+  non-targetable, preventing hover/click drift onto neighboring controls.
+  Added `fullscreenContains()` to hit-test the fullscreen button's current
+  allocation.
+- `src/app.zig`: applies suppression on fullscreen layout changes when the
+  pointer is over the controls. An overlay motion controller ignores GTK's
+  synthetic motion event (`GDK_CURRENT_TIME`/timestamp 0) and clears
+  suppression only on real pointer motion. A capture-phase click gesture on the
+  overlay swallows clicks while suppressed and redirects a click whose press
+  and release both land on the fullscreen button's current bounds, so an
+  immediate same-spot click still toggles fullscreen back.
+- `build.zig`: exposed the existing `graphene1` module to the app root for
+  `GtkWidget.computeBounds` hit-testing.
+- Maintainer confirmed live that entering fullscreen from the icon and
+  immediately clicking the same spot again works as intended, including normal
+  pointer-motion re-arming.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **64/64**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `git diff --check`: clean.
+
+## Phase 4 batch 5: Acceptance wrap-up and verification, December 18, 2026
+
+- Live maintainer confirmations recorded across Phase 4:
+  - Playlist panel list/next/prev/highlight behavior works.
+  - Playlist panel slide animation works and CSS animations are smooth during
+    playback after the render main-loop fix.
+  - Toast timing and EOF behavior work as intended.
+  - Batch 4 open chooser, drag-and-drop, reserved-key handling, and
+    playback-undisturbed non-media drop rejection work.
+  - Light/dark fallback remains confirmed from Phase 3.
+- Added final edge-case tests: dropped audio-only files before render readiness
+  load append-only (no replace), and directory paths are rejected by the media
+  pre-check (`/tmp`).
+- Probe 11 remains `In progress` pending explicit runtime small-window/fullscreen
+  layout metrics with the expanded control bar (playlist, audio, subtitle, open
+  buttons); the measured control-bar minimum still drives window minimum size
+  and the playlist panel bottom inset.
+- No specification changes were required for Phase 4.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **64/64**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Full `overlay_style.zig` stylesheet parsed with headless GTK `CssProvider`:
+  zero errors.
+- `git diff --check`: clean.
+
+## Phase 4 batch 4: Open chooser, drag-and-drop, and reserved keys, December 18, 2026
+
+- `src/ui/input.zig`: added a `ReservedHandler` callback so reserved GUI keys
+  dispatch to the app instead of handling quit inside `Input`; `Ctrl+O` opens
+  the chooser, `Ctrl+Q` quits through mpv, and `Ctrl+,` remains consumed for
+  Phase 5. All non-reserved keys continue forwarding to mpv, with only
+  `Tab`/`Shift+Tab` deferred to GTK focus traversal.
+- `src/ui/control_bar.zig`: added the localized open button
+  (`document-open-symbolic`) and `open_file` handler.
+- `src/app.zig`: added `GtkFileChooserNative` opening (modal/transient,
+  multiple selection; first selected replace, rest append; local paths or
+  non-local URIs via `GFile`) with response/teardown cleanup. Added a
+  `GtkDropTarget` accepting `GFile` and `GdkFileList` drops; dropped files are
+  append-only through the pending queue, pre-checked before any mpv command,
+  and rejected non-media files are reported by toast without disturbing
+  playback. Reserved actions, open-button action, and chooser file gathering
+  are wired.
+- `src/bootstrap/pending.zig`: queue entries now carry replace/append intent;
+  `accept` preserves CLI/chooser replace semantics while `acceptAppend` queues
+  or loads drops as append-only, including before render readiness. Added tests
+  for queued/direct drops and CLI replace ordering.
+- `src/controller/media_filter.zig`: GIO content-type + extension fallback
+  pre-check with local-directory rejection and unit tests for media,
+  playlists, URLs, and non-media files.
+- No live GUI interaction was performed; native chooser behavior, drag-and-drop
+  from the desktop, reserved-key behavior, and playback-undisturbed rejection
+  remain for live verification.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **63/63**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Full `overlay_style.zig` stylesheet parsed with headless GTK `CssProvider`:
+  zero errors.
+- `git diff --check`: clean.
+
+## Phase 4 batch 3: Loading/error states and feedback toasts, December 18, 2026
+
+- Added `src/ui/status_overlay.zig`: prebuilt Pearl `status(.pending)` and
+  `status(.failure)` overlays, non-targetable and excluded from window
+  measurement, with pending/failure/hidden state transitions.
+- Added `src/ui/toast.zig`: minimal Pearl-styled transient overlay (libpearl
+  0.1.1 has no toast widget) with a 2 s tick-driven lifetime, localized text,
+  non-interactive presentation, and shutdown safety.
+- Added `src/controller/feedback.zig`: pure feedback reducer for volume, mute,
+  pause, speed, and audio/subtitle track changes, with baseline resets around
+  file loads, suppression of load/idle pause and track transitions, and tests.
+- Wired `src/app.zig`: `START_FILE` shows the static pending status; successful
+  `FILE_LOADED` clears status; `END_FILE`/`IDLE` clear pending state and blank
+  the surface; `END_FILE` error shows localized `status(.failure)` with
+  `mpv_error_string`; context-creation failure preserves the video-output
+  failure status. Failed playlist items report failure through a toast when
+  another playlist entry follows, relying on mpv’s upstream auto-advance.
+  Command/load rejection logs and reports through toasts. EOF remains driven by
+  `eof-reached`/`idle-active` with no `keep-open` override.
+- Added feedback toasts for pause/mute/volume/speed/track changes, seekbar seek
+  releases, and external mpv seeks (`MPV_EVENT_SEEK` → `PLAYBACK_RESTART`).
+  Volume/mute/pause/speed/track messages come from cache changes; seek messages
+  use the seek target/updated time. All strings route through
+  `i18n.tr`/`i18n.format`.
+- Extended `src/controller/playlist.zig` with `hasNextAfterId` (with active-index
+  fallback) and test coverage, and added toast styling to
+  `src/ui/overlay_style.zig`.
+- Maintainer confirmed live that toast timing and EOF behavior work as
+  intended. Pending/failure visuals (including light/dark readability) and
+  failed-playlist auto-advance reporting remain for live verification.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **60/60**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Full `overlay_style.zig` stylesheet parsed with headless GTK `CssProvider`:
+  zero errors.
+- `git diff --check`: clean.
+
+## Playback render main-loop fix, December 18, 2026
+
+- `src/ui/surface.zig`: pass `MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME = 0` to
+  `mpv_render_context_render()` from `GtkGLArea::render`. With mpv's default
+  (blocking enabled) and `--video-timing-offset=0.05`, each video frame could
+  block the GTK main thread until the frame's target display time, stalling
+  GTK frame-clock work such as CSS transitions while video played. Disabling
+  the blocking wait keeps video rendering on the GTK render signal without
+  sleeping the main loop; the option override set (§5.1) is unchanged.
+- Maintainer confirmed live that CSS animations are smooth while video is
+  playing with this fix. A/V sync remains for the maintainer to verify in normal
+  playback.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **55/55**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `git diff --check`: clean.
+
+## Phase 4 batch 2: Audio and subtitle track menus, December 18, 2026
+
+- Added `src/controller/tracks.zig`: owns audio and subtitle track mirrors parsed
+  from mpv's `track-list` NODE (`id`, `title`, `lang`, `codec`, `selected`,
+  `external`, `forced`, `default`), ignoring video tracks per the Phase 4
+  audio+subtitle scope. Labels prefer title, then language, then codec, with
+  `selectedId(kind)` and ownership/clear paths covered by unit tests.
+- Extended `State` (`src/controller/state.zig`) with the `track-list` (NODE)
+  observer, startup seeding, and NONE/invalid clearing; tests build a mixed
+  video/audio/subtitle node tree and verify parsing and selected-track lookup.
+- Added `src/ui/track_menu.zig`: reusable popover menu for a track kind with an
+  icon button, Pearl `menuItem` rows, selected check glyph, localized
+  `No audio` / `No subtitles` / `Track {id}` fallbacks, and click dispatch by
+  track ID. Popovers attach to their button, appear above the control bar
+  without an unstyled arrow, autohide, and are closed on shutdown/control hide.
+- Wired audio and subtitle buttons into `ControlBar` (`src/ui/control_bar.zig`,
+  `pearl-audio-headphones-symbolic` / `media-view-subtitles-symbolic`,
+  `Audio track` / `Subtitles` tooltips); buttons are insensitive when the
+  current file has no tracks of that kind, and menus refresh on every
+  `track-list` update. App (`src/app.zig`) issues standard
+  `set aid <id>` / `set sid <id>` commands, including `aid no` / `sid no` for
+  the off choice, reports rejected commands through the existing failure path,
+  and holds the control bar/cursor visible while a menu is open.
+- Added check-icon color styling in `src/ui/overlay_style.zig`. All new strings
+  go through `i18n.tr`/`i18n.format`. No live GUI interaction was performed;
+  popover styling/position, track switching with a multi-track file, and
+  light/dark readability remain for live verification.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **55/55**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Full `overlay_style.zig` stylesheet parsed with headless GTK `CssProvider`:
+  zero errors.
+- `git diff --check`: clean.
+
+## Phase 4 playlist panel slide animation, December 18, 2026
+
+- `src/ui/playlist_panel.zig`: the panel stays mapped like the control bar and
+  toggles the `.onda-playlist-hidden` class instead of `GtkWidget:visible`,
+  with `can-target`/`can-focus` disabled while hidden. This allows GTK CSS
+  transitions to run on open/close and keeps the panel's keyboard/pointer
+  targetability in sync with visibility.
+- `src/app.zig`: marked the panel as not measured by the overlay
+  (`gtk_overlay_set_measure_overlay(panel, 0)`) so the mapped-offscreen panel
+  does not raise the window's minimum layout size.
+- `src/ui/overlay_style.zig`: added matching directional slide transitions for
+  the right-side panel. Visible state eases in from `translateX(360px)` to 0
+  over `250ms cubic-bezier(0.25, 1, 0.5, 1)` with opacity `200ms ease`; the
+  hidden class slides out over `200ms cubic-bezier(0.4, 0, 1, 1)` with
+  opacity `160ms ease-in`. Light/dark shadow rules remain on the panel.
+- No live GUI interaction was performed here; the animation remains for the
+  maintainer to verify visually.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **51/51**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Full `overlay_style.zig` stylesheet parsed with headless GTK `CssProvider`:
+  zero errors.
+- `git diff --check`: clean.
+
+## Phase 4 batch 1: Playlist mirror and side panel, December 18, 2026
+
+- Added `src/controller/playlist.zig`: owns the mirrored playlist entries
+  parsed from mpv's `playlist` NODE (`filename`, optional `title`, `id`,
+  `current`, `playing`), current position, and count. Display labels prefer a
+  non-empty title and otherwise use the local filename basename (URLs stay
+  intact). `Mirror.activeIndex` validates the current position against the
+  entries; replacement/clear ownership and display fallback are unit-tested.
+- Extended `State` (`src/controller/state.zig`) with observers and reducers for
+  `playlist` (NODE), `playlist-pos` (INT64), and `playlist-count` (INT64)
+  (§5.3), including startup seeding and NONE clearing; tests cover parsing the
+  playlist node and caching position/count.
+- Added `src/ui/playlist_panel.zig`: right-side overlay panel using a Pearl
+  card, localized title with count and close button, empty state, and a
+  `Gio.ListStore` of `Gtk.StringObject` items with its own
+  `GtkSignalListItemFactory` (index + title rows using Pearl row styling, not
+  `libpearl.listBind`). A `GtkSingleSelection` supplies the current-item
+  highlight from `playlist-pos`; row activation issues
+  `playlist-play-index <n>`; the current row scrolls into view when the panel
+  opens; callbacks are shutdown-guarded.
+- Wired the panel into `App` (`src/app.zig`) with playlist property-change
+  updates, control-bar playlist toggle (`src/ui/control_bar.zig`,
+  `view-list-symbolic` with active/tooltip sync), pointer hover/cursor
+  exemption for the panel region, and a bottom margin above the control bar.
+  Next/previous transport commands and mpv-owned playlist replace/append
+  semantics remain unchanged.
+- Added panel styling to `src/ui/overlay_style.zig` matching the control-bar
+  translucent container, border, and light/dark shadow, plus list-index and
+  selected-row text contrast. GTK CSS rejects `2ch`, so the index column uses
+  `min-width: 24px`.
+- All new strings go through `i18n.tr`/`i18n.format`. No live GUI interaction
+  was performed (desktop interaction avoided); visual layout, click-to-play,
+  highlight updates, light/dark readability, and small-window fit remain for
+  live verification.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **51/51**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Full `overlay_style.zig` stylesheet parsed with headless GTK `CssProvider`:
+  zero errors.
+- `git diff --check`: clean.
+
 ## Phase 3 code review fixes, December 18, 2026
 
 - `src/app.zig`: `applyVideoSizing` now clears `applied_video_width`/

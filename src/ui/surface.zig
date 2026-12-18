@@ -204,9 +204,15 @@ pub const Surface = struct {
             .internal_format = GL_RGBA8,
         };
         var flip_y: c_int = 1;
+        // Rendering happens on the GTK main thread inside GtkGLArea::render.
+        // mpv's default target-time wait blocks this thread until the next
+        // display time (up to --video-timing-offset, 50 ms by default), which
+        // stalls GTK frame-clock work such as CSS transitions during playback.
+        var block_for_target_time: c_int = 0;
         var params = [_]mpv.mpv_render_param{
             renderParam(mpv.MPV_RENDER_PARAM_OPENGL_FBO, @ptrCast(&frame)),
             renderParam(mpv.MPV_RENDER_PARAM_FLIP_Y, @ptrCast(&flip_y)),
+            renderParam(mpv.MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, @ptrCast(&block_for_target_time)),
             .{ .type = 0, .data = null },
         };
         const code = mpv.mpv_render_context_render(rc, &params);

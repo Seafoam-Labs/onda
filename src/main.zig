@@ -62,9 +62,13 @@ test {
     _ = @import("bootstrap/pending.zig");
     _ = @import("controller/appearance.zig");
     _ = @import("controller/cursor_autohide.zig");
+    _ = @import("controller/feedback.zig");
+    _ = @import("controller/media_filter.zig");
     _ = @import("controller/overlay_visibility.zig");
+    _ = @import("controller/playlist.zig");
     _ = @import("controller/seekbar.zig");
     _ = @import("controller/state.zig");
+    _ = @import("controller/tracks.zig");
     _ = @import("controller/window_bridge.zig");
     _ = @import("controller/window_sizing.zig");
     _ = @import("player/events.zig");
@@ -73,5 +77,10 @@ test {
     _ = @import("ui/control_bar.zig");
     _ = @import("ui/input.zig");
     _ = @import("ui/overlay_style.zig");
+    _ = @import("ui/playlist_panel.zig");
+    _ = @import("ui/status_overlay.zig");
     _ = @import("ui/surface.zig");
+    _ = @import("ui/targetable.zig");
+    _ = @import("ui/toast.zig");
+    _ = @import("ui/track_menu.zig");
 }
