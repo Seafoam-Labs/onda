@@ -5,7 +5,7 @@ flowchart TB
             IN["Input handling<br/>mpv owns bindings + mouse; keyboard forwarded<br/>regardless of control focus except Tab;<br/>reserved GUI keys Ctrl+O / Ctrl+Q / Ctrl+,"]
             UI["Interface modules<br/>controls (custom GtkScale seekbar + fullscreen button),<br/>playlist (custom model/factory), track menus,<br/>dialogs, settings, error/loading, input forwarding"]
             L["libpearl<br/>styles + tokens; no overlay tokens in 0.1.1;<br/>fallback: onda-local CSS (provider priority >601)"]
-            C["Controller<br/>read-only state cache; playlist mirror;<br/>seekbar latch; feedback toasts;<br/>property bridges"]
+            C["Controller<br/>read-only state cache; playlist mirror;<br/>seekbar latch; feedback toasts; theming observer;<br/>property bridges"]
             MP["MPRIS (Phase 5)<br/>GDBus via GIO, org.mpris.MediaPlayer2.onda"]
             P["Player<br/>libmpv wrapper: options, sync commands,<br/>property observers, bounded event drain"]
             S["Surface<br/>GtkGLArea; render ctx lifecycle;<br/>GTK's own FBO (queried), flip_y, physical pixels;<br/>GL+GLES allowed, auto-render off"]

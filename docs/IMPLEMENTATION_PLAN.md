@@ -624,16 +624,23 @@ The binding stays mpv's; the window action is onda's projection.
 - Failed playlist item → mpv auto-advances (upstream); onda reports the failure
   (toast/status) without inventing retry logic.
 
-### 9.5 Appearance (dark/light)
+### 9.5 Appearance (dark/light and custom Pearl palette)
 
 - libpearl `Style` (facade): `Style.init(display) Style` (by value),
   `Style.apply(widget)`, `Style.setPalette(scope, palette)`, `Style.refresh()`,
   `Style.deinit()`. Default scope `"pearl-dark"`, palette `theme.dark`.
-- Switch via `Style.setPalette("pearl-light", theme.light)` / dark.
-- `appearance.Snapshot` (read-only) carries `variant: selection.Variant{dark,light}`,
-  `palette`, `style_tokens`, `revision`. libpearl 0.1.1 exports the `Snapshot`
-  type but no committed-appearance accessor in the facade; use the fallback:
-  libpearl default dark via `Style`, or GTK prefer-dark. Phase 3.
+- Switch via `Style.setPalette("pearl-light", theme.light)` / dark. Custom
+  palettes use scope `"pearl-custom"` with the 13-role `theme.Palette` values.
+- Phase 5 live theming follows Pearl's published committed palette at
+  `$XDG_RUNTIME_DIR/pearl/appearance.json` (version 1, 13-role palette) with a
+  `GFileMonitor` for changes, and the XDG portal
+  `org.freedesktop.portal.Settings` interface (`org.freedesktop.appearance`
+  `color-scheme` and `reduced-motion`, plus its `SettingChanged` signal).
+  Reduced motion adds the `pearl-reduced-motion` class to the window.
+- Fallback when the published palette or portal is unavailable or invalid:
+  GTK `gtk-application-prefer-dark-theme` selects the stock Pearl
+  `pearl-dark`/`pearl-light` palette. No shell settings-socket identity client
+  is required.
 
 ### 9.6 Window sizing & fullscreen
 
@@ -801,8 +808,10 @@ keys + forwarding, loading/error states, open via chooser
 ### Phase 5 — beyond MVP (chosen after review)
 MPRIS (D-Bus via GIO/GDBus through the pinned zig-gobject bindings; no new thread
 zone violating Rule 1), preferences + settings storage (`$XDG_CONFIG_HOME/onda/preferences.json`
-and `last-good.json`), playlist reorder/remove, extra mpv options
-(format/validation/init-vs-runtime; rejected option reported, onda still starts).
+and `last-good.json`), theming support (published Pearl palette + portal
+appearance with GTK prefer-dark fallback), playlist reorder/remove, extra mpv
+options (format/validation/init-vs-runtime; rejected option reported, onda still
+starts).
 - MPRIS bus name `org.mpris.MediaPlayer2.onda` (single-instance GApplication; no
   instance suffix); remote control + track/state visible to other apps.
 - Preferences survive restart; invalid value refused/corrected.

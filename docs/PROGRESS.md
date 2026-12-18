@@ -5,6 +5,32 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 5 batch 2: Live theming support, December 18, 2026
+
+- Extended `src/controller/appearance.zig`: validates and parses Pearl’s
+  published appearance JSON (`version` 1, full 13-role palette, strict schema,
+  hex/contrast validation), maps portal `org.freedesktop.appearance`
+  color-scheme/reduced-motion values, and compares palettes.
+- Added `src/controller/theme_observer.zig`: on the GLib main context, reads and
+  monitors `$XDG_RUNTIME_DIR/pearl/appearance.json` (directory monitor with file
+  monitor fallback, `watch_moves`) and subscribes to portal `SettingChanged`
+  through GIO/GDBus; reads initial portal color-scheme and reduced-motion values
+  with a bounded timeout and falls back when unavailable.
+- `src/app.zig`: initializes the observer before initial appearance application,
+  applies custom palettes with `pearl-custom` scope (stock dark/light fallback),
+  toggles `pearl-reduced-motion` live, and tears the observer down on shutdown.
+- Updated spec §9.5/§12, `docs/REVIEW.md`, `docs/ONDA.mmd`, and
+  `docs/PROBES.md` probe 5 note.
+- No live GUI verification was performed for this batch; static and unit checks
+  passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **74/74**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `git diff --check`: clean.
+
 ## Phase 5 batch 1: Probes, preferences storage, and extra mpv options, December 18, 2026
 
 - Resolved probes 9 and 10 with evidence in `docs/PROBES.md`, recorded the

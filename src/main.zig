@@ -69,6 +69,7 @@ test {
     _ = @import("controller/preferences.zig");
     _ = @import("controller/seekbar.zig");
     _ = @import("controller/state.zig");
+    _ = @import("controller/theme_observer.zig");
     _ = @import("controller/tracks.zig");
     _ = @import("controller/window_bridge.zig");
     _ = @import("controller/window_sizing.zig");

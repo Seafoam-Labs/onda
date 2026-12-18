@@ -3,6 +3,18 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Phase 5 theming support amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: complete the deferred §9.5 appearance work by following Pearl's
+  published committed palette (`$XDG_RUNTIME_DIR/pearl/appearance.json`) and
+  portal `org.freedesktop.appearance` (`color-scheme`, `reduced-motion`) live,
+  applying custom palettes with the `pearl-custom` scope and
+  `pearl-reduced-motion`; GTK `prefer-dark` remains the fallback when either
+  source is unavailable or invalid. No settings-socket identity client is added.
+- Sections updated: §9.5, §12 Phase 5
+- Diagram: Controller node includes the theming observer
+
 ## Phase 5 preferences entry-point amendment — accepted December 18, 2026
 
 - Reviewer: project maintainer

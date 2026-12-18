@@ -20,6 +20,7 @@ const overlay_visibility = @import("controller/overlay_visibility.zig");
 const preferences = @import("controller/preferences.zig");
 const state = @import("controller/state.zig");
 const seekbar = @import("controller/seekbar.zig");
+const theme_observer = @import("controller/theme_observer.zig");
 const tracks = @import("controller/tracks.zig");
 const window_bridge = @import("controller/window_bridge.zig");
 const window_sizing = @import("controller/window_sizing.zig");
@@ -42,6 +43,10 @@ pub const App = struct {
     gtk_settings: ?*gtk.Settings = null,
     prefer_dark_handler: c_ulong = 0,
     appearance: appearance.Variant = .dark,
+    appearance_palette: ?appearance.Palette = null,
+    appearance_reduced_motion: bool = false,
+    appearance_applied: bool = false,
+    theme_observer: theme_observer.ThemeObserver = .{},
     player: player.Player = undefined,
     surface: surface.Surface = undefined,
     input: input.Input = undefined,
@@ -137,6 +142,7 @@ pub const App = struct {
         };
         errdefer {
             self.cache.deinit(self.allocator);
+            self.theme_observer.deinit();
             self.clearOptionIssues();
             self.preferences.deinit(self.allocator);
             if (self.preferences_paths) |*prefs_paths| prefs_paths.deinit(self.allocator);
@@ -159,6 +165,7 @@ pub const App = struct {
             self,
             .{},
         );
+        self.theme_observer.init(self.allocator, .{ .context = @ptrCast(self), .changed = onThemeChanged });
         self.syncAppearance();
         _ = gio.Application.signals.activate.connect(self.gtk_app.as(gio.Application), *App, onActivate, self, .{});
         _ = gio.Application.signals.command_line.connect(self.gtk_app.as(gio.Application), *App, onCommandLine, self, .{});
@@ -213,6 +220,7 @@ pub const App = struct {
     fn beginTeardown(self: *App) void {
         if (self.shutting_down) return;
         self.shutting_down = true;
+        self.theme_observer.deinit();
         if (self.seek_tick_source != 0) {
             _ = glib.Source.remove(self.seek_tick_source);
             self.seek_tick_source = 0;
@@ -256,25 +264,56 @@ pub const App = struct {
 
     fn syncAppearance(self: *App) void {
         const settings = self.gtk_settings orelse return;
-        const variant = appearance.fromPreferDark(preferDark(settings));
-        if (variant == self.appearance) return;
-        self.applyAppearance(variant);
+        const gtk_variant = appearance.fromPreferDark(preferDark(settings));
+        const variant = self.theme_observer.variant(gtk_variant);
+        const palette = self.theme_observer.publishedPalette();
+        const reduced = self.theme_observer.reducedMotion();
+        if (self.appearance_applied and
+            variant == self.appearance and
+            reduced == self.appearance_reduced_motion and
+            appearance.paletteEql(self.appearance_palette, palette))
+        {
+            return;
+        }
+        self.applyAppearance(variant, palette, reduced);
     }
 
-    fn applyAppearance(self: *App, variant: appearance.Variant) void {
-        const scope = appearance.scope(variant);
-        const palette: pearl.theme.Palette = switch (variant) {
+    fn applyAppearance(
+        self: *App,
+        variant: appearance.Variant,
+        palette: ?appearance.Palette,
+        reduced_motion: bool,
+    ) void {
+        self.appearance_palette = palette;
+        const scope: [:0]const u8 = if (self.appearance_palette != null) "pearl-custom" else appearance.scope(variant);
+        const pearl_palette: pearl.theme.Palette = if (self.appearance_palette) |*stored|
+            stored.toPearl()
+        else switch (variant) {
             .dark => pearl.theme.dark,
             .light => pearl.theme.light,
         };
-        self.style.setPalette(scope, palette);
+        self.style.setPalette(scope, pearl_palette);
         if (self.window) |window| {
             const widget = window.as(gtk.Widget);
             widget.removeCssClass("pearl-dark");
             widget.removeCssClass("pearl-light");
+            widget.removeCssClass("pearl-custom");
+            if (reduced_motion) {
+                widget.addCssClass("pearl-reduced-motion");
+            } else {
+                widget.removeCssClass("pearl-reduced-motion");
+            }
             self.style.apply(widget);
         }
         self.appearance = variant;
+        self.appearance_reduced_motion = reduced_motion;
+        self.appearance_applied = true;
+    }
+
+    fn onThemeChanged(context: *anyopaque) void {
+        const self: *App = @ptrCast(@alignCast(context));
+        if (self.shutting_down) return;
+        self.syncAppearance();
     }
 
     fn onSettingsNotify(_: *gobject.Object, pspec: *gobject.ParamSpec, self: *App) callconv(.c) void {
@@ -332,6 +371,7 @@ pub const App = struct {
         window.setTitle("onda");
         window.setDefaultSize(800, 450);
         self.style.apply(window.as(gtk.Widget));
+        if (self.appearance_reduced_motion) window.as(gtk.Widget).addCssClass("pearl-reduced-motion");
         _ = gtk.Widget.signals.destroy.connect(window.as(gtk.Widget), *App, onWindowDestroy, self, .{});
         _ = gtk.Window.signals.close_request.connect(window, *App, onCloseRequest, self, .{});
 
