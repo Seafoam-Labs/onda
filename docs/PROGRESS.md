@@ -5,6 +5,43 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 4 batch 4: Open chooser, drag-and-drop, and reserved keys, December 18, 2026
+
+- `src/ui/input.zig`: added a `ReservedHandler` callback so reserved GUI keys
+  dispatch to the app instead of handling quit inside `Input`; `Ctrl+O` opens
+  the chooser, `Ctrl+Q` quits through mpv, and `Ctrl+,` remains consumed for
+  Phase 5. All non-reserved keys continue forwarding to mpv, with only
+  `Tab`/`Shift+Tab` deferred to GTK focus traversal.
+- `src/ui/control_bar.zig`: added the localized open button
+  (`document-open-symbolic`) and `open_file` handler.
+- `src/app.zig`: added `GtkFileChooserNative` opening (modal/transient,
+  multiple selection; first selected replace, rest append; local paths or
+  non-local URIs via `GFile`) with response/teardown cleanup. Added a
+  `GtkDropTarget` accepting `GFile` and `GdkFileList` drops; dropped files are
+  append-only through the pending queue, pre-checked before any mpv command,
+  and rejected non-media files are reported by toast without disturbing
+  playback. Reserved actions, open-button action, and chooser file gathering
+  are wired.
+- `src/bootstrap/pending.zig`: queue entries now carry replace/append intent;
+  `accept` preserves CLI/chooser replace semantics while `acceptAppend` queues
+  or loads drops as append-only, including before render readiness. Added tests
+  for queued/direct drops and CLI replace ordering.
+- `src/controller/media_filter.zig`: GIO content-type + extension fallback
+  pre-check with local-directory rejection and unit tests for media,
+  playlists, URLs, and non-media files.
+- No live GUI interaction was performed; native chooser behavior, drag-and-drop
+  from the desktop, reserved-key behavior, and playback-undisturbed rejection
+  remain for live verification.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **63/63**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Full `overlay_style.zig` stylesheet parsed with headless GTK `CssProvider`:
+  zero errors.
+- `git diff --check`: clean.
+
 ## Phase 4 batch 3: Loading/error states and feedback toasts, December 18, 2026
 
 - Added `src/ui/status_overlay.zig`: prebuilt Pearl `status(.pending)` and

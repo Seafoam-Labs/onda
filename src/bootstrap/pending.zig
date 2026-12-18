@@ -41,28 +41,43 @@ pub fn isAudioOnly(allocator: std.mem.Allocator, file: [:0]const u8) bool {
     return true;
 }
 
+const Entry = struct {
+    name: [:0]u8,
+    replace: bool,
+};
+
 pub const Pending = struct {
-    files: std.ArrayList([:0]u8) = .empty,
+    files: std.ArrayList(Entry) = .empty,
     context_ready: bool = false,
     exempt_loaded: bool = false,
 
     pub fn deinit(self: *Pending, allocator: std.mem.Allocator) void {
-        for (self.files.items) |file| allocator.free(file);
+        for (self.files.items) |entry| allocator.free(entry.name);
         self.files.deinit(allocator);
     }
 
     pub fn accept(self: *Pending, allocator: std.mem.Allocator, files: []const [:0]const u8, loader: Loader) !void {
+        try self.acceptBatch(allocator, files, loader, true);
+    }
+
+    pub fn acceptAppend(self: *Pending, allocator: std.mem.Allocator, files: []const [:0]const u8, loader: Loader) !void {
+        try self.acceptBatch(allocator, files, loader, false);
+    }
+
+    fn acceptBatch(self: *Pending, allocator: std.mem.Allocator, files: []const [:0]const u8, loader: Loader, replace_allowed: bool) !void {
         var first = true;
         for (files) |file| {
+            const wants_replace = replace_allowed and first;
+            first = false;
             if (self.context_ready) {
-                loader.callback(loader.context, file, first);
-                first = false;
+                loader.callback(loader.context, file, wants_replace);
             } else if (self.files.items.len == 0 and isAudioOnly(allocator, file)) {
-                loader.callback(loader.context, file, !self.exempt_loaded);
-                self.exempt_loaded = true;
+                const replace = wants_replace and !self.exempt_loaded;
+                loader.callback(loader.context, file, replace);
+                if (replace) self.exempt_loaded = true;
             } else {
                 const copy = try allocator.dupeSentinel(u8, file, 0);
-                self.files.append(allocator, copy) catch |err| {
+                self.files.append(allocator, .{ .name = copy, .replace = wants_replace }) catch |err| {
                     allocator.free(copy);
                     return err;
                 };
@@ -73,11 +88,10 @@ pub const Pending = struct {
     pub fn release(self: *Pending, allocator: std.mem.Allocator, loader: Loader) void {
         if (self.context_ready) return;
         self.context_ready = true;
-        var replace = !self.exempt_loaded;
-        for (self.files.items) |file| {
-            loader.callback(loader.context, file, replace);
-            allocator.free(file);
-            replace = false;
+        for (self.files.items) |entry| {
+            const replace = entry.replace and !self.exempt_loaded;
+            loader.callback(loader.context, entry.name, replace);
+            allocator.free(entry.name);
         }
         self.files.clearRetainingCapacity();
         self.exempt_loaded = false;
@@ -166,6 +180,46 @@ test "pending queue preserves FIFO when video precedes audio-only" {
     try log.expect(0, "movie.mp4", true);
     try log.expect(1, "song.mp3", false);
     try log.expect(2, "clip.mkv", false);
+}
+
+test "pending queue appends drops without replacing" {
+    const allocator = std.testing.allocator;
+    var queue: Pending = .{};
+    defer queue.deinit(allocator);
+    var log: Recording = .{};
+    const loader = log.loader();
+
+    const drops = [_][:0]const u8{ "movie.mp4", "clip.mkv" };
+    try queue.acceptAppend(allocator, &drops, loader);
+    try std.testing.expectEqual(@as(usize, 0), log.len);
+    queue.release(allocator, loader);
+    try std.testing.expectEqual(@as(usize, 2), log.len);
+    try log.expect(0, "movie.mp4", false);
+    try log.expect(1, "clip.mkv", false);
+
+    const ready_drops = [_][:0]const u8{ "next.mp4", "more.mkv" };
+    try queue.acceptAppend(allocator, &ready_drops, loader);
+    try std.testing.expectEqual(@as(usize, 4), log.len);
+    try log.expect(2, "next.mp4", false);
+    try log.expect(3, "more.mkv", false);
+}
+
+test "pending queue keeps CLI replace ahead of queued drops" {
+    const allocator = std.testing.allocator;
+    var queue: Pending = .{};
+    defer queue.deinit(allocator);
+    var log: Recording = .{};
+    const loader = log.loader();
+
+    const drop_batch = [_][:0]const u8{"drop.mp4"};
+    try queue.acceptAppend(allocator, &drop_batch, loader);
+    const cli_batch = [_][:0]const u8{ "first.mkv", "second.mkv" };
+    try queue.accept(allocator, &cli_batch, loader);
+    queue.release(allocator, loader);
+    try std.testing.expectEqual(@as(usize, 3), log.len);
+    try log.expect(0, "drop.mp4", false);
+    try log.expect(1, "first.mkv", true);
+    try log.expect(2, "second.mkv", false);
 }
 
 test "pending queue loads directly once context is ready" {

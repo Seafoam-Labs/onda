@@ -19,6 +19,7 @@ pub const Handlers = struct {
     mute: *const fn (context: *anyopaque) void,
     fullscreen: *const fn (context: *anyopaque) void,
     playlist_toggle: *const fn (context: *anyopaque) void,
+    open_file: *const fn (context: *anyopaque) void,
     track_selected: *const fn (context: *anyopaque, kind: tracks.Kind, id: ?i64) void,
     volume_changed: *const fn (context: *anyopaque, value: f64) void,
     seek_pressed: *const fn (context: *anyopaque, fraction: f64) bool,
@@ -190,6 +191,10 @@ pub const ControlBar = struct {
         _ = gtk.ToggleButton.signals.toggled.connect(playlist, *ControlBar, onPlaylistToggled, self, .{});
         self.playlist_button = playlist;
         controls.append(playlist_widget);
+
+        const open = pearl.widgets.iconButton("document-open-symbolic", i18n.tr("Open").ptr);
+        _ = gtk.Button.signals.clicked.connect(open, *ControlBar, onOpenClicked, self, .{});
+        controls.append(open.as(gtk.Widget));
 
         const fullscreen = pearl.widgets.iconButton("view-fullscreen-symbolic", i18n.tr("Fullscreen").ptr);
         self.fullscreen_button = fullscreen;
@@ -474,6 +479,11 @@ pub const ControlBar = struct {
     fn onFullscreenClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {
         if (self.shutting_down) return;
         self.handlers.fullscreen(self.handlers.context);
+    }
+
+    fn onOpenClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down) return;
+        self.handlers.open_file(self.handlers.context);
     }
 
     fn onPlaylistToggled(_: *gtk.ToggleButton, self: *ControlBar) callconv(.c) void {

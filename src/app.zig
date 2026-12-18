@@ -15,6 +15,7 @@ const pending = @import("bootstrap/pending.zig");
 const appearance = @import("controller/appearance.zig");
 const cursor_autohide = @import("controller/cursor_autohide.zig");
 const feedback = @import("controller/feedback.zig");
+const media_filter = @import("controller/media_filter.zig");
 const overlay_visibility = @import("controller/overlay_visibility.zig");
 const state = @import("controller/state.zig");
 const seekbar = @import("controller/seekbar.zig");
@@ -51,6 +52,7 @@ pub const App = struct {
     cursor: cursor_autohide.CursorAutohide = .{},
     window: ?*gtk.Window = null,
     overlay: ?*gtk.Overlay = null,
+    file_chooser: ?*gtk.FileChooserNative = null,
     status_overlay: status_overlay.StatusOverlay = .{},
     toast: toast.Toast = .{},
     feedback: feedback.Feedback = .{},
@@ -155,6 +157,11 @@ pub const App = struct {
         if (self.seek_tick_source != 0) {
             _ = glib.Source.remove(self.seek_tick_source);
             self.seek_tick_source = 0;
+        }
+        if (self.file_chooser) |dialog| {
+            dialog.as(gtk.NativeDialog).hide();
+            dialog.unref();
+            self.file_chooser = null;
         }
         if (self.ui_initialized) {
             self.control_bar.shutdown();
@@ -274,6 +281,7 @@ pub const App = struct {
         self.input.init(self.allocator, &self.player, window, area);
         self.input.setActivityHandler(.{ .context = @ptrCast(self), .callback = onInputActivity });
         self.input.setPointerActivityHandler(.{ .context = @ptrCast(self), .callback = onInputPointerActivity });
+        self.input.setReservedHandler(.{ .context = @ptrCast(self), .callback = onReservedAction });
         overlay.setChild(area.as(gtk.Widget));
         const bar_widget = self.control_bar.init(self.controlBarHandlers());
         const bar_motion = gtk.EventControllerMotion.new();
@@ -294,6 +302,11 @@ pub const App = struct {
         overlay.setMeasureOverlay(panel_widget, 0);
         self.status_overlay.init(overlay);
         self.toast.init(overlay);
+        const drop = gtk.DropTarget.new(0, gdk.DragAction.flags_copy);
+        var drop_types = [_]usize{ gio.File.getGObjectType(), gdk.FileList.getGObjectType() };
+        drop.setGtypes(&drop_types, drop_types.len);
+        _ = gtk.DropTarget.signals.drop.connect(drop, *App, onDrop, self, .{});
+        overlay.as(gtk.Widget).addController(drop.as(gtk.EventController));
         window.setChild(overlay.as(gtk.Widget));
 
         self.window = window;
@@ -465,6 +478,7 @@ pub const App = struct {
             .mute = onMuteAction,
             .fullscreen = onFullscreenAction,
             .playlist_toggle = onPlaylistToggleAction,
+            .open_file = onOpenFileAction,
             .track_selected = onTrackSelectedAction,
             .volume_changed = onVolumeChangedAction,
             .seek_pressed = onSeekPressedAction,
@@ -507,6 +521,159 @@ pub const App = struct {
     fn onFullscreenAction(context: *anyopaque) void {
         const self = actionApp(context) orelse return;
         self.runCommand(&.{ "cycle", "fullscreen" });
+    }
+
+    fn onReservedAction(context: ?*anyopaque, action: input.ReservedAction) void {
+        const self: *App = @ptrCast(@alignCast(context orelse return));
+        if (self.shutting_down) return;
+        switch (action) {
+            .quit => self.runCommand(&.{"quit"}),
+            .open => self.openFileChooser(),
+            .preferences => {},
+        }
+    }
+
+    fn onOpenFileAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.openFileChooser();
+    }
+
+    fn openFileChooser(self: *App) void {
+        if (self.shutting_down or !self.ui_initialized or self.file_chooser != null) return;
+        const window = self.window orelse return;
+        const dialog = gtk.FileChooserNative.new(
+            i18n.tr("Open File").ptr,
+            window,
+            .open,
+            i18n.tr("Open").ptr,
+            i18n.tr("Cancel").ptr,
+        );
+        const chooser: *gtk.FileChooser = dialog.as(gtk.FileChooser);
+        chooser.setSelectMultiple(1);
+        const native: *gtk.NativeDialog = dialog.as(gtk.NativeDialog);
+        native.setModal(1);
+        native.setTransientFor(window);
+        _ = gtk.NativeDialog.signals.response.connect(native, *App, onFileChooserResponse, self, .{});
+        self.file_chooser = dialog;
+        native.show();
+    }
+
+    fn onFileChooserResponse(_: *gtk.NativeDialog, response_id: c_int, self: *App) callconv(.c) void {
+        const dialog = self.file_chooser orelse return;
+        self.file_chooser = null;
+        if (!self.shutting_down and response_id == @backingInt(gtk.ResponseType.accept)) {
+            const chooser: *gtk.FileChooser = dialog.as(gtk.FileChooser);
+            const model = chooser.getFiles();
+            self.acceptChooserFiles(model);
+            model.unref();
+        }
+        dialog.unref();
+    }
+
+    fn acceptChooserFiles(self: *App, model: *gio.ListModel) void {
+        const count = model.getNItems();
+        if (count == 0) return;
+        var files: std.ArrayList([:0]u8) = .empty;
+        defer {
+            for (files.items) |file| self.allocator.free(file);
+            files.deinit(self.allocator);
+        }
+        var index: c_uint = 0;
+        while (index < count) : (index += 1) {
+            const object = model.getObject(index) orelse continue;
+            defer object.unref();
+            const file = gobject.ext.cast(gio.File, object) orelse continue;
+            const identifier = self.fileIdentifier(file) catch continue;
+            const path = identifier orelse continue;
+            files.append(self.allocator, path) catch {
+                self.allocator.free(path);
+                continue;
+            };
+        }
+        if (files.items.len == 0) return;
+        self.acceptFiles(files.items) catch |err| {
+            std.log.err("failed to queue chooser files: {s}", .{@errorName(err)});
+            self.showToastFormatted("Open failed: {error}", @errorName(err));
+        };
+    }
+
+    fn fileIdentifier(self: *App, file: *gio.File) !?[:0]u8 {
+        if (file.getPath()) |raw_path| {
+            defer glib.free(@ptrCast(raw_path));
+            return try self.allocator.dupeSentinel(u8, std.mem.span(raw_path), 0);
+        }
+        const raw_uri = file.getUri();
+        defer glib.free(@ptrCast(raw_uri));
+        const uri = std.mem.span(raw_uri);
+        if (uri.len == 0) return null;
+        return try self.allocator.dupeSentinel(u8, uri, 0);
+    }
+
+    fn onDrop(_: *gtk.DropTarget, value: *gobject.Value, _: f64, _: f64, self: *App) callconv(.c) c_int {
+        if (self.shutting_down or !self.ui_initialized) return 0;
+        var paths: std.ArrayList([:0]u8) = .empty;
+        defer {
+            for (paths.items) |path| self.allocator.free(path);
+            paths.deinit(self.allocator);
+        }
+        self.extractDropFiles(value, &paths) catch |err| {
+            std.log.err("failed to read dropped files: {s}", .{@errorName(err)});
+            return 1;
+        };
+        if (paths.items.len == 0) return 1;
+
+        var accepted: std.ArrayList([:0]u8) = .empty;
+        defer accepted.deinit(self.allocator);
+        var rejected: usize = 0;
+        for (paths.items) |path| {
+            if (media_filter.isMediaFile(self.allocator, path)) {
+                accepted.append(self.allocator, path) catch {
+                    rejected += 1;
+                    continue;
+                };
+            } else {
+                rejected += 1;
+            }
+        }
+        if (accepted.items.len > 0) {
+            self.pending.acceptAppend(self.allocator, accepted.items, self.pendingLoader()) catch |err| {
+                std.log.err("failed to queue dropped files: {s}", .{@errorName(err)});
+                self.showToastFormatted("Open failed: {error}", @errorName(err));
+            };
+        }
+        if (rejected > 0) self.toast.show(i18n.tr("Unsupported file dropped"), monotonicMs());
+        return 1;
+    }
+
+    fn extractDropFiles(self: *App, value: *gobject.Value, out: *std.ArrayList([:0]u8)) !void {
+        const value_type = value.f_g_type;
+        if (gobject.typeIsA(value_type, gdk.FileList.getGObjectType()) != 0) {
+            if (gobject.ext.Value.get(value, ?*gdk.FileList)) |list| {
+                const raw_head = list.getFiles();
+                if (@intFromPtr(raw_head) == 0) return;
+                const head = raw_head;
+                defer glib.SList.free(head);
+                var node: ?*glib.SList = head;
+                while (node) |item| : (node = item.f_next) {
+                    const data = item.f_data orelse continue;
+                    const file: *gio.File = @ptrCast(@alignCast(data));
+                    try self.appendDropFile(file, out);
+                }
+            }
+        } else if (gobject.typeIsA(value_type, gio.File.getGObjectType()) != 0) {
+            if (gobject.ext.Value.get(value, ?*gio.File)) |file| {
+                try self.appendDropFile(file, out);
+            }
+        }
+    }
+
+    fn appendDropFile(self: *App, file: *gio.File, out: *std.ArrayList([:0]u8)) !void {
+        const identifier = try self.fileIdentifier(file);
+        const path = identifier orelse return;
+        out.append(self.allocator, path) catch |err| {
+            self.allocator.free(path);
+            return err;
+        };
     }
 
     fn playlistPanelHandlers(self: *App) playlist_panel.Handlers {

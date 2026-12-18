@@ -63,6 +63,7 @@ test {
     _ = @import("controller/appearance.zig");
     _ = @import("controller/cursor_autohide.zig");
     _ = @import("controller/feedback.zig");
+    _ = @import("controller/media_filter.zig");
     _ = @import("controller/overlay_visibility.zig");
     _ = @import("controller/playlist.zig");
     _ = @import("controller/seekbar.zig");
