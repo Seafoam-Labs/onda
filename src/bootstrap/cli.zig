@@ -2,6 +2,39 @@
 
 const std = @import("std");
 
+const config_dir_prefix = "--config-dir=";
+
+pub const ConfigDirOption = union(enum) {
+    none,
+    invalid,
+    path: []const u8,
+};
+
+pub fn configDirOption(args: anytype) ConfigDirOption {
+    var result: ConfigDirOption = .none;
+    var end_options = false;
+    for (args, 0..) |arg, index| {
+        if (index == 0) continue;
+        if (!end_options and std.mem.eql(u8, arg, "--")) {
+            end_options = true;
+            continue;
+        }
+        if (end_options) continue;
+        if (std.mem.startsWith(u8, arg, config_dir_prefix)) {
+            const value = arg[config_dir_prefix.len..];
+            result = if (value.len == 0) .invalid else .{ .path = value };
+        }
+    }
+    return result;
+}
+
+pub fn resolveConfigDir(allocator: std.mem.Allocator, value: []const u8, cwd: []const u8) ![:0]u8 {
+    if (value.len == 0) return error.EmptyConfigDir;
+    const resolved = try std.fs.path.resolveAlloc(allocator, &.{ cwd, value });
+    defer allocator.free(resolved);
+    return try allocator.dupeSentinel(u8, resolved, 0);
+}
+
 pub const ParseResult = struct {
     files: [][:0]u8,
     unknown_options: [][:0]u8,
@@ -42,6 +75,7 @@ pub fn parse(allocator: std.mem.Allocator, args: []const []const u8, cwd: []cons
             end_options = true;
             continue;
         }
+        if (!end_options and std.mem.startsWith(u8, arg, config_dir_prefix)) continue;
         if (!end_options and arg.len > 1 and arg[0] == '-') {
             const option = try allocator.dupeSentinel(u8, arg, 0);
             unknown_options.append(allocator, option) catch |err| {
@@ -108,4 +142,32 @@ test "cli detects help before --" {
     try std.testing.expect(wantsHelp(&help_args));
     try std.testing.expect(wantsHelp(&short_help));
     try std.testing.expect(!wantsHelp(&file_help));
+}
+
+test "cli recognizes config-dir and resolves it against cwd" {
+    const args = [_][]const u8{ "onda", "--config-dir=tmp/config", "clip.mkv" };
+    const option = configDirOption(&args);
+    try std.testing.expectEqualStrings("tmp/config", option.path);
+    const resolved = try resolveConfigDir(std.testing.allocator, option.path, "/work");
+    defer std.testing.allocator.free(resolved);
+    try std.testing.expectEqualStrings("/work/tmp/config", resolved);
+
+    var parsed = try parse(std.testing.allocator, &args, "/work");
+    defer parsed.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 1), parsed.files.len);
+    try std.testing.expectEqual(@as(usize, 0), parsed.unknown_options.len);
+
+    const absolute = [_][]const u8{ "onda", "--config-dir=/opt/onda-test" };
+    try std.testing.expectEqualStrings("/opt/onda-test", configDirOption(&absolute).path);
+
+    const after_end = [_][]const u8{ "onda", "--", "--config-dir=/opt/onda-test" };
+    try std.testing.expectEqual(ConfigDirOption.none, configDirOption(&after_end));
+    var files = try parse(std.testing.allocator, &after_end, "/work");
+    defer files.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("/work/--config-dir=/opt/onda-test", files.files[0]);
+    try std.testing.expectEqual(@as(usize, 0), files.unknown_options.len);
+
+    const empty = [_][]const u8{ "onda", "--config-dir=" };
+    try std.testing.expectEqual(ConfigDirOption.invalid, configDirOption(&empty));
+    try std.testing.expectError(error.EmptyConfigDir, resolveConfigDir(std.testing.allocator, "", "/work"));
 }

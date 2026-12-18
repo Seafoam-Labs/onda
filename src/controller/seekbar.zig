@@ -2,7 +2,8 @@
 
 const std = @import("std");
 
-pub const throttle_ms: i64 = 100;
+pub const throttle_ms: i64 = 50;
+pub const tick_poll_ms: i64 = 16;
 
 pub fn formatTime(buffer: []u8, seconds: f64) ?[:0]const u8 {
     if (!std.math.isFinite(seconds) or seconds < 0 or buffer.len < 2) return null;
@@ -241,16 +242,17 @@ test "seekbar enables only for seekable known positive duration" {
 test "seekbar throttles time-pos updates while publishing range changes" {
     var bar: Seekbar = .{};
     try std.testing.expect(bar.sync(0, 30, true, false, 0));
-    try std.testing.expect(!bar.sync(1, 30, true, false, 50));
+    try std.testing.expect(!bar.sync(1, 30, true, false, 20));
     try std.testing.expectEqual(@as(f64, 0), bar.view().fraction);
-    try std.testing.expect(bar.tick(100));
+    try std.testing.expect(!bar.tick(49));
+    try std.testing.expect(bar.tick(50));
     try std.testing.expectEqual(@as(f64, 1.0 / 30.0), bar.view().fraction);
-    try std.testing.expect(!bar.tick(120));
-    try std.testing.expect(!bar.sync(2, 30, true, false, 120));
-    try std.testing.expect(!bar.tick(199));
-    try std.testing.expect(bar.tick(200));
+    try std.testing.expect(!bar.tick(70));
+    try std.testing.expect(!bar.sync(2, 30, true, false, 70));
+    try std.testing.expect(!bar.tick(99));
+    try std.testing.expect(bar.tick(100));
     try std.testing.expectEqual(@as(f64, 2.0 / 30.0), bar.view().fraction);
-    try std.testing.expect(bar.sync(2, 40, true, false, 230));
+    try std.testing.expect(bar.sync(2, 40, true, false, 120));
     try std.testing.expectEqual(@as(?f64, 40), bar.view().duration);
 }
 

@@ -101,6 +101,11 @@ pub fn reservedAction(keyval: c_uint, state: gdk.ModifierType) ?ReservedAction {
     return null;
 }
 
+pub fn focusTraversalKey(keyval: c_uint, state: gdk.ModifierType) bool {
+    if (state.control_mask or state.alt_mask or state.meta_mask or state.super_mask) return false;
+    return keyval == gdk.KEY_Tab or keyval == gdk.KEY_ISO_Left_Tab or keyval == gdk.KEY_KP_Tab;
+}
+
 pub fn keyName(out: []u8, keyval: c_uint, state: gdk.ModifierType) ?[]const u8 {
     if (isModifierKey(keyval)) return null;
 
@@ -151,10 +156,17 @@ const ActiveButton = struct {
 
 const button_count: usize = 20;
 
+pub const ActivityHandler = struct {
+    context: ?*anyopaque = null,
+    callback: *const fn (context: ?*anyopaque) void,
+};
+
 pub const Input = struct {
     allocator: std.mem.Allocator,
     player: *player.Player,
     area: *gtk.GLArea,
+    activity: ?ActivityHandler = null,
+    pointer_activity: ?ActivityHandler = null,
     shutting_down: bool = false,
     held: std.ArrayList(HeldKey) = .empty,
     active_buttons: [button_count]ActiveButton = @splat(.{}),
@@ -181,6 +193,7 @@ pub const Input = struct {
         area_widget.addController(focus.as(gtk.EventController));
 
         const motion = gtk.EventControllerMotion.new();
+        _ = gtk.EventControllerMotion.signals.enter.connect(motion, *Input, onPointerEnter, self, .{});
         _ = gtk.EventControllerMotion.signals.motion.connect(motion, *Input, onPointerMotion, self, .{});
         area_widget.addController(motion.as(gtk.EventController));
 
@@ -197,6 +210,23 @@ pub const Input = struct {
         _ = gobject.Object.signals.notify.connect(window, *Input, onWindowNotify, self, .{});
     }
 
+    pub fn setActivityHandler(self: *Input, handler: ActivityHandler) void {
+        self.activity = handler;
+    }
+
+    pub fn setPointerActivityHandler(self: *Input, handler: ActivityHandler) void {
+        self.pointer_activity = handler;
+    }
+
+    fn notifyActivity(self: *Input) void {
+        if (self.activity) |handler| handler.callback(handler.context);
+    }
+
+    fn notifyPointerActivity(self: *Input) void {
+        if (self.pointer_activity) |handler| handler.callback(handler.context);
+        self.notifyActivity();
+    }
+
     pub fn shutdown(self: *Input) void {
         self.shutting_down = true;
         self.held.clearRetainingCapacity();
@@ -208,13 +238,19 @@ pub const Input = struct {
         self.held.deinit(self.allocator);
     }
 
+    fn onPointerEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *Input) callconv(.c) void {
+        if (self.shutting_down) return;
+        self.notifyPointerActivity();
+    }
+
     fn onPointerMotion(_: *gtk.EventControllerMotion, x: f64, y: f64, self: *Input) callconv(.c) void {
         if (self.shutting_down) return;
-        self.sendMousePosition(x, y);
+        if (self.sendMousePosition(x, y)) self.notifyPointerActivity();
     }
 
     fn onPointerPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *Input) callconv(.c) void {
         if (self.shutting_down) return;
+        self.notifyPointerActivity();
         _ = self.area.as(gtk.Widget).grabFocus();
         const gdk_button = gesture.as(gtk.GestureSingle).getCurrentButton();
         const mpv_button = buttonIndex(gdk_button) orelse return;
@@ -225,12 +261,13 @@ pub const Input = struct {
         if (active.name_len != 0) return;
         active.name_len = @intCast(name.len);
         @memcpy(active.name_buf[0..name.len], name);
-        self.sendMousePosition(x, y);
+        _ = self.sendMousePosition(x, y);
         self.sendKeyCommand("keydown", active.name_buf[0..active.name_len]);
     }
 
     fn onPointerReleased(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *Input) callconv(.c) void {
         if (self.shutting_down) return;
+        self.notifyPointerActivity();
         const gdk_button = gesture.as(gtk.GestureSingle).getCurrentButton();
         const mpv_button = buttonIndex(gdk_button) orelse return;
         var active = &self.active_buttons[mpv_button];
@@ -242,13 +279,14 @@ pub const Input = struct {
             const state = gesture.as(gtk.EventController).getCurrentEventState();
             name = modifiedKeyName(&name_buf, mpvButtonName(mpv_button), state) orelse return;
         }
-        self.sendMousePosition(x, y);
+        _ = self.sendMousePosition(x, y);
         self.sendKeyCommand("keyup", name);
         active.name_len = 0;
     }
 
     fn onScroll(controller: *gtk.EventControllerScroll, dx: f64, dy: f64, self: *Input) callconv(.c) c_int {
         if (self.shutting_down) return 0;
+        self.notifyPointerActivity();
         const unit = controller.getUnit();
         const state = controller.as(gtk.EventController).getCurrentEventState();
         var handled = false;
@@ -294,11 +332,12 @@ pub const Input = struct {
 
     fn onKeyPressed(_: *gtk.EventControllerKey, keyval: c_uint, keycode: c_uint, state: gdk.ModifierType, self: *Input) callconv(.c) c_int {
         if (self.shutting_down) return 0;
+        self.notifyActivity();
         if (reservedAction(keyval, state)) |action| {
             self.handleReserved(action);
             return 1;
         }
-        if (self.area.as(gtk.Widget).hasFocus() == 0) return 0;
+        if (focusTraversalKey(keyval, state)) return 0;
         if (isModifierKey(keyval)) return 1;
         for (self.held.items) |held| {
             if (matchesKey(held, keyval, keycode)) return 1;
@@ -341,18 +380,19 @@ pub const Input = struct {
         }
     }
 
-    fn sendMousePosition(self: *Input, x: f64, y: f64) void {
+    fn sendMousePosition(self: *Input, x: f64, y: f64) bool {
         const scale = self.area.as(gtk.Widget).getScaleFactor();
-        const px = toPhysical(x, scale) orelse return;
-        const py = toPhysical(y, scale) orelse return;
-        if (self.last_mouse_x == px and self.last_mouse_y == py) return;
-        self.last_mouse_x = px;
-        self.last_mouse_y = py;
+        const px = toPhysical(x, scale) orelse return false;
+        const py = toPhysical(y, scale) orelse return false;
+        if (self.last_mouse_x == px and self.last_mouse_y == py) return false;
         var x_buf: [16]u8 = undefined;
         var y_buf: [16]u8 = undefined;
-        const xs = formatZ(&x_buf, "{d}", .{px}) orelse return;
-        const ys = formatZ(&y_buf, "{d}", .{py}) orelse return;
+        const xs = formatZ(&x_buf, "{d}", .{px}) orelse return false;
+        const ys = formatZ(&y_buf, "{d}", .{py}) orelse return false;
+        self.last_mouse_x = px;
+        self.last_mouse_y = py;
         self.runInputCommand(&.{ "mouse", xs, ys });
+        return true;
     }
 
     fn sendWheel(self: *Input, base: []const u8, state: gdk.ModifierType, scale: f64) void {
@@ -491,6 +531,18 @@ test "reserved keys are matched before forwarding" {
     try std.testing.expectEqual(ReservedAction.open, reservedAction(gdk.KEY_o, ctrl).?);
     try std.testing.expectEqual(ReservedAction.preferences, reservedAction(gdk.KEY_comma, ctrl).?);
     try std.testing.expect(reservedAction(gdk.KEY_q, .{}) == null);
+}
+
+test "only Tab focus traversal is deferred to GTK" {
+    const no_mods: gdk.ModifierType = .{};
+    const shift: gdk.ModifierType = .{ .shift_mask = true };
+    const ctrl: gdk.ModifierType = .{ .control_mask = true };
+    try std.testing.expect(focusTraversalKey(gdk.KEY_Tab, no_mods));
+    try std.testing.expect(focusTraversalKey(gdk.KEY_ISO_Left_Tab, shift));
+    try std.testing.expect(focusTraversalKey(gdk.KEY_KP_Tab, no_mods));
+    try std.testing.expect(!focusTraversalKey(gdk.KEY_Tab, ctrl));
+    try std.testing.expect(!focusTraversalKey(gdk.KEY_Left, no_mods));
+    try std.testing.expect(!focusTraversalKey(gdk.KEY_space, no_mods));
 }
 
 test "held key matching follows keycode across modifier changes" {

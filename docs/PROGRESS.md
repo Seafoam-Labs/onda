@@ -5,6 +5,257 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 3 code review fixes, December 18, 2026
+
+- `src/app.zig`: `applyVideoSizing` now clears `applied_video_width`/
+  `applied_video_height` when cached video dimensions are unavailable or
+  invalid, and the start/end/idle event path resets them so a following file
+  with the same resolution still receives initial sizing after a window resize.
+- `src/main.zig`: initialize i18n before early `--config-dir` parsing and route
+  the `--config-dir` error messages through `i18n.tr`; early failures still log
+  an error and exit 2.
+- `src/app.zig`: read `gtk-application-prefer-dark-theme` through a boolean
+  `GValue` instead of relying on an implicit boolean-to-int conversion.
+- `src/ui/control_bar.zig`: added a `shutting_down` guard and `shutdown()`
+  method, called from App teardown; control-bar event callbacks now stop
+  touching widgets/handlers after shutdown.
+- Maintainer confirmed live that the light/dark appearance fallback works
+  appropriately. Runtime overlay/cursor/probe 11 checks remain as previously
+  recorded.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **47/47**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `onda --config-dir=` exits 2 with the localized error message.
+
+## Test-only `--config-dir` override, December 18, 2026
+
+- Added `--config-dir=DIR` parsing in `src/bootstrap/cli.zig` and applied in
+  `src/main.zig` before `gtk.init()`/`pearl.init()`/mpv initialization: sets
+  `XDG_CONFIG_HOME` for this process only after resolving `DIR` against the
+  process cwd, so GTK settings/theme and mpv user config can be tested from a
+  temporary directory without modifying `~/.config`.
+- Empty values and resolution/export failures log an error and exit nonzero.
+  `--` still ends option parsing, and `cli.parse` recognizes the option without
+  reporting it as unknown. Updated `--help` usage text.
+- Updated spec §10.2, `docs/ONDA.mmd`, and recorded the amendment in
+  `docs/REVIEW.md`.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **47/47**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Runtime GUI verification not run (no display/config mutation); the override is
+  ready for the maintainer to test light mode with a temporary config dir.
+
+## Phase 3 batch 5: Light/dark appearance fallback, December 18, 2026
+
+- Added `src/controller/appearance.zig`: pure mapping from GTK's
+  `gtk-application-prefer-dark-theme` setting to Pearl's `pearl-dark` /
+  `pearl-light` scope and `theme.dark` / `theme.light` palette.
+- App now reads `Gtk.Settings:gtk-application-prefer-dark-theme` at startup and
+  listens for live changes. Applying an appearance calls
+  `pearl.Style.setPalette` with the selected scope/palette and swaps the
+  window's `pearl-dark` / `pearl-light` classes; the overlay's `--pearl-*`
+  tokens inherit the active palette. The initial light appearance is applied
+  before the window is created so startup does not flash the dark palette.
+- Added a light-scope dark outline shadow to `.onda-control-bar` so the
+  floating bar remains distinguishable over bright video; all other overlay
+  colors still come from Pearl palette tokens.
+- Per spec §9.5 / probe 5 fallback, this uses GTK's prefer-dark setting instead
+  of the unavailable committed-appearance accessor. Following the user's custom
+  Pearl/GTK palette and live committed appearance (`appearance_client`) is
+  deferred to the next phase along with menus and the rest of MVP polish.
+- No runtime GUI visual check performed (desktop interaction avoided); live
+  verification of both appearances and overlay readability remains for the
+  user.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **46/46**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Final overlay stylesheet parsed with zero headless GTK `CssProvider` errors
+  (including the new light scope selector).
+
+## Phase 3 batch 4: Cursor autohide, December 17, 2026
+
+- Added `src/controller/cursor_autohide.zig`: pure cursor-autohide state
+  machine implementing mpv's `cursor-autohide` policy (`no`, `always`, or a
+  delay in milliseconds) plus `cursor-autohide-fs-only`, with pointer-activity
+  resets, control-region hold, backward-clock safety, and unit tests.
+- Extended `State`/`property_specs` to seed and observe `cursor-autohide`
+  (`MPV_FORMAT_STRING`) and `cursor-autohide-fs-only` (`MPV_FORMAT_FLAG`).
+  Verified with mpv 0.42/libmpv that `cursor-autohide` reports `"1000"`,
+  `"no"`, `"always"`, or a numeric millisecond string and that fs-only is a
+  flag.
+- `Input` now reports pointer-specific activity (video enter, coordinate-
+  changing motion, button press/release, scroll) separately from keyboard
+  activity. App syncs the cursor state on the existing 16 ms poll and on
+  pointer/fullscreen/option changes, setting the video surface's cursor to
+  `"none"` while hidden and clearing it when visible. Because the hidden cursor
+  is applied only to the video widget, the control bar keeps its normal cursor;
+  cursor state is also held visible while the pointer is over controls or the
+  seekbar is dragging.
+- No runtime GUI visual check performed (desktop interaction avoided);
+  fullscreen/windowed autohide and the controls exemption remain for the user
+  to verify live.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **45/45**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+
+## Seekbar visual responsiveness, December 17, 2026
+
+- Lowered `seekbar.throttle_ms` from 100 ms to 50 ms (~20 Hz) and added
+  `tick_poll_ms = 16`; App's seek tick now polls at 16 ms while the seekbar
+  still enforces the 50 ms publish interval. Updated seekbar throttle test.
+- Updated spec §3 item 7/§9.2 and recorded the amendment in
+  `docs/REVIEW.md`; no runtime GUI verification run (no desktop interaction).
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **38/38**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+
+## Keyboard routing change, December 17, 2026
+
+- Updated `src/ui/input.zig`: keyboard events are now forwarded to mpv
+  regardless of which GTK control widget has focus; only unmodified
+  `Tab`/`Shift+Tab` (including keypad Tab) defer to GTK focus traversal.
+  Pointer routing remains bounded by the video surface/control-bar hit areas.
+  Added unit test for the Tab traversal key predicate.
+- Updated spec §1.2, §3 item 8, §7.2, §7.4, `docs/ONDA.mmd`, and
+  `docs/REVIEW.md`.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **38/38**.
+- Runtime GUI verification not run (no desktop interaction); keyboard behavior
+  remains to be checked in an approved session.
+
+## Phase 3 batch 3 follow-up: CSS transform transition, December 17, 2026
+
+- Replaced the `GtkRevealer` wrapper with a CSS class transition on the
+  control-bar island: `.onda-control-bar` transitions `transform 250ms
+  cubic-bezier(0.25, 1, 0.5, 1)` and `opacity 200ms ease`; adding
+  `.onda-controls-hidden` moves it down 260px and fades it to 0. GTK's CSS
+  parser rejects percentages/`calc()` in `translateY()` (verified with
+  `CssProvider` parsing-error), so the hidden offset uses a fixed distance plus
+  opacity.
+- Split entry and exit timing because GTK applies the transition from the
+  destination style: the visible state keeps the ease-out entry, while
+  `.onda-controls-hidden` declares `transform 200ms cubic-bezier(0.4, 0, 1, 1)`
+  and `opacity 160ms ease-in`. The shared ease-out curve moved the bar fully
+  below the viewport in about 29ms, making hiding look instant; ease-in keeps
+  the exit slide visible for roughly 110ms before it clears the viewport.
+- Control-bar root stays in the overlay with its original margins/alignment and
+  remains mapped; show/hide toggles the CSS class plus `can-target`/`can-focus`
+  (hidden widgets don't intercept pointer input or receive Tab focus), and
+  hiding returns focus to the video. Repeated toggles no longer depend on
+  `GtkRevealer` child visibility state.
+- Fixed pointer-over-controls latching after pointer interaction: GTK updates
+  `GtkEventControllerMotion:contains-pointer` after emitting `leave`, so the
+  previous `containsPointer()` check in `onControlsLeave` observed stale true
+  and disabled auto-hide. `leave` now clears pointer-over-controls
+  unconditionally.
+- Verified the final stylesheet parses with zero `CssProvider` errors (including
+  the split exit transition).
+- No runtime GUI visual check performed (desktop interaction avoided); live
+  verification of the auto-hide timer and entry/exit animation remains for the
+  user.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **41/41**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+
+## Phase 3 batch 3: Floating controls hide on pointer idle, December 17, 2026
+
+- Added `src/controller/overlay_visibility.zig`: pure idle-visibility state
+  machine with 2500 ms timeout, pointer-over-controls hold, seek-drag hold,
+  activity/show transitions, backward-clock safety, and unit tests.
+- App now tracks pointer/key/scroll/click activity (via `Input` activity
+  handler and control-bar motion controller), runs the visibility tick from the
+  16 ms timer, hides the control bar when idle (removing pointer targeting and
+  focus), and restores it on activity. Seek dragging keeps controls visible;
+  pointer-over-controls keeps them visible.
+- `Input` reports coordinate-changing pointer motion, button press/release,
+  scroll, and key presses as activity; duplicate stationary motion events do
+  not reset the idle timer.
+- No new spec change required (Phase 3 acceptance already requires pointer/key
+  restore and floating controls hiding on pointer idle).
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **41/41**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Runtime GUI verification not run (no desktop interaction); restored-controls
+  behavior in windowed/fullscreen remains for an approved session.
+
+## Phase 3 batch 2: Window sizing, layout, and fullscreen, December 17, 2026
+
+- Added `src/controller/window_sizing.zig`: initial window sizing from video
+  display dimensions with a 1280×720 cap preserving aspect ratio, plus
+  `atLeast` minimum clamping; unit tests cover common resolutions and invalid
+  inputs.
+- Extended state cache to observe `video-params` (NODE, id 17), parse `dw`/`dh`
+  into `video_display_width`/`height`, seed from `getPropertyNode`, clear on
+  `MPV_FORMAT_NONE`, and handle reducer parsing; added reducer test.
+- App now derives the minimum window size from the control bar's measured
+  minimum (`GtkWidget.measure`, including margins), applies it with
+  `gtk_widget_set_size_request`, and applies initial/default window size from
+  cached video display dimensions on load, `VIDEO_RECONFIG`, and
+  `video-params` property changes when dimensions change (clamped to the
+  minimum). Existing fullscreen/window-scale/minimize/maximize bridges remain.
+- Probe 11: cap chosen as 1280×720; minimum layout metric is derived from the
+  control bar measurement rather than hard-coded. Runtime visual verification
+  of small-window and fullscreen transitions was not run in this session
+  (desktop interaction avoided); recorded as in progress in `docs/PROBES.md`.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **37/37** (adds window-sizing tests, state
+  `video-params` reducer assertions, and main test import).
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig build -Doptimize=ReleaseSafe`: pass.
+
+## Phase 3 batch 1: UI shell, overlay styling, and fullscreen button, December 17, 2026
+
+- Extracted the control bar widget tree, local widget state caching, and
+  callback wiring into `src/ui/control_bar.zig`; App keeps playback/seekbar
+  state and command execution behind a handler table.
+- Added `src/ui/overlay_style.zig`: onda-local CSS provider at priority 602
+  (above libpearl's component provider 601) styling `.onda-control-bar` with a
+  translucent Pearl container background, border, radius, padding, shadow, and
+  readable secondary text; removed in App teardown.
+- Added the fullscreen icon button (`cycle fullscreen`) with dynamic
+  `view-fullscreen-symbolic`/`view-restore-symbolic` icon, tooltip, and
+  accessible name following the cached `fullscreen` property. Pearl 0.1.1 has
+  no fullscreen icon; both standard symbolic names are present in the system
+  icon themes (`Adwaita/symbolic/actions/`, `char-white/actions/symbolic/`).
+- Updated spec §9.1/§12 Phase 3, `docs/ONDA.mmd`, and `docs/REVIEW.md` for the
+  fullscreen button and overlay CSS priority.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **35/35** (adds compile tests for
+  `ui/control_bar.zig` and `ui/overlay_style.zig`).
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Runtime GUI verification not run (no desktop interaction); visual check of
+  overlay styling/icon rendering remains for an approved session.
+
 ## Repository layout cleanup, December 17, 2026
 
 - Reorganized `src/` into architecture-aligned subdirectories:

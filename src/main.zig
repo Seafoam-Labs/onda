@@ -2,16 +2,42 @@
 
 const std = @import("std");
 const gdk = @import("gdk4");
+const glib = @import("glib2");
 const gtk = @import("gtk4");
 const pearl = @import("pearl");
 const app = @import("app.zig");
+const cli = @import("bootstrap/cli.zig");
 const i18n = @import("bootstrap/i18n.zig");
 
+fn failConfigDir(key: [:0]const u8) noreturn {
+    std.log.err("{s}", .{i18n.tr(key)});
+    std.process.exit(2);
+}
+
+fn applyConfigDir(init: std.process.Init, args: anytype) void {
+    const option = cli.configDirOption(args);
+    const raw = switch (option) {
+        .none => return,
+        .invalid => failConfigDir("onda: --config-dir requires a non-empty directory"),
+        .path => |path| path,
+    };
+    const allocator = init.arena.allocator();
+    const cwd = std.process.currentPathAlloc(init.io, allocator) catch
+        failConfigDir("onda: unable to determine working directory for --config-dir");
+    const dir = cli.resolveConfigDir(allocator, raw, cwd) catch
+        failConfigDir("onda: unable to resolve --config-dir");
+    if (glib.setenv("XDG_CONFIG_HOME", dir.ptr, 1) == 0)
+        failConfigDir("onda: unable to set XDG_CONFIG_HOME for --config-dir");
+}
+
 pub fn main(init: std.process.Init) void {
-    gtk.init();
-    pearl.init();
+    const args = init.minimal.args.toSlice(init.arena.allocator()) catch return;
     i18n.init(std.heap.c_allocator);
     defer i18n.deinit();
+    applyConfigDir(init, args);
+
+    gtk.init();
+    pearl.init();
     const display = gdk.Display.getDefault() orelse return;
     gtk.IconTheme.getForDisplay(display).addResourcePath("/org/libpearl/icons");
 
@@ -22,7 +48,6 @@ pub fn main(init: std.process.Init) void {
     };
     defer state.deinit();
 
-    const args = init.minimal.args.toSlice(init.arena.allocator()) catch return;
     const allocator = std.heap.c_allocator;
     const argv = allocator.alloc(?[*:0]u8, args.len + 1) catch return;
     defer allocator.free(argv);
@@ -35,12 +60,18 @@ test {
     _ = @import("bootstrap/cli.zig");
     _ = @import("bootstrap/i18n.zig");
     _ = @import("bootstrap/pending.zig");
+    _ = @import("controller/appearance.zig");
+    _ = @import("controller/cursor_autohide.zig");
+    _ = @import("controller/overlay_visibility.zig");
     _ = @import("controller/seekbar.zig");
     _ = @import("controller/state.zig");
     _ = @import("controller/window_bridge.zig");
+    _ = @import("controller/window_sizing.zig");
     _ = @import("player/events.zig");
     _ = @import("player/mpv_node.zig");
     _ = @import("player/player.zig");
+    _ = @import("ui/control_bar.zig");
     _ = @import("ui/input.zig");
+    _ = @import("ui/overlay_style.zig");
     _ = @import("ui/surface.zig");
 }
