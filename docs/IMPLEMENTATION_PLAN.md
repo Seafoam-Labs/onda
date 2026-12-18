@@ -581,12 +581,12 @@ The binding stays mpv's; the window action is onda's projection.
   the control bar, follows the controls’ idle-hide/show-on-activity behavior,
   and toggles an overlay preferences panel with the same slide/fade animation
   idiom as the playlist panel.
-- libpearl 0.1.1 has no overlay style tokens (`theme/style.zig` Tokens covers
+- libpearl has no overlay style tokens (`theme/style.zig` Tokens covers
   component radii/borders/padding/shadow/motion only). Fallback: onda-local CSS
-  provider at priority 602, above libpearl's component provider 601 (note
-  `GTK_STYLE_PROVIDER_PRIORITY_APPLICATION` is 600, below 601), styling the
-  floating control bar for readability over video. Adopt libpearl overlay
-  tokens when shipped.
+  provider at `GTK_STYLE_PROVIDER_PRIORITY_USER + 2` (802), above libpearl
+  0.1.3's component provider at `USER + 1` (801) and below its layers at
+  `USER + 3` (803), styling the floating control bar and settings screen for
+  readability over video. Adopt libpearl overlay tokens when shipped.
 
 ### 9.2 Seekbar state machine
 

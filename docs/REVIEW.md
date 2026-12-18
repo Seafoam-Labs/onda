@@ -3,6 +3,19 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## libpearl 0.1.3 provider priority amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: raise onda's overlay CSS provider from priority 602 to
+  `GTK_STYLE_PROVIDER_PRIORITY_USER + 2` (802) to follow libpearl 0.1.3's
+  priority contract (component `USER + 1` = 801, app sheet `USER + 2` = 802,
+  layers `USER + 3` = 803). This restores translucent overlay panels and the
+  settings sidebar/nav-button styling that libpearl component rules had
+  overridden after the update. Settings nav buttons use the libpearl `flat`
+  class and control-radius token.
+- Sections updated: §9.1
+- Diagram: unchanged
+
 ## libpearl dependency resolution amendment — accepted December 18, 2026
 
 - Reviewer: project maintainer

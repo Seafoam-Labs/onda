@@ -5,6 +5,28 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## libpearl 0.1.3 styling compatibility, December 18, 2026
+
+- libpearl 0.1.3 moved its component stylesheet from priority 601 to
+  `GTK_STYLE_PROVIDER_PRIORITY_USER + 1` (801) and added layers at 803. Onda's
+  overlay provider was still 602, so libpearl's opaque `.pearl-card` rule won
+  over `.onda-control-bar`/`.onda-playlist-panel` alpha backgrounds and
+  libpearl's button rules won over the settings sidebar nav styling.
+- `src/ui/overlay_style.zig`: moved the overlay provider to
+  `GTK_STYLE_PROVIDER_PRIORITY_USER + 2` (802), the app-sheet slot between
+  libpearl components and layers. Settings sidebar nav items now use the
+  libpearl `flat` class and control-radius/control-outline tokens.
+- Updated spec §9.1, `docs/REVIEW.md`, and `docs/PROBES.md` probe 8 note.
+- No live GUI verification was performed; static and unit checks passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **75/75**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
 ## Phase 5 settings screen fixes (draft), December 18, 2026
 
 - `src/app.zig`: opening settings now pauses active playback via standard mpv

@@ -3,7 +3,9 @@
 const gdk = @import("gdk4");
 const gtk = @import("gtk4");
 
-pub const priority: c_uint = 602;
+/// libpearl 0.1.3 reserves USER+1 for components, USER+2 for the app sheet,
+/// and USER+3 for layers. Keep onda's per-widget overrides at the app sheet.
+pub const priority: c_uint = gtk.STYLE_PROVIDER_PRIORITY_USER + 2;
 
 const stylesheet =
     \\.onda-top-bar {
@@ -166,8 +168,8 @@ const stylesheet =
     \\.onda-settings-screen button.onda-settings-nav-item {
     \\  background: transparent;
     \\  color: var(--pearl-text);
-    \\  border: 1px solid transparent;
-    \\  border-radius: 12px;
+    \\  border: 1px solid var(--pearl-control-outline, transparent);
+    \\  border-radius: var(--pearl-radius-control, 12px);
     \\  padding: 8px 12px;
     \\  min-height: 24px;
     \\  box-shadow: none;

@@ -282,6 +282,7 @@ pub const SettingsScreen = struct {
         content.append(label.as(gtk.Widget));
         button.as(gtk.Button).setChild(content.as(gtk.Widget));
         const widget = button.as(gtk.Widget);
+        widget.addCssClass("flat");
         widget.addCssClass("onda-settings-nav-item");
         widget.setHalign(.fill);
         widget.setHexpand(1);
