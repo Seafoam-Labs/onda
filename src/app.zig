@@ -17,6 +17,7 @@ const cursor_autohide = @import("controller/cursor_autohide.zig");
 const feedback = @import("controller/feedback.zig");
 const media_filter = @import("controller/media_filter.zig");
 const overlay_visibility = @import("controller/overlay_visibility.zig");
+const playlist = @import("controller/playlist.zig");
 const preferences = @import("controller/preferences.zig");
 const state = @import("controller/state.zig");
 const seekbar = @import("controller/seekbar.zig");
@@ -402,7 +403,7 @@ pub const App = struct {
         _ = gtk.EventControllerMotion.signals.leave.connect(bar_motion, *App, onControlsLeave, self, .{});
         bar_widget.addController(bar_motion.as(gtk.EventController));
         overlay.addOverlay(bar_widget);
-        const panel_widget = self.playlist_panel.init(self.playlistPanelHandlers());
+        const panel_widget = self.playlist_panel.init(self.allocator, self.playlistPanelHandlers());
         const panel_motion = gtk.EventControllerMotion.new();
         panel_motion.as(gtk.EventController).setPropagationPhase(.capture);
         _ = gtk.EventControllerMotion.signals.enter.connect(panel_motion, *App, onPanelEnter, self, .{});
@@ -1046,6 +1047,8 @@ pub const App = struct {
         return .{
             .context = @ptrCast(self),
             .play_index = onPlaylistPlayIndex,
+            .move = onPlaylistMove,
+            .remove = onPlaylistRemove,
             .close = onPlaylistClose,
         };
     }
@@ -1070,6 +1073,27 @@ pub const App = struct {
         var buffer: [24]u8 = undefined;
         const text = formatZ(&buffer, "{d}", .{index}) orelse return;
         self.runCommand(&.{ "playlist-play-index", text });
+        self.showControlsActivity();
+    }
+
+    fn onPlaylistMove(context: *anyopaque, from: u32, to: u32) void {
+        const self = actionApp(context) orelse return;
+        const count = self.cache.playlist.entries.items.len;
+        const target = playlist.moveTarget(from, to, count) orelse return;
+        var from_buffer: [24]u8 = undefined;
+        var target_buffer: [24]u8 = undefined;
+        const from_text = formatZ(&from_buffer, "{d}", .{from}) orelse return;
+        const target_text = formatZ(&target_buffer, "{d}", .{target}) orelse return;
+        self.runCommand(&.{ "playlist-move", from_text, target_text });
+        self.showControlsActivity();
+    }
+
+    fn onPlaylistRemove(context: *anyopaque, index: u32) void {
+        const self = actionApp(context) orelse return;
+        if (index >= self.cache.playlist.entries.items.len) return;
+        var buffer: [24]u8 = undefined;
+        const text = formatZ(&buffer, "{d}", .{index}) orelse return;
+        self.runCommand(&.{ "playlist-remove", text });
         self.showControlsActivity();
     }
 

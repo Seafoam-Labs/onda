@@ -116,6 +116,21 @@ const stylesheet =
     \\  min-width: 24px;
     \\  font-variant-numeric: tabular-nums;
     \\}
+    \\.onda-playlist-panel .onda-playlist-handle {
+    \\  color: var(--pearl-secondary);
+    \\}
+    \\.onda-playlist-panel row:selected .onda-playlist-handle {
+    \\  color: var(--pearl-on-container);
+    \\}
+    \\.onda-playlist-panel .pearl-list-row.onda-playlist-dragging {
+    \\  opacity: 0.55;
+    \\}
+    \\.onda-playlist-panel .pearl-list-row.onda-playlist-drop-before {
+    \\  box-shadow: inset 0 2px 0 0 var(--pearl-primary);
+    \\}
+    \\.onda-playlist-panel .pearl-list-row.onda-playlist-drop-after {
+    \\  box-shadow: inset 0 -2px 0 0 var(--pearl-primary);
+    \\}
     \\.onda-track-menu .pearl-menu-item image {
     \\  color: var(--pearl-primary);
     \\}

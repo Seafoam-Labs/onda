@@ -5,6 +5,36 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 5 playlist reordering and removal, December 18, 2026
+
+- `src/controller/playlist.zig`: added pure `dropIndex` and `moveTarget`
+  helpers mapping row before/after drops to final indices and libmpv's
+  `playlist-move` target semantics (the target is the original entry index to
+  insert before; `count` appends), with unit tests for upward/downward moves,
+  no-ops, and boundary cases.
+- `src/ui/playlist_panel.zig`: playlist rows now have a drag handle and
+  remove button. Rows use `GtkDragSource`/`GtkDropTarget` with row indices
+  transported as strings, before/after drop indicators, drag visual state, and
+  selection restoration after cancelled drags. Row playback now runs from
+  `GtkListView` single-click activation instead of selection change, avoiding
+  playback starts during drags and mpv echo model rebuilds; unbound rows clear
+  their stored indices/indicators. Completed moves animate affected rows from
+  their previous offsets into place via a transient display CSS keyframe
+  provider (skipped with `pearl-reduced-motion`), cleaned up on timeout and
+  shutdown.
+- `src/app.zig`: playlist panel handlers issue standard mpv
+  `playlist-move` and `playlist-remove` commands; `src/ui/overlay_style.zig`
+  styles drag handles and drop markers.
+- No live GUI verification was performed; static and unit checks passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **77/77**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
 ## libpearl 0.1.3 styling compatibility, December 18, 2026
 
 - libpearl 0.1.3 moved its component stylesheet from priority 601 to

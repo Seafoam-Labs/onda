@@ -101,6 +101,26 @@ pub const Mirror = struct {
     }
 };
 
+/// Final index for dropping the source row before/after the target row.
+pub fn dropIndex(source_index: usize, target_index: usize, after: bool, count: usize) ?usize {
+    if (count == 0 or source_index >= count or target_index >= count) return null;
+    if (source_index == target_index) return null;
+    const destination = if (after)
+        (if (source_index < target_index) target_index else target_index + 1)
+    else
+        (if (source_index < target_index) target_index - 1 else target_index);
+    if (destination == source_index or destination >= count) return null;
+    return destination;
+}
+
+/// mpv playlist-move takes the original index of the entry to insert before
+/// (index == count appends), not the final destination index.
+pub fn moveTarget(source_index: usize, destination_index: usize, count: usize) ?usize {
+    if (count < 2 or source_index >= count or destination_index >= count) return null;
+    if (source_index == destination_index) return null;
+    return if (destination_index > source_index) destination_index + 1 else destination_index;
+}
+
 fn parseEntry(allocator: std.mem.Allocator, value: *const node.Value) std.mem.Allocator.Error!Entry {
     const filename_text = mapString(value, "filename") orelse "";
     const filename = try allocator.dupeSentinel(u8, filename_text, 0);
@@ -181,6 +201,35 @@ test "playlist mirror reports labels and active index" {
     try std.testing.expect(mirror.hasNextAfterId(12));
     try std.testing.expect(!mirror.hasNextAfterId(13));
     try std.testing.expect(!mirror.hasNextAfterId(99));
+}
+
+test "playlist drop index maps rows to final insertion positions" {
+    try std.testing.expect(dropIndex(0, 0, false, 4) == null);
+    try std.testing.expect(dropIndex(0, 0, true, 4) == null);
+    try std.testing.expectEqual(@as(?usize, 1), dropIndex(0, 2, false, 4));
+    try std.testing.expectEqual(@as(?usize, 2), dropIndex(0, 2, true, 4));
+    try std.testing.expect(dropIndex(0, 1, false, 4) == null);
+    try std.testing.expectEqual(@as(?usize, 1), dropIndex(0, 1, true, 4));
+    try std.testing.expectEqual(@as(?usize, 1), dropIndex(3, 1, false, 4));
+    try std.testing.expectEqual(@as(?usize, 2), dropIndex(3, 1, true, 4));
+    try std.testing.expectEqual(@as(?usize, 0), dropIndex(3, 0, false, 4));
+    try std.testing.expectEqual(@as(?usize, 3), dropIndex(0, 3, true, 4));
+    try std.testing.expect(dropIndex(2, 3, false, 4) == null);
+    try std.testing.expectEqual(@as(?usize, 3), dropIndex(2, 3, true, 4));
+    try std.testing.expect(dropIndex(0, 4, false, 4) == null);
+    try std.testing.expect(dropIndex(1, 0, false, 1) == null);
+}
+
+test "playlist move target matches mpv playlist-move semantics" {
+    try std.testing.expectEqual(@as(?usize, 2), moveTarget(0, 1, 4));
+    try std.testing.expectEqual(@as(?usize, 3), moveTarget(0, 2, 4));
+    try std.testing.expectEqual(@as(?usize, 4), moveTarget(0, 3, 4));
+    try std.testing.expectEqual(@as(?usize, 0), moveTarget(2, 0, 4));
+    try std.testing.expectEqual(@as(?usize, 1), moveTarget(2, 1, 4));
+    try std.testing.expectEqual(@as(?usize, 3), moveTarget(1, 2, 4));
+    try std.testing.expect(moveTarget(1, 1, 4) == null);
+    try std.testing.expect(moveTarget(0, 1, 1) == null);
+    try std.testing.expect(moveTarget(4, 0, 4) == null);
 }
 
 test "clearing or replacing a playlist mirror releases previous entries" {
