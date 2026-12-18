@@ -6,7 +6,19 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    const libpearl_prefix = b.option([]const u8, "libpearl-prefix", "Installed libpearl source tree") orelse "/usr/share/zig/libpearl";
+    const system_core = b.option(bool, "system-core", "Link the installed libpearl-1 core instead of building it in-tree") orelse true;
+    const libpearl = b.dependency("libpearl", .{
+        .target = target,
+        .optimize = optimize,
+        .@"system-core" = system_core,
+    });
+    const libpearl_i18n = b.dependency("libpearl_i18n", .{
+        .target = target,
+        .optimize = optimize,
+    });
+    const pearl_module = libpearl.module("libpearl");
+    const i18n_module = libpearl_i18n.module("libpearl-i18n");
+
     const gobject_dep = b.dependency("gobject", .{
         .target = target,
         .optimize = optimize,
@@ -21,41 +33,6 @@ pub fn build(b: *std.Build) void {
         .link_system_libs = &.{
             .{ .name = "mpv", .options = .{ .use_pkg_config = .yes } },
         },
-    });
-
-    const libpearl_pure = b.createModule(.{
-        .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ libpearl_prefix, "src/pure.zig" }) },
-        .target = target,
-        .optimize = optimize,
-    });
-    const libpearl_test_strings = b.createModule(.{
-        .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ libpearl_prefix, "src/testing.zig" }) },
-        .target = target,
-        .optimize = optimize,
-    });
-    libpearl_pure.addImport("test_strings", libpearl_test_strings);
-
-    const pearl_module = b.createModule(.{
-        .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ libpearl_prefix, "src/facade.zig" }) },
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-    for ([_][]const u8{ "gtk4", "gdk4", "gio2", "glib2", "gobject2" }) |name| {
-        pearl_module.addImport(name, gobject_dep.module(name));
-    }
-    pearl_module.addImport("libpearl_pure", libpearl_pure);
-    for ([_][]const u8{ "libpng", "libarchive", "libcurl" }) |name| {
-        pearl_module.linkSystemLibrary(name, .{ .use_pkg_config = .yes });
-    }
-    pearl_module.linkSystemLibrary("gtk4", .{ .use_pkg_config = .yes });
-    pearl_module.linkSystemLibrary("pearl-1", .{});
-
-    const i18n_module = b.createModule(.{
-        .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ libpearl_prefix, "i18n/src/root.zig" }) },
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
     });
 
     const root_module = b.createModule(.{

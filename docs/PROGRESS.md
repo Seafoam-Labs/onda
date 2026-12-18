@@ -5,6 +5,65 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## libpearl dependency resolution, December 18, 2026
+
+- `build.zig.zon`: added sibling path dependencies `.libpearl = .{ .path =
+  "../libpearl" }` and `.libpearl_i18n = .{ .path = "../libpearl/i18n" }`.
+- `build.zig`: switched to libpearl's own build modules via
+  `b.dependency("libpearl", .{ .target, .optimize, .@"system-core" =
+  system_core })`, `libpearl.module("libpearl")`, and
+  `b.dependency("libpearl_i18n", ...).module("libpearl-i18n")`. Removed the
+  manual `libpearl_pure`/facade/i18n module construction and the
+  `-Dlibpearl-prefix` option. Added libpearl's `-Dsystem-core` option with
+  onda default `true`, so plain builds link the installed shared
+  `libpearl-1` core; `-Dsystem-core=false` builds the core in-tree.
+- Dev workspace and packaging convention: sibling `../libpearl` symlink to
+  `/usr/share/zig/libpearl` (created locally, untracked).
+- Updated spec §3 item 1, §11.1–§11.3, §12 Phase 1, `docs/REVIEW.md`, and
+  `docs/PROBES.md` probe 6 note.
+
+Checks actually run:
+
+- `zig build`: pass; `ldd zig-out/bin/onda` and `readelf -d` show
+  `libpearl-1.so.0` from `/usr/lib/libpearl-1.so.0`.
+- `zig build test`: pass, **75/75**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig build -Dsystem-core=false`: pass; `ldd` has no `libpearl-1` dependency.
+- `zig build test -Dsystem-core=false`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+## Phase 5 settings screen layout refactor (draft), December 18, 2026
+
+- Replaced the floating preferences panel with `src/ui/settings_screen.zig`, a
+  dedicated full-content screen that takes over the video area below the top
+  bar. Windowed uses the native titlebar; fullscreen pins the overlay top bar
+  and offsets the settings screen below it.
+- Layout: left sidebar (`Settings` heading, grouped navigation under `Player`
+  and `Application` with Playback, Video, Audio, Subtitles, Interface,
+  Advanced), right main column with page header, scrollable page stack, and a
+  persistent footer containing the error line plus Cancel/Save actions.
+- Placeholder pages use a quiet card for the sections that will receive
+  options next; Advanced keeps the existing extra-mpv-options editor, moved
+  into the new card layout. The top-bar Preferences button is now an active
+  toggle, and opening Open/Playlist while settings are visible leaves the
+  screen first.
+- While settings are visible, player controls and the playlist panel are
+  hidden, cursor autohide holds the cursor visible, and fullscreen top-bar
+  overlay visibility is pinned. The settings layout uses Pearl palette tokens
+  (`low` sidebar, `container` surface, `high` cards, primary selection).
+- Specification, diagram, and review record remain intentionally untouched
+  while the layout is being evaluated live. No live GUI verification was
+  performed; static and unit checks passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **75/75**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
 ## Phase 5 layout experiment (draft): solid top bar, December 18, 2026
 
 - Replaced the floating top-left Preferences button with a solid top bar in

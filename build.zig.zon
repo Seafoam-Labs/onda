@@ -14,6 +14,8 @@
             .url = "https://codeberg.org/ziglang/translate-c/archive/2.0.2.tar.gz",
             .hash = "translate_c-2.0.2-Q_BUWvBNBwBgPKQJPblip6M7AHNK_IPNPmyv4rSIQMQc",
         },
+        .libpearl = .{ .path = "../libpearl" },
+        .libpearl_i18n = .{ .path = "../libpearl/i18n" },
     },
     .paths = .{
         "build.zig",

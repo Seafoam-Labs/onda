@@ -96,13 +96,14 @@ persistent chrome and common feedback are Pearl.
 
 ## 3. Decision ledger (locked)
 
-1. Consume installed libpearl from its source tree `/usr/share/zig/libpearl/`
-   (overridable via `-Dlibpearl-prefix`) by constructing the `libpearl` facade
-   and `libpearl_pure` modules directly in `build.zig` from host-system paths
-   (`.cwd_relative` / `b.graph.cwdRelativePath`), linking `pearl-1`, `gtk4`,
-   `libpng`, `libarchive`, `libcurl`; reuse its exact gobject + translate_c
-   pins. Zig 0.17.1 path dependencies are relative to the build root and reject
-   absolute paths, so libpearl is not a `build.zig.zon` path dependency.
+1. Resolve libpearl through `build.zig.zon` path dependencies to the sibling
+   installed source tree (`../libpearl` and `../libpearl/i18n`; dev/packaging
+   links `/usr/share/zig/libpearl/` as the sibling `libpearl` directory),
+   consuming libpearl's own build modules `libpearl` and `libpearl-i18n` instead
+   of duplicating their module wiring in onda. Use libpearl's `-Dsystem-core`
+   option, defaulting to `true` for onda so plain builds link the installed
+   shared `libpearl-1` core while `false` builds the core in-tree. Reuse
+   libpearl's exact gobject + translate_c pins.
 2. **Fidelity principle** (§1). Supersedes the earlier Celluloid-baseline framing.
 3. **Load everything upstream loads**: libmpv defaults `config=no` and
    `input-default-bindings=no`; onda overrides both to `yes` (§5.1) so
@@ -714,21 +715,24 @@ during playback exits cleanly via this sequence.
 - dependencies:
   - `gobject`: identical url+hash to libpearl's (§2) so instances unify.
   - `translate_c`: identical url+hash to libpearl's (§2).
-  - libpearl is **not** a manifest dependency: its source tree is a
-    host-system path (Zig 0.17.1 rejects absolute package paths).
+  - `libpearl`: path `../libpearl` (sibling `libpearl` directory/symlink to
+    the installed source tree `/usr/share/zig/libpearl/`).
+  - `libpearl_i18n`: path `../libpearl/i18n`.
 
 ### 11.2 `build.zig`
 
-- `libpearl_prefix = b.option([]const u8, "libpearl-prefix", ...) orelse
-  "/usr/share/zig/libpearl"`. Resolve installed source files with
-  `.cwd_relative` (or `b.graph.cwdRelativePath`); never create a symlink or
-  copy the tree.
-- Create `libpearl_pure` from `<prefix>/src/pure.zig`, add the `test_strings`
-  import from `<prefix>/src/testing.zig`, then create the facade module from
-  `<prefix>/src/facade.zig`. The facade gets imports `gtk4`, `gdk4`, `gio2`,
-  `glib2`, `gobject2`, and `libpearl_pure`; links `libpng`, `libarchive`,
-  `libcurl`, `gtk4`, and the installed system core `pearl-1`. Import it into
-  onda as `pearl`.
+- `system_core = b.option(bool, "system-core", "Link the installed libpearl-1
+  core instead of building it in-tree") orelse true`.
+- `libpearl = b.dependency("libpearl", .{ .target = target, .optimize =
+  optimize, .@"system-core" = system_core })`; import
+  `libpearl.module("libpearl")` into onda as `pearl`.
+- `libpearl_i18n = b.dependency("libpearl_i18n", .{ .target = target,
+  .optimize = optimize })`; import `libpearl_i18n.module("libpearl-i18n")` as
+  `pearl_i18n`.
+- `system-core=true` links the installed shared core `pearl-1` (default for
+  onda so compatible core updates apply without rebuilding); `false` embeds
+  libpearl's static in-tree core. Dev/packaging provides the sibling `libpearl`
+  link to `/usr/share/zig/libpearl/`; do not copy the tree into the repo.
 - GTK modules from the **same** gobject instance:
   `b.dependency("gobject", .{...}).module("gtk4"|"gdk4"|"gio2"|"glib2"|"gobject2")`.
   Add them as imports to onda's root module. Do **not** add a second gobject copy.
@@ -742,8 +746,9 @@ during playback exits cleanly via this sequence.
 - GDK backend display getters: add gobject modules `gdkwayland4` and `gdkx114`
   from the same dependency instance (no translate_c headers needed); verified in
   the Phase 1 render probe on both backends.
-- The facade already links gtk4 + libpng/libarchive/libcurl; onda inherits those.
-  `glib-compile-resources` runs inside libpearl's build.
+- libpearl's facade module supplies its own GTK/libpng/libarchive/libcurl/core
+  dependencies; onda imports the module without duplicating them.
+  `glib-compile-resources` runs inside libpearl's build when needed.
 - Executable `onda`; install desktop `org.aqueous.Onda.desktop`, icon
   `org.aqueous.Onda`, metainfo. `zig build test` (§12.4).
 
@@ -751,6 +756,8 @@ during playback exits cleanly via this sequence.
 
 - Facade module name is **`libpearl`** (libpearl `build.zig:88`); the demo aliases it
   `pearl`. onda chooses the alias explicitly in `build.zig`; do not guess.
+- i18n module name is **`libpearl-i18n`** (libpearl `i18n/build.zig`); onda
+  aliases it as `pearl_i18n`.
 - GTK module names: `gtk4`, `gdk4`, `gio2`, `glib2`, `gobject2` (zig-gobject).
 
 ---
@@ -758,9 +765,10 @@ during playback exits cleanly via this sequence.
 ## 12. Phases & acceptance criteria (corrected)
 
 ### Phase 1 — wiring & render spike
-Build against installed libpearl (source tree from `-Dlibpearl-prefix`, default
-`/usr/share/zig/libpearl`) + mpv on Zig 0.17.1; play video in a libpearl-styled
-window with a Pearl control bar overlay.
+Build against installed libpearl via sibling path dependencies (`../libpearl`
+and `../libpearl/i18n`, linked to `/usr/share/zig/libpearl/`) with the default
+dynamic `-Dsystem-core=true`, plus mpv on Zig 0.17.1; play video in a
+libpearl-styled window with a Pearl control bar overlay.
 - Builds; dependency instances unify (no duplicate gobject).
 - Video renders (correct FBO/flip/viewport); resize, fullscreen toggle, hide/show
   video area cause no crash; a second file plays afterwards.

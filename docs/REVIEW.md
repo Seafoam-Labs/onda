@@ -3,6 +3,20 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## libpearl dependency resolution amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: consume libpearl through `build.zig.zon` path dependencies to the
+  sibling `../libpearl` and `../libpearl/i18n` trees (dev/packaging links
+  `/usr/share/zig/libpearl/` as `libpearl`), delegating module wiring to
+  libpearl's own `build.zig`. Restore libpearl's `-Dsystem-core` option,
+  defaulting to `true` for onda so plain builds link the installed shared
+  `libpearl-1` core while `false` builds the core in-tree. Remove the
+  `-Dlibpearl-prefix` host-path module construction. Supersedes the December
+  16 build-wiring amendment.
+- Sections updated: §3 item 1, §11.1, §11.2, §11.3, §12 Phase 1
+- Diagram: unchanged (build wiring only)
+
 ## Phase 5 theming support amendment — accepted December 18, 2026
 
 - Reviewer: project maintainer
