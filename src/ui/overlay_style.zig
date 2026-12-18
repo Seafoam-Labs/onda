@@ -21,6 +21,9 @@ const stylesheet =
     \\  transform: translateY(260px);
     \\  opacity: 0;
     \\}
+    \\.pearl-light .onda-control-bar {
+    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-outline), 0.45);
+    \\}
     \\.onda-control-bar .pearl-secondary {
     \\  color: var(--pearl-text);
     \\}

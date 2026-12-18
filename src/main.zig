@@ -2,12 +2,42 @@
 
 const std = @import("std");
 const gdk = @import("gdk4");
+const glib = @import("glib2");
 const gtk = @import("gtk4");
 const pearl = @import("pearl");
 const app = @import("app.zig");
+const cli = @import("bootstrap/cli.zig");
 const i18n = @import("bootstrap/i18n.zig");
 
+fn applyConfigDir(init: std.process.Init, args: anytype) void {
+    const option = cli.configDirOption(args);
+    const raw = switch (option) {
+        .none => return,
+        .invalid => {
+            std.log.err("onda: --config-dir requires a non-empty directory", .{});
+            std.process.exit(2);
+        },
+        .path => |path| path,
+    };
+    const allocator = init.arena.allocator();
+    const cwd = std.process.currentPathAlloc(init.io, allocator) catch {
+        std.log.err("onda: unable to determine working directory for --config-dir", .{});
+        std.process.exit(2);
+    };
+    const dir = cli.resolveConfigDir(allocator, raw, cwd) catch {
+        std.log.err("onda: unable to resolve --config-dir", .{});
+        std.process.exit(2);
+    };
+    if (glib.setenv("XDG_CONFIG_HOME", dir.ptr, 1) == 0) {
+        std.log.err("onda: unable to set XDG_CONFIG_HOME for --config-dir", .{});
+        std.process.exit(2);
+    }
+}
+
 pub fn main(init: std.process.Init) void {
+    const args = init.minimal.args.toSlice(init.arena.allocator()) catch return;
+    applyConfigDir(init, args);
+
     gtk.init();
     pearl.init();
     i18n.init(std.heap.c_allocator);
@@ -22,7 +52,6 @@ pub fn main(init: std.process.Init) void {
     };
     defer state.deinit();
 
-    const args = init.minimal.args.toSlice(init.arena.allocator()) catch return;
     const allocator = std.heap.c_allocator;
     const argv = allocator.alloc(?[*:0]u8, args.len + 1) catch return;
     defer allocator.free(argv);
@@ -35,6 +64,7 @@ test {
     _ = @import("bootstrap/cli.zig");
     _ = @import("bootstrap/i18n.zig");
     _ = @import("bootstrap/pending.zig");
+    _ = @import("controller/appearance.zig");
     _ = @import("controller/cursor_autohide.zig");
     _ = @import("controller/overlay_visibility.zig");
     _ = @import("controller/seekbar.zig");

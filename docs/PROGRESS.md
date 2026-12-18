@@ -5,6 +5,57 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Test-only `--config-dir` override, December 18, 2026
+
+- Added `--config-dir=DIR` parsing in `src/bootstrap/cli.zig` and applied in
+  `src/main.zig` before `gtk.init()`/`pearl.init()`/mpv initialization: sets
+  `XDG_CONFIG_HOME` for this process only after resolving `DIR` against the
+  process cwd, so GTK settings/theme and mpv user config can be tested from a
+  temporary directory without modifying `~/.config`.
+- Empty values and resolution/export failures log an error and exit nonzero.
+  `--` still ends option parsing, and `cli.parse` recognizes the option without
+  reporting it as unknown. Updated `--help` usage text.
+- Updated spec §10.2, `docs/ONDA.mmd`, and recorded the amendment in
+  `docs/REVIEW.md`.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **47/47**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Runtime GUI verification not run (no display/config mutation); the override is
+  ready for the maintainer to test light mode with a temporary config dir.
+
+## Phase 3 batch 5: Light/dark appearance fallback, December 18, 2026
+
+- Added `src/controller/appearance.zig`: pure mapping from GTK's
+  `gtk-application-prefer-dark-theme` setting to Pearl's `pearl-dark` /
+  `pearl-light` scope and `theme.dark` / `theme.light` palette.
+- App now reads `Gtk.Settings:gtk-application-prefer-dark-theme` at startup and
+  listens for live changes. Applying an appearance calls
+  `pearl.Style.setPalette` with the selected scope/palette and swaps the
+  window's `pearl-dark` / `pearl-light` classes; the overlay's `--pearl-*`
+  tokens inherit the active palette. The initial light appearance is applied
+  before the window is created so startup does not flash the dark palette.
+- Added a light-scope dark outline shadow to `.onda-control-bar` so the
+  floating bar remains distinguishable over bright video; all other overlay
+  colors still come from Pearl palette tokens.
+- Per spec §9.5 / probe 5 fallback, this uses GTK's prefer-dark setting instead
+  of the unavailable committed-appearance accessor. Following the user's custom
+  Pearl/GTK palette and live committed appearance (`appearance_client`) is
+  deferred to the next phase along with menus and the rest of MVP polish.
+- No runtime GUI visual check performed (desktop interaction avoided); live
+  verification of both appearances and overlay readability remains for the
+  user.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **46/46**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Final overlay stylesheet parsed with zero headless GTK `CssProvider` errors
+  (including the new light scope selector).
+
 ## Phase 3 batch 4: Cursor autohide, December 17, 2026
 
 - Added `src/controller/cursor_autohide.zig`: pure cursor-autohide state

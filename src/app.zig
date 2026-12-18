@@ -5,12 +5,14 @@ const gdk = @import("gdk4");
 const gio = @import("gio2");
 const glib = @import("glib2");
 const glibunix = @import("glibunix2");
+const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const mpv = @import("mpv");
 const pearl = @import("pearl");
 const cli = @import("bootstrap/cli.zig");
 const i18n = @import("bootstrap/i18n.zig");
 const pending = @import("bootstrap/pending.zig");
+const appearance = @import("controller/appearance.zig");
 const cursor_autohide = @import("controller/cursor_autohide.zig");
 const overlay_visibility = @import("controller/overlay_visibility.zig");
 const state = @import("controller/state.zig");
@@ -29,6 +31,9 @@ pub const App = struct {
     gtk_app: *gtk.Application,
     style: pearl.Style,
     overlay_style: overlay_style.OverlayStyle,
+    gtk_settings: ?*gtk.Settings = null,
+    prefer_dark_handler: c_ulong = 0,
+    appearance: appearance.Variant = .dark,
     player: player.Player = undefined,
     surface: surface.Surface = undefined,
     input: input.Input = undefined,
@@ -84,6 +89,15 @@ pub const App = struct {
         self.applied_window_scale = self.cache.window_scale;
         self.applied_window_minimized = self.cache.window_minimized;
         self.applied_window_maximized = self.cache.window_maximized;
+        self.gtk_settings = gtk.Settings.getForDisplay(display);
+        self.prefer_dark_handler = gobject.Object.signals.notify.connect(
+            self.gtk_settings.?.as(gobject.Object),
+            *App,
+            onSettingsNotify,
+            self,
+            .{},
+        );
+        self.syncAppearance();
         _ = gio.Application.signals.activate.connect(self.gtk_app.as(gio.Application), *App, onActivate, self, .{});
         _ = gio.Application.signals.command_line.connect(self.gtk_app.as(gio.Application), *App, onCommandLine, self, .{});
         self.signal_source_id = glibunix.signalAdd(@intCast(@backingInt(std.posix.SIG.TERM)), onSigterm, @ptrCast(self));
@@ -105,6 +119,13 @@ pub const App = struct {
         if (self.signal_source_id != 0) {
             _ = glib.Source.remove(self.signal_source_id);
             self.signal_source_id = 0;
+        }
+        if (self.gtk_settings) |settings| {
+            if (self.prefer_dark_handler != 0) {
+                gobject.signalHandlerDisconnect(settings.as(gobject.Object), self.prefer_dark_handler);
+                self.prefer_dark_handler = 0;
+            }
+            self.gtk_settings = null;
         }
         if (self.ui_initialized) self.input.deinit();
         if (self.window) |window| window.destroy();
@@ -139,6 +160,47 @@ pub const App = struct {
         self.showWindow();
     }
 
+    fn preferDark(settings: *gtk.Settings) bool {
+        var value = gobject.ext.Value.new(c_int);
+        defer value.unset();
+        gobject.Object.getProperty(
+            settings.as(gobject.Object),
+            gtk.Settings.properties.gtk_application_prefer_dark_theme.name,
+            &value,
+        );
+        return gobject.ext.Value.get(&value, c_int) != 0;
+    }
+
+    fn syncAppearance(self: *App) void {
+        const settings = self.gtk_settings orelse return;
+        const variant = appearance.fromPreferDark(preferDark(settings));
+        if (variant == self.appearance) return;
+        self.applyAppearance(variant);
+    }
+
+    fn applyAppearance(self: *App, variant: appearance.Variant) void {
+        const scope = appearance.scope(variant);
+        const palette: pearl.theme.Palette = switch (variant) {
+            .dark => pearl.theme.dark,
+            .light => pearl.theme.light,
+        };
+        self.style.setPalette(scope, palette);
+        if (self.window) |window| {
+            const widget = window.as(gtk.Widget);
+            widget.removeCssClass("pearl-dark");
+            widget.removeCssClass("pearl-light");
+            self.style.apply(widget);
+        }
+        self.appearance = variant;
+    }
+
+    fn onSettingsNotify(_: *gobject.Object, pspec: *gobject.ParamSpec, self: *App) callconv(.c) void {
+        if (self.shutting_down) return;
+        const name = std.mem.span(pspec.f_name orelse return);
+        if (!std.mem.eql(u8, name, gtk.Settings.properties.gtk_application_prefer_dark_theme.name)) return;
+        self.syncAppearance();
+    }
+
     fn onCommandLine(_: *gio.Application, command_line: *gio.ApplicationCommandLine, self: *App) callconv(.c) c_int {
         var argc: c_int = 0;
         const raw_args = command_line.getArguments(&argc);
@@ -152,7 +214,7 @@ pub const App = struct {
         }
 
         if (cli.wantsHelp(args)) {
-            command_line.printLiteral(i18n.tr("Usage: onda [FILES...]\n\n  --help, -h     Show this help\n  --version      Show version\n").ptr);
+            command_line.printLiteral(i18n.tr("Usage: onda [OPTIONS...] [FILES...]\n\n  --config-dir=DIR  Use DIR as XDG_CONFIG_HOME for this process\n  --help, -h        Show this help\n  --version         Show version\n").ptr);
             return 0;
         }
 
