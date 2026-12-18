@@ -5,6 +5,57 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 5 MPRIS, December 18, 2026
+
+- Added `src/mpris.zig`: GDBus through the existing `gio2`/`glib2` bindings on
+  the GLib main context, with no new thread zone. Owns
+  `org.mpris.MediaPlayer2.onda` at `/org/mpris/MediaPlayer2` and implements
+  `org.mpris.MediaPlayer2` (`Raise`, `Quit`, `CanQuit`, `CanRaise`,
+  `Fullscreen`, `CanSetFullscreen`, `HasTrackList`, `Identity`,
+  `DesktopEntry`, `SupportedUriSchemes`, `SupportedMimeTypes`) and
+  `org.mpris.MediaPlayer2.Player` (`Next`, `Previous`, `Pause`, `PlayPause`,
+  `Stop`, `Play`, `Seek`, `SetPosition`, `OpenUri`, `Seeked`,
+  `PlaybackStatus`, `LoopStatus`, `Rate`, `Shuffle`, `Metadata`, `Volume`,
+  `Position`, `MinimumRate`, `MaximumRate`, and the `Can*` properties).
+  PropertiesChanged is emitted only for changed projected properties; Position
+  is read live from the cache and reported via Seeked after seek completion.
+- Added `src/controller/metadata.zig` and extended
+  `src/controller/state.zig`: observe and cache `metadata` (title, artist,
+  album), `loop-file`, `loop-playlist`, and `shuffle` in addition to the
+  existing MPRIS-relevant properties. Playlist entries remain the source for
+  track ids (`/org/aqueous/Onda/Track/<entry-id>`); stopped state reports empty
+  Metadata and Navigation/Seek capabilities follow mpv state.
+- `src/app.zig`: initializes MPRIS with the read-only state cache and maps
+  remote actions to standard mpv commands (`playlist-next`, `playlist-prev`,
+  `set pause`, `cycle pause`, `stop`, `seek relative`/`absolute`,
+  `loadfile replace`, `set volume`, `set speed`, `set loop-file`/
+  `loop-playlist`, `set shuffle`/`playlist-shuffle`, `cycle fullscreen`);
+  Raise presents the window, Quit exits, relevant state changes call sync, and
+  teardown unowns/unregisters MPRIS before destroying the player/cache.
+- Added unit tests for metadata parsing, the new state reducers, MPRIS state
+  projection, loop/rate/volume/time conversions, and snapshot-relevant property
+  filtering.
+- Headless private-bus smoke verification (isolated `dbus-run-session`, isolated
+  XDG dirs, headless Broadway service mode with `ao=null`): bus introspection
+  exposed both MPRIS interfaces; initial state reported Stopped with empty
+  Metadata and disabled capabilities; `OpenUri` of a tagged MP3 reported Playing
+  plus Metadata (`mpris:trackid`, `mpris:length`, `xesam:title`,
+  `xesam:artist`, `xesam:album`); Pause/Play, relative Seek, SetPosition,
+  Volume, Rate, LoopStatus (Track/Playlist), Shuffle, Stop, and Quit all took
+  effect. `PropertiesChanged` was observed for playback, metadata, seekability,
+  volume, loop, shuffle, and stop transitions; `Seeked` was observed after
+  seek completion.
+- No live GUI verification was performed; probe 11 remains in progress.
+  Normative specification, diagram, and review record are unchanged.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **85/85**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
 ## Phase 5 playlist reordering and removal, December 18, 2026
 
 - `src/controller/playlist.zig`: added pure `dropIndex` and `moveTarget`

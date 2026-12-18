@@ -64,6 +64,7 @@ test {
     _ = @import("controller/cursor_autohide.zig");
     _ = @import("controller/feedback.zig");
     _ = @import("controller/media_filter.zig");
+    _ = @import("controller/metadata.zig");
     _ = @import("controller/overlay_visibility.zig");
     _ = @import("controller/playlist.zig");
     _ = @import("controller/preferences.zig");
@@ -73,6 +74,7 @@ test {
     _ = @import("controller/tracks.zig");
     _ = @import("controller/window_bridge.zig");
     _ = @import("controller/window_sizing.zig");
+    _ = @import("mpris.zig");
     _ = @import("player/events.zig");
     _ = @import("player/mpv_node.zig");
     _ = @import("player/player.zig");

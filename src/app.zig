@@ -26,6 +26,7 @@ const tracks = @import("controller/tracks.zig");
 const window_bridge = @import("controller/window_bridge.zig");
 const window_sizing = @import("controller/window_sizing.zig");
 const events = @import("player/events.zig");
+const mpris = @import("mpris.zig");
 const player = @import("player/player.zig");
 const control_bar = @import("ui/control_bar.zig");
 const input = @import("ui/input.zig");
@@ -87,6 +88,7 @@ pub const App = struct {
     seek_latched: bool = false,
     seek_restarted: bool = false,
     seek_tick_source: c_uint = 0,
+    mpris: mpris.Mpris = .{},
     cache: state.State = .{},
     applied_window_scale: ?f64 = null,
     window_scale_event_seen: bool = false,
@@ -178,6 +180,7 @@ pub const App = struct {
         _ = gio.Application.signals.activate.connect(self.gtk_app.as(gio.Application), *App, onActivate, self, .{});
         _ = gio.Application.signals.command_line.connect(self.gtk_app.as(gio.Application), *App, onCommandLine, self, .{});
         self.signal_source_id = glibunix.signalAdd(@intCast(@backingInt(std.posix.SIG.TERM)), onSigterm, @ptrCast(self));
+        self.mpris.init(self.allocator, &self.cache, self.mprisHandlers());
     }
 
     pub fn run(self: *App, argc: c_int, argv: [*][*:0]u8) c_int {
@@ -193,6 +196,7 @@ pub const App = struct {
     pub fn deinit(self: *App) void {
         self.beginTeardown();
 
+        self.mpris.deinit();
         self.player.clearWakeupCallback();
         if (self.ui_initialized) self.surface.clearUpdateCallback();
         self.player.invalidateIdles();
@@ -228,6 +232,7 @@ pub const App = struct {
     fn beginTeardown(self: *App) void {
         if (self.shutting_down) return;
         self.shutting_down = true;
+        self.mpris.deinit();
         self.theme_observer.deinit();
         if (self.seek_tick_source != 0) {
             _ = glib.Source.remove(self.seek_tick_source);
@@ -757,6 +762,92 @@ pub const App = struct {
         }
     }
 
+    fn mprisHandlers(self: *App) mpris.Handlers {
+        return .{
+            .context = @ptrCast(self),
+            .action = onMprisAction,
+        };
+    }
+
+    fn onMprisAction(context: ?*anyopaque, action: mpris.Action) void {
+        const raw = context orelse return;
+        const self = actionApp(raw) orelse return;
+        switch (action) {
+            .next => self.runCommand(&.{"playlist-next"}),
+            .previous => self.runCommand(&.{"playlist-prev"}),
+            .pause => self.runCommand(&.{ "set", "pause", "yes" }),
+            .play_pause => self.runCommand(&.{ "cycle", "pause" }),
+            .stop => self.runCommand(&.{"stop"}),
+            .play => {
+                if (!self.cache.idle_active and self.cache.pause) {
+                    self.runCommand(&.{ "set", "pause", "no" });
+                }
+            },
+            .seek_relative => |offset_us| {
+                if (offset_us == 0) return;
+                const seconds = @as(f64, @floatFromInt(offset_us)) / 1_000_000.0;
+                var buffer: [64]u8 = undefined;
+                const text = formatZ(&buffer, "{d:.6}", .{seconds}) orelse return;
+                self.runCommand(&.{ "seek", text, "relative" });
+            },
+            .set_position => |position_us| {
+                if (position_us < 0) return;
+                const seconds = @as(f64, @floatFromInt(position_us)) / 1_000_000.0;
+                var buffer: [64]u8 = undefined;
+                const text = formatZ(&buffer, "{d:.6}", .{seconds}) orelse return;
+                self.runCommand(&.{ "seek", text, "absolute" });
+            },
+            .open_uri => |uri| {
+                if (uri.len == 0) return;
+                const file = self.allocator.dupeSentinel(u8, uri, 0) catch return;
+                defer self.allocator.free(file);
+                self.loadFile(file, .replace);
+            },
+            .set_volume => |volume| {
+                if (!std.math.isFinite(volume)) return;
+                const percent = @max(0, volume * 100.0);
+                var buffer: [64]u8 = undefined;
+                const text = formatZ(&buffer, "{d:.2}", .{percent}) orelse return;
+                self.runCommand(&.{ "set", "volume", text });
+            },
+            .set_rate => |rate| {
+                if (!std.math.isFinite(rate) or rate <= 0) return;
+                var buffer: [64]u8 = undefined;
+                const text = formatZ(&buffer, "{d:.6}", .{rate}) orelse return;
+                self.runCommand(&.{ "set", "speed", text });
+            },
+            .set_loop_status => |loop_status| switch (loop_status) {
+                .none => {
+                    self.runCommand(&.{ "set", "loop-file", "no" });
+                    self.runCommand(&.{ "set", "loop-playlist", "no" });
+                },
+                .track => {
+                    self.runCommand(&.{ "set", "loop-file", "inf" });
+                    self.runCommand(&.{ "set", "loop-playlist", "no" });
+                },
+                .playlist => {
+                    self.runCommand(&.{ "set", "loop-playlist", "inf" });
+                    self.runCommand(&.{ "set", "loop-file", "no" });
+                },
+            },
+            .set_shuffle => |shuffle| {
+                if (self.cache.shuffle == shuffle) return;
+                if (shuffle) {
+                    self.runCommand(&.{ "set", "shuffle", "yes" });
+                    self.runCommand(&.{"playlist-shuffle"});
+                } else {
+                    self.runCommand(&.{ "set", "shuffle", "no" });
+                }
+            },
+            .set_fullscreen => |fullscreen| {
+                if (self.cache.fullscreen == fullscreen) return;
+                self.runCommand(&.{ "cycle", "fullscreen" });
+            },
+            .raise => self.showWindow(),
+            .quit => self.gtk_app.as(gio.Application).quit(),
+        }
+    }
+
     fn topBarHandlers(self: *App) top_bar.Handlers {
         return .{
             .context = @ptrCast(self),
@@ -1278,12 +1369,20 @@ pub const App = struct {
         }
         if (self.shutting_down) return;
 
+        const change = events.propertyChange(event);
+        const relevant_mpris_event = id == mpv.MPV_EVENT_START_FILE or id == mpv.MPV_EVENT_END_FILE or id == mpv.MPV_EVENT_IDLE;
+        const relevant_mpris_property = if (change) |prop| mpris.propertyAffectsSnapshot(prop.name) else false;
+        const was_seeking = self.cache.seeking;
         self.cache.applyEvent(self.allocator, event) catch |err| {
             std.log.err("state update failed: {s}", .{@errorName(err)});
         };
+        if (relevant_mpris_event or relevant_mpris_property) self.mpris.sync();
+        if (was_seeking and !self.cache.seeking and id == mpv.MPV_EVENT_PLAYBACK_RESTART) {
+            const position = self.player.getPropertyDouble("time-pos") catch self.cache.time_pos;
+            self.mpris.emitSeeked(mpris.positionMicros(position));
+        }
         if (id == mpv.MPV_EVENT_VIDEO_RECONFIG) self.applyVideoSizing();
 
-        const change = events.propertyChange(event);
         if (id == mpv.MPV_EVENT_SEEK) {
             self.seek_restarted = false;
         }
