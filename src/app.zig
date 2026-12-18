@@ -14,6 +14,7 @@ const i18n = @import("bootstrap/i18n.zig");
 const pending = @import("bootstrap/pending.zig");
 const appearance = @import("controller/appearance.zig");
 const cursor_autohide = @import("controller/cursor_autohide.zig");
+const feedback = @import("controller/feedback.zig");
 const overlay_visibility = @import("controller/overlay_visibility.zig");
 const state = @import("controller/state.zig");
 const seekbar = @import("controller/seekbar.zig");
@@ -26,7 +27,9 @@ const control_bar = @import("ui/control_bar.zig");
 const input = @import("ui/input.zig");
 const overlay_style = @import("ui/overlay_style.zig");
 const playlist_panel = @import("ui/playlist_panel.zig");
+const status_overlay = @import("ui/status_overlay.zig");
 const surface = @import("ui/surface.zig");
+const toast = @import("ui/toast.zig");
 
 pub const App = struct {
     allocator: std.mem.Allocator,
@@ -48,9 +51,12 @@ pub const App = struct {
     cursor: cursor_autohide.CursorAutohide = .{},
     window: ?*gtk.Window = null,
     overlay: ?*gtk.Overlay = null,
-    status_widget: ?*gtk.Widget = null,
-    status_title: ?*gtk.Label = null,
-    status_detail: ?*gtk.Label = null,
+    status_overlay: status_overlay.StatusOverlay = .{},
+    toast: toast.Toast = .{},
+    feedback: feedback.Feedback = .{},
+    context_failed: bool = false,
+    awaiting_playback_restart: bool = false,
+    external_seek_pending: bool = false,
     seekbar: seekbar.Seekbar = .{},
     seek_latched: bool = false,
     seek_restarted: bool = false,
@@ -153,6 +159,8 @@ pub const App = struct {
         if (self.ui_initialized) {
             self.control_bar.shutdown();
             self.playlist_panel.shutdown();
+            self.status_overlay.shutdown();
+            self.toast.shutdown();
             self.input.shutdown();
             self.surface.beginShutdown();
         }
@@ -284,6 +292,8 @@ pub const App = struct {
         panel_widget.addController(panel_motion.as(gtk.EventController));
         overlay.addOverlay(panel_widget);
         overlay.setMeasureOverlay(panel_widget, 0);
+        self.status_overlay.init(overlay);
+        self.toast.init(overlay);
         window.setChild(overlay.as(gtk.Widget));
 
         self.window = window;
@@ -301,6 +311,7 @@ pub const App = struct {
         self.playlist_panel.setVisible(self.playlist_visible);
         self.control_bar.setPlaylistOpen(self.playlist_visible);
         self.control_bar.updateTracks(&self.cache.tracks);
+        self.feedback.resetBaseline(self.feedbackSnapshot());
         self.seek_tick_source = glib.timeoutAdd(@intCast(seekbar.tick_poll_ms), onSeekTick, @ptrCast(self));
         window.present();
         window.setFocus(area.as(gtk.Widget));
@@ -326,6 +337,7 @@ pub const App = struct {
             self.control_bar.updateSeekView(self.seekbar.view());
         }
         if (self.visibility.tick(now_ms, self.seekbar.dragging or self.control_bar.menuOpen())) self.applyControlsVisibility();
+        self.toast.tick(now_ms);
         self.syncCursor(now_ms);
         return @intFromBool(glib.SOURCE_CONTINUE);
     }
@@ -617,7 +629,9 @@ pub const App = struct {
             self.player.command(&.{ "seek", target, "absolute" }) catch |err| {
                 self.seek_latched = false;
                 self.reportCommandFailure(err);
+                return;
             };
+            self.showSeekFeedback(seconds);
         }
     }
 
@@ -646,13 +660,13 @@ pub const App = struct {
         const action: [:0]const u8 = if (replace) "replace" else "append";
         self.player.command(&.{ "loadfile", file, action }) catch |err| {
             std.log.err("loadfile failed for {s}: {s}", .{ file, @errorName(err) });
-            self.showFailureFormatted(i18n.tr("Load failed"), "Load failed: {error}", @errorName(err));
+            self.showToastFormatted("Load failed: {error}", @errorName(err));
         };
     }
 
     fn reportCommandFailure(self: *App, err: player.MpvError) void {
         std.log.err("command failed: {s}", .{@errorName(err)});
-        self.showFailureFormatted(i18n.tr("Command failed"), "Command failed: {error}", @errorName(err));
+        self.showToastFormatted("Command failed: {error}", @errorName(err));
     }
 
     fn runCommand(self: *App, args: []const [:0]const u8) void {
@@ -681,26 +695,51 @@ pub const App = struct {
         if (id == mpv.MPV_EVENT_VIDEO_RECONFIG) self.applyVideoSizing();
 
         const change = events.propertyChange(event);
-        if (id == mpv.MPV_EVENT_SEEK) self.seek_restarted = false;
-        if (id == mpv.MPV_EVENT_PLAYBACK_RESTART and self.seek_latched) self.seek_restarted = true;
+        if (id == mpv.MPV_EVENT_SEEK) {
+            self.seek_restarted = false;
+            if (!self.seek_latched and !self.cache.loading and !self.cache.idle_active) self.external_seek_pending = true;
+        }
+        if (id == mpv.MPV_EVENT_PLAYBACK_RESTART) {
+            if (self.seek_latched) self.seek_restarted = true;
+            if (self.external_seek_pending) {
+                self.external_seek_pending = false;
+                if (self.cache.time_pos) |pos| self.showSeekFeedback(pos);
+            }
+            if (self.awaiting_playback_restart) {
+                self.awaiting_playback_restart = false;
+                self.feedback.finishLoad(self.feedbackSnapshot());
+            }
+        }
         if (id == mpv.MPV_EVENT_START_FILE or id == mpv.MPV_EVENT_END_FILE or id == mpv.MPV_EVENT_IDLE) {
             self.seek_latched = false;
             self.seek_restarted = false;
+            self.external_seek_pending = false;
             self.applied_video_width = null;
             self.applied_video_height = null;
         }
         if (self.ui_initialized) {
             if (id == mpv.MPV_EVENT_START_FILE) {
+                self.awaiting_playback_restart = true;
+                self.feedback.beginLoad(self.feedbackSnapshot());
                 self.surface.setBlank(false);
+                if (!self.context_failed) self.showLoadingStatus();
             } else if (id == mpv.MPV_EVENT_END_FILE or id == mpv.MPV_EVENT_IDLE) {
+                self.awaiting_playback_restart = false;
                 self.surface.setBlank(true);
+                if (!self.context_failed) self.status_overlay.hidePending();
+            } else if (id == mpv.MPV_EVENT_FILE_LOADED) {
+                if (!self.context_failed) self.status_overlay.hideAll();
             }
         }
-        if (id == mpv.MPV_EVENT_FILE_LOADED and self.surface_ready) self.clearFailure();
         if (change) |prop| {
             if (self.seek_latched and self.seek_restarted and std.mem.eql(u8, prop.name, "time-pos")) {
                 self.seek_latched = false;
                 self.seek_restarted = false;
+            }
+            if (self.ui_initialized) {
+                if (self.feedback.observeProperty(prop.name, self.feedbackSnapshot())) |feedback_event| {
+                    self.showFeedback(feedback_event);
+                }
             }
         }
         if (self.seek_latched and (!self.cache.seekable or self.cache.duration == null)) {
@@ -742,7 +781,12 @@ pub const App = struct {
             if (@as(c_int, @intCast(end.reason)) == mpv.MPV_END_FILE_REASON_ERROR) {
                 const detail = player.errorString(end.error_code);
                 std.log.err("playback error: {s}", .{detail});
-                self.showFailureFormatted(i18n.tr("Playback failed"), "Playback failed: {error}", detail);
+                if (!self.context_failed) {
+                    self.showFailureFormatted(i18n.tr("Playback failed"), "Playback failed: {error}", detail);
+                }
+                if (self.cache.playlist.hasNextAfterId(end.playlist_entry_id)) {
+                    self.showToastFormatted("Playback failed: {error}", detail);
+                }
             }
             return;
         }
@@ -849,19 +893,97 @@ pub const App = struct {
         if (maximized) window.maximize() else window.unmaximize();
     }
 
-    fn onSurfaceContext(context: ?*anyopaque, ready: bool, detail: []const u8) void {
-        const self: *App = @ptrCast(@alignCast(context orelse return));
-        self.surface_ready = ready;
-        self.pending.release(self.allocator, self.pendingLoader());
-        if (ready) {
-            self.clearFailure();
-        } else {
-            self.showContextFailure(detail);
+    fn feedbackSnapshot(self: *const App) feedback.Snapshot {
+        return .{
+            .pause = self.cache.pause,
+            .volume = self.cache.volume,
+            .mute = self.cache.mute,
+            .speed = self.cache.speed,
+            .loading = self.cache.loading,
+            .idle_active = self.cache.idle_active,
+            .audio_selected = self.cache.tracks.selectedId(.audio),
+            .sub_selected = self.cache.tracks.selectedId(.sub),
+        };
+    }
+
+    fn showLoadingStatus(self: *App) void {
+        if (!self.ui_initialized) return;
+        self.status_overlay.showPending(i18n.tr("Loading"), i18n.tr("Opening media…"));
+    }
+
+    fn showFeedback(self: *App, event: feedback.Event) void {
+        if (!self.ui_initialized) return;
+        const now_ms = monotonicMs();
+        var text_buffer: [256]u8 = undefined;
+        var value_buffer: [64]u8 = undefined;
+        var label_buffer: [128]u8 = undefined;
+        switch (event) {
+            .volume => |volume| {
+                const value = formatZ(&value_buffer, "{d:.0}", .{volume}) orelse return;
+                const text = i18n.format(&text_buffer, "Volume: {value}%", &.{.{ .name = "value", .value = value }}) catch return;
+                self.toast.show(text, now_ms);
+            },
+            .mute => |muted| self.toast.show(if (muted) i18n.tr("Muted") else i18n.tr("Unmuted"), now_ms),
+            .pause => |paused| self.toast.show(if (paused) i18n.tr("Paused") else i18n.tr("Playing"), now_ms),
+            .speed => |speed| {
+                const value = formatZ(&value_buffer, "{d:.2}", .{speed}) orelse return;
+                const text = i18n.format(&text_buffer, "Speed: {speed}x", &.{.{ .name = "speed", .value = value }}) catch return;
+                self.toast.show(text, now_ms);
+            },
+            .track => |track| {
+                const label = self.trackFeedbackLabel(track.kind, track.id, &label_buffer, &value_buffer);
+                const template: [:0]const u8 = switch (track.kind) {
+                    .audio => "Audio: {track}",
+                    .sub => "Subtitles: {track}",
+                };
+                const text = i18n.format(&text_buffer, template, &.{.{ .name = "track", .value = label }}) catch return;
+                self.toast.show(text, now_ms);
+            },
         }
     }
 
-    fn clearFailure(self: *App) void {
-        if (self.status_widget) |widget| widget.setVisible(0);
+    fn trackFeedbackLabel(self: *const App, kind: tracks.Kind, id: ?i64, label_buffer: []u8, value_buffer: []u8) [:0]const u8 {
+        const track_id = id orelse return i18n.tr("Off");
+        for (self.cache.tracks.slice(kind)) |*track| {
+            if (track.id == track_id) {
+                if (track.displayLabel()) |label| return label;
+                break;
+            }
+        }
+        const id_text = formatZ(value_buffer, "{d}", .{track_id}) orelse return i18n.tr("Track");
+        return i18n.format(label_buffer, "Track {id}", &.{.{ .name = "id", .value = id_text }}) catch i18n.tr("Track");
+    }
+
+    fn showSeekFeedback(self: *App, seconds: f64) void {
+        if (!self.ui_initialized) return;
+        var time_buffer: [16]u8 = undefined;
+        const time = seekbar.formatTime(&time_buffer, seconds) orelse return;
+        var text_buffer: [64]u8 = undefined;
+        const text = i18n.format(&text_buffer, "Seek: {time}", &.{.{ .name = "time", .value = time }}) catch return;
+        self.toast.show(text, monotonicMs());
+    }
+
+    fn showToastFormatted(self: *App, template: [:0]const u8, detail: []const u8) void {
+        if (!self.ui_initialized) return;
+        var buffer: [512]u8 = undefined;
+        const text = i18n.format(&buffer, template, &.{.{ .name = "error", .value = detail }}) catch i18n.tr("The operation failed.");
+        self.toast.show(text, monotonicMs());
+    }
+
+    fn onSurfaceContext(context: ?*anyopaque, ready: bool, detail: []const u8) void {
+        const self: *App = @ptrCast(@alignCast(context orelse return));
+        self.surface_ready = ready;
+        self.context_failed = !ready;
+        self.pending.release(self.allocator, self.pendingLoader());
+        if (ready) {
+            if (self.cache.loading) {
+                self.showLoadingStatus();
+            } else {
+                self.status_overlay.hideAll();
+            }
+        } else {
+            self.showContextFailure(detail);
+        }
     }
 
     fn showContextFailure(self: *App, detail: []const u8) void {
@@ -873,33 +995,14 @@ pub const App = struct {
     }
 
     fn showFailureFormatted(self: *App, title: [:0]const u8, template: [:0]const u8, detail: []const u8) void {
+        if (!self.ui_initialized) return;
         var buffer: [512]u8 = undefined;
         const text = i18n.format(&buffer, template, &.{.{ .name = "error", .value = detail }}) catch i18n.tr("The operation failed.");
-        self.showFailure(title, text);
+        self.status_overlay.showFailure(title, text);
     }
 
     fn showFailure(self: *App, title: [:0]const u8, detail: [:0]const u8) void {
-        const overlay = self.overlay orelse return;
-        if (self.status_detail) |label| {
-            if (self.status_title) |title_label| title_label.setText(title.ptr);
-            label.setText(detail.ptr);
-            if (self.status_widget) |widget| widget.setVisible(1);
-            return;
-        }
-
-        const title_label = pearl.widgets.label(title.ptr, "pearl-card-title");
-        const detail_label = pearl.widgets.label(detail.ptr, "pearl-secondary");
-        const status = pearl.widgets.status(.failure, title_label, detail_label);
-        const status_widget = status.as(gtk.Widget);
-        status_widget.setHalign(.center);
-        status_widget.setValign(.center);
-        status_widget.setMarginStart(16);
-        status_widget.setMarginEnd(16);
-        status_widget.setMarginTop(16);
-        status_widget.setMarginBottom(16);
-        overlay.addOverlay(status_widget);
-        self.status_widget = status_widget;
-        self.status_title = title_label;
-        self.status_detail = detail_label;
+        if (!self.ui_initialized) return;
+        self.status_overlay.showFailure(title, detail);
     }
 };

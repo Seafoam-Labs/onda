@@ -89,6 +89,16 @@ pub const Mirror = struct {
         if (index >= self.entries.items.len) return null;
         return index;
     }
+
+    pub fn hasNextAfterId(self: *const Mirror, id: i64) bool {
+        for (self.entries.items, 0..) |*entry, index| {
+            if (entry.id) |entry_id| {
+                if (entry_id == id) return index + 1 < self.entries.items.len;
+            }
+        }
+        if (self.activeIndex()) |index| return index + 1 < self.entries.items.len;
+        return false;
+    }
 };
 
 fn parseEntry(allocator: std.mem.Allocator, value: *const node.Value) std.mem.Allocator.Error!Entry {
@@ -163,6 +173,14 @@ test "playlist mirror reports labels and active index" {
     try std.testing.expect(mirror.activeIndex() == null);
     mirror.setPos(null);
     try std.testing.expect(mirror.activeIndex() == null);
+
+    mirror.entries.items[0].id = 11;
+    mirror.entries.items[1].id = 12;
+    mirror.entries.items[2].id = 13;
+    try std.testing.expect(mirror.hasNextAfterId(11));
+    try std.testing.expect(mirror.hasNextAfterId(12));
+    try std.testing.expect(!mirror.hasNextAfterId(13));
+    try std.testing.expect(!mirror.hasNextAfterId(99));
 }
 
 test "clearing or replacing a playlist mirror releases previous entries" {

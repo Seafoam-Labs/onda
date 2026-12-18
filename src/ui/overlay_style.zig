@@ -61,6 +61,19 @@ const stylesheet =
     \\.onda-track-menu .pearl-menu-item image {
     \\  color: var(--pearl-primary);
     \\}
+    \\.onda-toast {
+    \\  background: alpha(var(--pearl-container), 0.94);
+    \\  border: 1px solid alpha(var(--pearl-outline), 0.32);
+    \\  border-radius: 999px;
+    \\  padding: 10px 18px;
+    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-surface), 0.45);
+    \\}
+    \\.pearl-light .onda-toast {
+    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-outline), 0.45);
+    \\}
+    \\.onda-toast label {
+    \\  color: var(--pearl-text);
+    \\}
 ;
 
 pub const OverlayStyle = struct {

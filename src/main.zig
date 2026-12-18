@@ -62,6 +62,7 @@ test {
     _ = @import("bootstrap/pending.zig");
     _ = @import("controller/appearance.zig");
     _ = @import("controller/cursor_autohide.zig");
+    _ = @import("controller/feedback.zig");
     _ = @import("controller/overlay_visibility.zig");
     _ = @import("controller/playlist.zig");
     _ = @import("controller/seekbar.zig");
@@ -76,6 +77,8 @@ test {
     _ = @import("ui/input.zig");
     _ = @import("ui/overlay_style.zig");
     _ = @import("ui/playlist_panel.zig");
+    _ = @import("ui/status_overlay.zig");
     _ = @import("ui/surface.zig");
+    _ = @import("ui/toast.zig");
     _ = @import("ui/track_menu.zig");
 }

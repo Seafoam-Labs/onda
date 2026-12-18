@@ -5,6 +5,46 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 4 batch 3: Loading/error states and feedback toasts, December 18, 2026
+
+- Added `src/ui/status_overlay.zig`: prebuilt Pearl `status(.pending)` and
+  `status(.failure)` overlays, non-targetable and excluded from window
+  measurement, with pending/failure/hidden state transitions.
+- Added `src/ui/toast.zig`: minimal Pearl-styled transient overlay (libpearl
+  0.1.1 has no toast widget) with a 2 s tick-driven lifetime, localized text,
+  non-interactive presentation, and shutdown safety.
+- Added `src/controller/feedback.zig`: pure feedback reducer for volume, mute,
+  pause, speed, and audio/subtitle track changes, with baseline resets around
+  file loads, suppression of load/idle pause and track transitions, and tests.
+- Wired `src/app.zig`: `START_FILE` shows the static pending status; successful
+  `FILE_LOADED` clears status; `END_FILE`/`IDLE` clear pending state and blank
+  the surface; `END_FILE` error shows localized `status(.failure)` with
+  `mpv_error_string`; context-creation failure preserves the video-output
+  failure status. Failed playlist items report failure through a toast when
+  another playlist entry follows, relying on mpv’s upstream auto-advance.
+  Command/load rejection logs and reports through toasts. EOF remains driven by
+  `eof-reached`/`idle-active` with no `keep-open` override.
+- Added feedback toasts for pause/mute/volume/speed/track changes, seekbar seek
+  releases, and external mpv seeks (`MPV_EVENT_SEEK` → `PLAYBACK_RESTART`).
+  Volume/mute/pause/speed/track messages come from cache changes; seek messages
+  use the seek target/updated time. All strings route through
+  `i18n.tr`/`i18n.format`.
+- Extended `src/controller/playlist.zig` with `hasNextAfterId` (with active-index
+  fallback) and test coverage, and added toast styling to
+  `src/ui/overlay_style.zig`.
+- Maintainer confirmed live that toast timing and EOF behavior work as
+  intended. Pending/failure visuals (including light/dark readability) and
+  failed-playlist auto-advance reporting remain for live verification.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **60/60**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Full `overlay_style.zig` stylesheet parsed with headless GTK `CssProvider`:
+  zero errors.
+- `git diff --check`: clean.
+
 ## Playback render main-loop fix, December 18, 2026
 
 - `src/ui/surface.zig`: pass `MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME = 0` to
