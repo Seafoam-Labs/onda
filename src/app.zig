@@ -24,6 +24,7 @@ const player = @import("player/player.zig");
 const control_bar = @import("ui/control_bar.zig");
 const input = @import("ui/input.zig");
 const overlay_style = @import("ui/overlay_style.zig");
+const playlist_panel = @import("ui/playlist_panel.zig");
 const surface = @import("ui/surface.zig");
 
 pub const App = struct {
@@ -38,6 +39,10 @@ pub const App = struct {
     surface: surface.Surface = undefined,
     input: input.Input = undefined,
     control_bar: control_bar.ControlBar = .{},
+    playlist_panel: playlist_panel.PlaylistPanel = .{},
+    playlist_visible: bool = false,
+    controls_hovered: bool = false,
+    panel_hovered: bool = false,
     visibility: overlay_visibility.Visibility = .{},
     cursor: cursor_autohide.CursorAutohide = .{},
     window: ?*gtk.Window = null,
@@ -146,6 +151,7 @@ pub const App = struct {
         }
         if (self.ui_initialized) {
             self.control_bar.shutdown();
+            self.playlist_panel.shutdown();
             self.input.shutdown();
             self.surface.beginShutdown();
         }
@@ -268,6 +274,14 @@ pub const App = struct {
         _ = gtk.EventControllerMotion.signals.leave.connect(bar_motion, *App, onControlsLeave, self, .{});
         bar_widget.addController(bar_motion.as(gtk.EventController));
         overlay.addOverlay(bar_widget);
+        const panel_widget = self.playlist_panel.init(self.playlistPanelHandlers());
+        const panel_motion = gtk.EventControllerMotion.new();
+        panel_motion.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.EventControllerMotion.signals.enter.connect(panel_motion, *App, onPanelEnter, self, .{});
+        _ = gtk.EventControllerMotion.signals.motion.connect(panel_motion, *App, onPanelMotion, self, .{});
+        _ = gtk.EventControllerMotion.signals.leave.connect(panel_motion, *App, onPanelLeave, self, .{});
+        panel_widget.addController(panel_motion.as(gtk.EventController));
+        overlay.addOverlay(panel_widget);
         window.setChild(overlay.as(gtk.Widget));
 
         self.window = window;
@@ -280,6 +294,10 @@ pub const App = struct {
         );
         self.applyControlsVisibility();
         self.ui_initialized = true;
+        self.playlist_panel.setCount(self.cache.playlist.count);
+        self.playlist_panel.setEntries(&self.cache.playlist);
+        self.playlist_panel.setVisible(self.playlist_visible);
+        self.control_bar.setPlaylistOpen(self.playlist_visible);
         self.seek_tick_source = glib.timeoutAdd(@intCast(seekbar.tick_poll_ms), onSeekTick, @ptrCast(self));
         window.present();
         window.setFocus(area.as(gtk.Widget));
@@ -320,15 +338,46 @@ pub const App = struct {
     }
 
     fn onControlsEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
-        self.setPointerOverControls(true);
+        self.setControlsHovered(true);
     }
 
     fn onControlsMotion(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
-        self.setPointerOverControls(true);
+        self.setControlsHovered(true);
     }
 
     fn onControlsLeave(_: *gtk.EventControllerMotion, self: *App) callconv(.c) void {
-        self.setPointerOverControls(false);
+        self.setControlsHovered(false);
+    }
+
+    fn onPanelEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
+        self.setPanelHovered(true);
+    }
+
+    fn onPanelMotion(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
+        self.setPanelHovered(true);
+    }
+
+    fn onPanelLeave(_: *gtk.EventControllerMotion, self: *App) callconv(.c) void {
+        self.setPanelHovered(false);
+    }
+
+    fn setControlsHovered(self: *App, over: bool) void {
+        self.controls_hovered = over;
+        self.refreshPointerOverControls();
+    }
+
+    fn setPanelHovered(self: *App, over: bool) void {
+        self.panel_hovered = over;
+        self.refreshPointerOverControls();
+    }
+
+    fn refreshPointerOverControls(self: *App) void {
+        if (self.shutting_down) return;
+        const now_ms = monotonicMs();
+        self.cursor.pointerActivity(now_ms);
+        const over = self.controls_hovered or self.panel_hovered;
+        if (self.visibility.setPointerOverControls(over, now_ms)) self.applyControlsVisibility();
+        self.syncCursor(now_ms);
     }
 
     fn showControlsActivity(self: *App) void {
@@ -340,14 +389,6 @@ pub const App = struct {
         if (self.shutting_down) return;
         const now_ms = monotonicMs();
         self.cursor.pointerActivity(now_ms);
-        self.syncCursor(now_ms);
-    }
-
-    fn setPointerOverControls(self: *App, over: bool) void {
-        if (self.shutting_down) return;
-        const now_ms = monotonicMs();
-        self.cursor.pointerActivity(now_ms);
-        if (self.visibility.setPointerOverControls(over, now_ms)) self.applyControlsVisibility();
         self.syncCursor(now_ms);
     }
 
@@ -407,6 +448,7 @@ pub const App = struct {
             .stop = onStopAction,
             .mute = onMuteAction,
             .fullscreen = onFullscreenAction,
+            .playlist_toggle = onPlaylistToggleAction,
             .volume_changed = onVolumeChangedAction,
             .seek_pressed = onSeekPressedAction,
             .seek_dragged = onSeekDraggedAction,
@@ -448,6 +490,64 @@ pub const App = struct {
     fn onFullscreenAction(context: *anyopaque) void {
         const self = actionApp(context) orelse return;
         self.runCommand(&.{ "cycle", "fullscreen" });
+    }
+
+    fn playlistPanelHandlers(self: *App) playlist_panel.Handlers {
+        return .{
+            .context = @ptrCast(self),
+            .play_index = onPlaylistPlayIndex,
+            .close = onPlaylistClose,
+        };
+    }
+
+    fn onPlaylistToggleAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.setPlaylistVisible(!self.playlist_visible);
+    }
+
+    fn onPlaylistClose(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.setPlaylistVisible(false);
+    }
+
+    fn onPlaylistPlayIndex(context: *anyopaque, index: u32) void {
+        const self = actionApp(context) orelse return;
+        var buffer: [24]u8 = undefined;
+        const text = formatZ(&buffer, "{d}", .{index}) orelse return;
+        self.runCommand(&.{ "playlist-play-index", text });
+        self.showControlsActivity();
+    }
+
+    fn setPlaylistVisible(self: *App, visible: bool) void {
+        if (self.shutting_down or !self.ui_initialized) return;
+        if (self.playlist_visible != visible) {
+            self.playlist_visible = visible;
+            self.playlist_panel.setVisible(visible);
+            if (!visible) {
+                self.panel_hovered = false;
+                self.refreshPointerOverControls();
+            }
+        }
+        self.control_bar.setPlaylistOpen(visible);
+        if (visible) {
+            self.showControlsActivity();
+            self.syncCursor(monotonicMs());
+        }
+    }
+
+    fn syncPlaylistEntries(self: *App) void {
+        if (!self.ui_initialized) return;
+        self.playlist_panel.setEntries(&self.cache.playlist);
+    }
+
+    fn syncPlaylistPos(self: *App) void {
+        if (!self.ui_initialized) return;
+        self.playlist_panel.setPos(self.cache.playlist.pos);
+    }
+
+    fn syncPlaylistCount(self: *App) void {
+        if (!self.ui_initialized) return;
+        self.playlist_panel.setCount(self.cache.playlist.count);
     }
 
     fn onVolumeChangedAction(context: *anyopaque, value: f64) void {
@@ -600,6 +700,12 @@ pub const App = struct {
                 self.applyWindowMaximized(self.cache.window_maximized);
             } else if (std.mem.eql(u8, prop.name, "video-params")) {
                 self.applyVideoSizing();
+            } else if (std.mem.eql(u8, prop.name, "playlist")) {
+                self.syncPlaylistEntries();
+            } else if (std.mem.eql(u8, prop.name, "playlist-pos")) {
+                self.syncPlaylistPos();
+            } else if (std.mem.eql(u8, prop.name, "playlist-count")) {
+                self.syncPlaylistCount();
             }
             return;
         }
@@ -651,6 +757,7 @@ pub const App = struct {
         const minimum = self.control_bar.minimumSize();
         self.min_window_size = minimum;
         window.as(gtk.Widget).setSizeRequest(minimum.width, minimum.height);
+        self.playlist_panel.setBottomMargin(minimum.height + 8);
     }
 
     fn applyWindowScale(self: *App) void {

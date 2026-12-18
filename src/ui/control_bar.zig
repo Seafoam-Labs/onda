@@ -16,6 +16,7 @@ pub const Handlers = struct {
     stop: *const fn (context: *anyopaque) void,
     mute: *const fn (context: *anyopaque) void,
     fullscreen: *const fn (context: *anyopaque) void,
+    playlist_toggle: *const fn (context: *anyopaque) void,
     volume_changed: *const fn (context: *anyopaque, value: f64) void,
     seek_pressed: *const fn (context: *anyopaque, fraction: f64) bool,
     seek_dragged: *const fn (context: *anyopaque, fraction: f64) void,
@@ -36,6 +37,8 @@ pub const ControlBar = struct {
     volume_scale: ?*gtk.Scale = null,
     fullscreen_button: ?*gtk.Button = null,
     fullscreen_icon: ?*gtk.Image = null,
+    playlist_button: ?*gtk.ToggleButton = null,
+    updating_playlist: bool = false,
     seek_view: seekbar.View = .{},
     seek_hover_fraction: ?f64 = null,
     seek_display_time: ?f64 = null,
@@ -162,6 +165,18 @@ pub const ControlBar = struct {
         volume_row.append(volume_widget);
         controls.append(volume_row_widget);
 
+        const playlist = gtk.ToggleButton.new();
+        const playlist_button = playlist.as(gtk.Button);
+        playlist_button.setChild(pearl.widgets.icon("view-list-symbolic").as(gtk.Widget));
+        const playlist_widget = playlist.as(gtk.Widget);
+        playlist_widget.addCssClass("pearl-icon");
+        const playlist_tooltip = i18n.tr("Show playlist");
+        playlist_widget.setTooltipText(playlist_tooltip.ptr);
+        pearl.widgets.name(playlist_widget, playlist_tooltip.ptr);
+        _ = gtk.ToggleButton.signals.toggled.connect(playlist, *ControlBar, onPlaylistToggled, self, .{});
+        self.playlist_button = playlist;
+        controls.append(playlist_widget);
+
         const fullscreen = pearl.widgets.iconButton("view-fullscreen-symbolic", i18n.tr("Fullscreen").ptr);
         self.fullscreen_button = fullscreen;
         self.fullscreen_icon = iconButtonImage(fullscreen);
@@ -230,6 +245,18 @@ pub const ControlBar = struct {
             button.as(gtk.Widget).setTooltipText(tooltip.ptr);
             pearl.widgets.name(button.as(gtk.Widget), tooltip.ptr);
         }
+    }
+
+    pub fn setPlaylistOpen(self: *ControlBar, open: bool) void {
+        const button = self.playlist_button orelse return;
+        if (button.getActive() != @intFromBool(open)) {
+            self.updating_playlist = true;
+            button.setActive(@intFromBool(open));
+            self.updating_playlist = false;
+        }
+        const tooltip = if (open) i18n.tr("Hide playlist") else i18n.tr("Show playlist");
+        button.as(gtk.Widget).setTooltipText(tooltip.ptr);
+        pearl.widgets.name(button.as(gtk.Widget), tooltip.ptr);
     }
 
     pub fn shutdown(self: *ControlBar) void {
@@ -417,6 +444,11 @@ pub const ControlBar = struct {
     fn onFullscreenClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {
         if (self.shutting_down) return;
         self.handlers.fullscreen(self.handlers.context);
+    }
+
+    fn onPlaylistToggled(_: *gtk.ToggleButton, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down or self.updating_playlist) return;
+        self.handlers.playlist_toggle(self.handlers.context);
     }
 
     fn onVolumeChanged(range: *gtk.Range, self: *ControlBar) callconv(.c) void {

@@ -5,6 +5,50 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 4 batch 1: Playlist mirror and side panel, December 18, 2026
+
+- Added `src/controller/playlist.zig`: owns the mirrored playlist entries
+  parsed from mpv's `playlist` NODE (`filename`, optional `title`, `id`,
+  `current`, `playing`), current position, and count. Display labels prefer a
+  non-empty title and otherwise use the local filename basename (URLs stay
+  intact). `Mirror.activeIndex` validates the current position against the
+  entries; replacement/clear ownership and display fallback are unit-tested.
+- Extended `State` (`src/controller/state.zig`) with observers and reducers for
+  `playlist` (NODE), `playlist-pos` (INT64), and `playlist-count` (INT64)
+  (§5.3), including startup seeding and NONE clearing; tests cover parsing the
+  playlist node and caching position/count.
+- Added `src/ui/playlist_panel.zig`: right-side overlay panel using a Pearl
+  card, localized title with count and close button, empty state, and a
+  `Gio.ListStore` of `Gtk.StringObject` items with its own
+  `GtkSignalListItemFactory` (index + title rows using Pearl row styling, not
+  `libpearl.listBind`). A `GtkSingleSelection` supplies the current-item
+  highlight from `playlist-pos`; row activation issues
+  `playlist-play-index <n>`; the current row scrolls into view when the panel
+  opens; callbacks are shutdown-guarded.
+- Wired the panel into `App` (`src/app.zig`) with playlist property-change
+  updates, control-bar playlist toggle (`src/ui/control_bar.zig`,
+  `view-list-symbolic` with active/tooltip sync), pointer hover/cursor
+  exemption for the panel region, and a bottom margin above the control bar.
+  Next/previous transport commands and mpv-owned playlist replace/append
+  semantics remain unchanged.
+- Added panel styling to `src/ui/overlay_style.zig` matching the control-bar
+  translucent container, border, and light/dark shadow, plus list-index and
+  selected-row text contrast. GTK CSS rejects `2ch`, so the index column uses
+  `min-width: 24px`.
+- All new strings go through `i18n.tr`/`i18n.format`. No live GUI interaction
+  was performed (desktop interaction avoided); visual layout, click-to-play,
+  highlight updates, light/dark readability, and small-window fit remain for
+  live verification.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **51/51**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Full `overlay_style.zig` stylesheet parsed with headless GTK `CssProvider`:
+  zero errors.
+- `git diff --check`: clean.
+
 ## Phase 3 code review fixes, December 18, 2026
 
 - `src/app.zig`: `applyVideoSizing` now clears `applied_video_width`/

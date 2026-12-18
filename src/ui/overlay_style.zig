@@ -30,6 +30,26 @@ const stylesheet =
     \\.onda-control-bar scale trough {
     \\  background: alpha(var(--pearl-text), 0.22);
     \\}
+    \\.onda-playlist-panel {
+    \\  background: alpha(var(--pearl-container), 0.94);
+    \\  border: 1px solid alpha(var(--pearl-outline), 0.32);
+    \\  border-radius: 18px;
+    \\  padding: 14px;
+    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-surface), 0.45);
+    \\}
+    \\.pearl-light .onda-playlist-panel {
+    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-outline), 0.45);
+    \\}
+    \\.onda-playlist-panel .pearl-secondary {
+    \\  color: var(--pearl-text);
+    \\}
+    \\.onda-playlist-panel row:selected .pearl-secondary {
+    \\  color: var(--pearl-on-container);
+    \\}
+    \\.onda-playlist-index {
+    \\  min-width: 24px;
+    \\  font-variant-numeric: tabular-nums;
+    \\}
 ;
 
 pub const OverlayStyle = struct {

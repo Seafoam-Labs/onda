@@ -63,6 +63,7 @@ test {
     _ = @import("controller/appearance.zig");
     _ = @import("controller/cursor_autohide.zig");
     _ = @import("controller/overlay_visibility.zig");
+    _ = @import("controller/playlist.zig");
     _ = @import("controller/seekbar.zig");
     _ = @import("controller/state.zig");
     _ = @import("controller/window_bridge.zig");
@@ -73,5 +74,6 @@ test {
     _ = @import("ui/control_bar.zig");
     _ = @import("ui/input.zig");
     _ = @import("ui/overlay_style.zig");
+    _ = @import("ui/playlist_panel.zig");
     _ = @import("ui/surface.zig");
 }

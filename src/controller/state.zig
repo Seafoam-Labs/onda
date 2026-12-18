@@ -5,6 +5,7 @@ const mpv = @import("mpv");
 const events = @import("../player/events.zig");
 const node = @import("../player/mpv_node.zig");
 const player = @import("../player/player.zig");
+const playlist = @import("playlist.zig");
 
 pub const PropertySpec = struct {
     id: u64,
@@ -32,6 +33,9 @@ pub const property_specs = [_]PropertySpec{
     .{ .id = 17, .name = "video-params", .format = mpv.MPV_FORMAT_NODE },
     .{ .id = 18, .name = "cursor-autohide", .format = mpv.MPV_FORMAT_STRING },
     .{ .id = 19, .name = "cursor-autohide-fs-only", .format = mpv.MPV_FORMAT_FLAG },
+    .{ .id = 20, .name = "playlist", .format = mpv.MPV_FORMAT_NODE },
+    .{ .id = 21, .name = "playlist-pos", .format = mpv.MPV_FORMAT_INT64 },
+    .{ .id = 22, .name = "playlist-count", .format = mpv.MPV_FORMAT_INT64 },
 };
 
 pub fn observeAll(player_ref: *player.Player) player.MpvError!void {
@@ -63,12 +67,14 @@ pub const State = struct {
     media_title: ?[:0]u8 = null,
     cursor_autohide: ?[:0]u8 = null,
     cursor_autohide_fs_only: bool = false,
+    playlist: playlist.Mirror = .{},
 
     pub fn deinit(self: *State, allocator: std.mem.Allocator) void {
         if (self.filename) |value| allocator.free(value);
         if (self.path) |value| allocator.free(value);
         if (self.media_title) |value| allocator.free(value);
         if (self.cursor_autohide) |value| allocator.free(value);
+        self.playlist.deinit(allocator);
         self.* = .{};
     }
 
@@ -92,6 +98,13 @@ pub const State = struct {
             defer parsed.deinit(allocator);
             self.applyVideoParams(&parsed);
         }
+        if (player_ref.getPropertyNode("playlist") catch null) |value| {
+            var parsed = value;
+            defer parsed.deinit(allocator);
+            self.playlist.replaceFromNode(allocator, &parsed) catch {};
+        }
+        if (player_ref.getPropertyInt64("playlist-pos") catch null) |value| self.playlist.setPos(value);
+        if (player_ref.getPropertyInt64("playlist-count") catch null) |value| self.playlist.setCount(value);
         seedString(allocator, &self.filename, player_ref, "filename");
         seedString(allocator, &self.path, player_ref, "path");
         seedString(allocator, &self.media_title, player_ref, "media-title");
@@ -118,6 +131,15 @@ pub const State = struct {
         }
         if (@as(c_int, @intCast(change.format)) != expected) return;
         if (change.double()) |value| slot.* = value;
+    }
+
+    fn applyInt64(slot: *?i64, change: events.PropertyChange, expected: c_int) void {
+        if (isNone(change)) {
+            slot.* = null;
+            return;
+        }
+        if (@as(c_int, @intCast(change.format)) != expected) return;
+        if (change.int64()) |value| slot.* = value;
     }
 
     fn applyVideoParams(self: *State, value: *const node.Value) void {
@@ -216,6 +238,29 @@ pub const State = struct {
             try applyString(allocator, &self.path, change, mpv.MPV_FORMAT_STRING);
         } else if (std.mem.eql(u8, change.name, "media-title")) {
             try applyString(allocator, &self.media_title, change, mpv.MPV_FORMAT_STRING);
+        } else if (std.mem.eql(u8, change.name, "playlist")) {
+            if (isNone(change)) {
+                self.playlist.clearEntries(allocator);
+                return;
+            }
+            if (@as(c_int, @intCast(change.format)) != mpv.MPV_FORMAT_NODE) return;
+            const raw = change.node() orelse {
+                self.playlist.clearEntries(allocator);
+                return;
+            };
+            var value = node.parse(allocator, raw) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => {
+                    self.playlist.clearEntries(allocator);
+                    return;
+                },
+            };
+            defer value.deinit(allocator);
+            try self.playlist.replaceFromNode(allocator, &value);
+        } else if (std.mem.eql(u8, change.name, "playlist-pos")) {
+            applyInt64(&self.playlist.pos, change, mpv.MPV_FORMAT_INT64);
+        } else if (std.mem.eql(u8, change.name, "playlist-count")) {
+            applyInt64(&self.playlist.count, change, mpv.MPV_FORMAT_INT64);
         }
     }
 
@@ -282,7 +327,7 @@ fn testChange(name: []const u8, format: c_int, data: ?*const anyopaque) events.P
 }
 
 test "property observer descriptors cover cached properties" {
-    try std.testing.expectEqual(@as(usize, 19), property_specs.len);
+    try std.testing.expectEqual(@as(usize, 22), property_specs.len);
     try std.testing.expectEqualStrings("time-pos", property_specs[1].name);
     try std.testing.expectEqual(mpv.MPV_FORMAT_DOUBLE, property_specs[1].format);
     try std.testing.expectEqualStrings("media-title", property_specs[12].name);
@@ -295,6 +340,12 @@ test "property observer descriptors cover cached properties" {
     try std.testing.expectEqual(mpv.MPV_FORMAT_STRING, property_specs[17].format);
     try std.testing.expectEqualStrings("cursor-autohide-fs-only", property_specs[18].name);
     try std.testing.expectEqual(mpv.MPV_FORMAT_FLAG, property_specs[18].format);
+    try std.testing.expectEqualStrings("playlist", property_specs[19].name);
+    try std.testing.expectEqual(mpv.MPV_FORMAT_NODE, property_specs[19].format);
+    try std.testing.expectEqualStrings("playlist-pos", property_specs[20].name);
+    try std.testing.expectEqual(mpv.MPV_FORMAT_INT64, property_specs[20].format);
+    try std.testing.expectEqualStrings("playlist-count", property_specs[21].name);
+    try std.testing.expectEqual(mpv.MPV_FORMAT_INT64, property_specs[21].format);
 }
 
 test "property reducers update cache and clear unavailable values" {
@@ -367,6 +418,72 @@ test "property reducers update cache and clear unavailable values" {
     try std.testing.expectEqual(@as(?i64, 720), state.video_display_height);
     try state.applyProperty(allocator, testChange("video-params", mpv.MPV_FORMAT_NONE, null));
     try std.testing.expect(state.video_display_width == null and state.video_display_height == null);
+}
+
+test "playlist property reducers mirror entries, position and count" {
+    const allocator = std.testing.allocator;
+    var state: State = .{};
+    defer state.deinit(allocator);
+
+    var file1 = [_:0]u8{ 'o', 'n', 'e', '.', 'm', 'k', 'v' };
+    var title1 = [_:0]u8{ 'F', 'i', 'r', 's', 't' };
+    var key_filename: [8:0]u8 = "filename".*;
+    var key_title: [5:0]u8 = "title".*;
+    var key_id: [2:0]u8 = "id".*;
+    var key_current: [7:0]u8 = "current".*;
+    var key_playing: [7:0]u8 = "playing".*;
+    var values1 = [_]mpv.mpv_node{
+        .{ .u = .{ .string = &file1 }, .format = @intCast(mpv.MPV_FORMAT_STRING) },
+        .{ .u = .{ .string = &title1 }, .format = @intCast(mpv.MPV_FORMAT_STRING) },
+        .{ .u = .{ .int64 = 7 }, .format = @intCast(mpv.MPV_FORMAT_INT64) },
+        .{ .u = .{ .flag = 1 }, .format = @intCast(mpv.MPV_FORMAT_FLAG) },
+        .{ .u = .{ .flag = 1 }, .format = @intCast(mpv.MPV_FORMAT_FLAG) },
+    };
+    var keys1 = [_][*c]u8{ &key_filename, &key_title, &key_id, &key_current, &key_playing };
+    var map1 = mpv.mpv_node_list{ .num = 5, .values = &values1, .keys = &keys1 };
+
+    var file2 = [_:0]u8{ 't', 'w', 'o', '.', 'm', 'p', '4' };
+    var values2 = [_]mpv.mpv_node{
+        .{ .u = .{ .string = &file2 }, .format = @intCast(mpv.MPV_FORMAT_STRING) },
+    };
+    var keys2 = [_][*c]u8{&key_filename};
+    var map2 = mpv.mpv_node_list{ .num = 1, .values = &values2, .keys = &keys2 };
+
+    var root_values = [_]mpv.mpv_node{
+        .{ .u = .{ .list = &map1 }, .format = @intCast(mpv.MPV_FORMAT_NODE_MAP) },
+        .{ .u = .{ .list = &map2 }, .format = @intCast(mpv.MPV_FORMAT_NODE_MAP) },
+    };
+    var root_list = mpv.mpv_node_list{ .num = 2, .values = &root_values, .keys = null };
+    var playlist_node = mpv.mpv_node{ .u = .{ .list = &root_list }, .format = @intCast(mpv.MPV_FORMAT_NODE_ARRAY) };
+
+    try state.applyProperty(allocator, testChange("playlist", mpv.MPV_FORMAT_NODE, &playlist_node));
+    try std.testing.expectEqual(@as(usize, 2), state.playlist.entries.items.len);
+    const first = state.playlist.entries.items[0];
+    try std.testing.expectEqualStrings("one.mkv", first.filename);
+    try std.testing.expectEqualStrings("First", first.title.?);
+    try std.testing.expectEqualStrings("First", first.displayLabel());
+    try std.testing.expectEqual(@as(?i64, 7), first.id);
+    try std.testing.expect(first.current);
+    try std.testing.expect(first.playing);
+    const second = state.playlist.entries.items[1];
+    try std.testing.expectEqualStrings("two.mp4", second.filename);
+    try std.testing.expect(second.title == null);
+    try std.testing.expectEqualStrings("two.mp4", second.displayLabel());
+
+    var pos: i64 = 1;
+    try state.applyProperty(allocator, testChange("playlist-pos", mpv.MPV_FORMAT_INT64, &pos));
+    var count: i64 = 2;
+    try state.applyProperty(allocator, testChange("playlist-count", mpv.MPV_FORMAT_INT64, &count));
+    try std.testing.expectEqual(@as(?i64, 1), state.playlist.pos);
+    try std.testing.expectEqual(@as(?i64, 2), state.playlist.count);
+    try std.testing.expectEqual(@as(?usize, 1), state.playlist.activeIndex());
+
+    try state.applyProperty(allocator, testChange("playlist-pos", mpv.MPV_FORMAT_NONE, null));
+    try std.testing.expect(state.playlist.pos == null);
+    try std.testing.expect(state.playlist.activeIndex() == null);
+
+    try state.applyProperty(allocator, testChange("playlist", mpv.MPV_FORMAT_NONE, null));
+    try std.testing.expectEqual(@as(usize, 0), state.playlist.entries.items.len);
 }
 
 test "event reducers track loading, seeking and EOF" {
