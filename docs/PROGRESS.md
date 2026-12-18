@@ -36,6 +36,67 @@ Checks actually run:
 - Runtime GUI verification not run (no desktop interaction); keyboard behavior
   remains to be checked in an approved session.
 
+## Phase 3 batch 3 follow-up: CSS transform transition, December 17, 2026
+
+- Replaced the `GtkRevealer` wrapper with a CSS class transition on the
+  control-bar island: `.onda-control-bar` transitions `transform 250ms
+  cubic-bezier(0.25, 1, 0.5, 1)` and `opacity 200ms ease`; adding
+  `.onda-controls-hidden` moves it down 260px and fades it to 0. GTK's CSS
+  parser rejects percentages/`calc()` in `translateY()` (verified with
+  `CssProvider` parsing-error), so the hidden offset uses a fixed distance plus
+  opacity.
+- Split entry and exit timing because GTK applies the transition from the
+  destination style: the visible state keeps the ease-out entry, while
+  `.onda-controls-hidden` declares `transform 200ms cubic-bezier(0.4, 0, 1, 1)`
+  and `opacity 160ms ease-in`. The shared ease-out curve moved the bar fully
+  below the viewport in about 29ms, making hiding look instant; ease-in keeps
+  the exit slide visible for roughly 110ms before it clears the viewport.
+- Control-bar root stays in the overlay with its original margins/alignment and
+  remains mapped; show/hide toggles the CSS class plus `can-target`/`can-focus`
+  (hidden widgets don't intercept pointer input or receive Tab focus), and
+  hiding returns focus to the video. Repeated toggles no longer depend on
+  `GtkRevealer` child visibility state.
+- Fixed pointer-over-controls latching after pointer interaction: GTK updates
+  `GtkEventControllerMotion:contains-pointer` after emitting `leave`, so the
+  previous `containsPointer()` check in `onControlsLeave` observed stale true
+  and disabled auto-hide. `leave` now clears pointer-over-controls
+  unconditionally.
+- Verified the final stylesheet parses with zero `CssProvider` errors (including
+  the split exit transition).
+- No runtime GUI visual check performed (desktop interaction avoided); live
+  verification of the auto-hide timer and entry/exit animation remains for the
+  user.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **41/41**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+
+## Phase 3 batch 3: Floating controls hide on pointer idle, December 17, 2026
+
+- Added `src/controller/overlay_visibility.zig`: pure idle-visibility state
+  machine with 2500 ms timeout, pointer-over-controls hold, seek-drag hold,
+  activity/show transitions, backward-clock safety, and unit tests.
+- App now tracks pointer/key/scroll/click activity (via `Input` activity
+  handler and control-bar motion controller), runs the visibility tick from the
+  16 ms timer, hides the control bar when idle (removing pointer targeting and
+  focus), and restores it on activity. Seek dragging keeps controls visible;
+  pointer-over-controls keeps them visible.
+- `Input` reports coordinate-changing pointer motion, button press/release,
+  scroll, and key presses as activity; duplicate stationary motion events do
+  not reset the idle timer.
+- No new spec change required (Phase 3 acceptance already requires pointer/key
+  restore and floating controls hiding on pointer idle).
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **41/41**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Runtime GUI verification not run (no desktop interaction); restored-controls
+  behavior in windowed/fullscreen remains for an approved session.
+
 ## Phase 3 batch 2: Window sizing, layout, and fullscreen, December 17, 2026
 
 - Added `src/controller/window_sizing.zig`: initial window sizing from video

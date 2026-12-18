@@ -12,6 +12,14 @@ const stylesheet =
     \\  border-radius: 18px;
     \\  padding: 14px 18px;
     \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-surface), 0.45);
+    \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
+    \\  transform: translateY(0px);
+    \\  opacity: 1;
+    \\}
+    \\.onda-control-bar.onda-controls-hidden {
+    \\  transition: transform 200ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in;
+    \\  transform: translateY(260px);
+    \\  opacity: 0;
     \\}
     \\.onda-control-bar .pearl-secondary {
     \\  color: var(--pearl-text);

@@ -11,6 +11,7 @@ const pearl = @import("pearl");
 const cli = @import("bootstrap/cli.zig");
 const i18n = @import("bootstrap/i18n.zig");
 const pending = @import("bootstrap/pending.zig");
+const overlay_visibility = @import("controller/overlay_visibility.zig");
 const state = @import("controller/state.zig");
 const seekbar = @import("controller/seekbar.zig");
 const window_bridge = @import("controller/window_bridge.zig");
@@ -31,6 +32,7 @@ pub const App = struct {
     surface: surface.Surface = undefined,
     input: input.Input = undefined,
     control_bar: control_bar.ControlBar = .{},
+    visibility: overlay_visibility.Visibility = .{},
     window: ?*gtk.Window = null,
     overlay: ?*gtk.Overlay = null,
     status_widget: ?*gtk.Widget = null,
@@ -190,12 +192,22 @@ pub const App = struct {
         overlay.as(gtk.Widget).addCssClass("onda-overlay");
         const area = self.surface.init(&self.player, .{ .context = self, .callback = onSurfaceContext });
         self.input.init(self.allocator, &self.player, window, area);
+        self.input.setActivityHandler(.{ .context = @ptrCast(self), .callback = onInputActivity });
         overlay.setChild(area.as(gtk.Widget));
-        overlay.addOverlay(self.control_bar.init(self.controlBarHandlers()));
+        const bar_widget = self.control_bar.init(self.controlBarHandlers());
+        const bar_motion = gtk.EventControllerMotion.new();
+        bar_motion.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.EventControllerMotion.signals.enter.connect(bar_motion, *App, onControlsEnter, self, .{});
+        _ = gtk.EventControllerMotion.signals.motion.connect(bar_motion, *App, onControlsMotion, self, .{});
+        _ = gtk.EventControllerMotion.signals.leave.connect(bar_motion, *App, onControlsLeave, self, .{});
+        bar_widget.addController(bar_motion.as(gtk.EventController));
+        overlay.addOverlay(bar_widget);
         window.setChild(overlay.as(gtk.Widget));
 
         self.window = window;
         self.overlay = overlay;
+        self.visibility = overlay_visibility.Visibility.init(monotonicMs(), overlay_visibility.default_idle_timeout_ms);
+        self.applyControlsVisibility();
         self.ui_initialized = true;
         self.seek_tick_source = glib.timeoutAdd(@intCast(seekbar.tick_poll_ms), onSeekTick, @ptrCast(self));
         window.present();
@@ -216,10 +228,55 @@ pub const App = struct {
     fn onSeekTick(data: ?*anyopaque) callconv(.c) c_int {
         const self: *App = @ptrCast(@alignCast(data orelse return 0));
         if (self.shutting_down) return @intFromBool(glib.SOURCE_REMOVE);
-        if (!self.seek_latched and self.seekbar.tick(monotonicMs())) {
+        const now_ms = monotonicMs();
+        if (!self.seek_latched and self.seekbar.tick(now_ms)) {
             self.control_bar.updateSeekView(self.seekbar.view());
         }
+        if (self.visibility.tick(now_ms, self.seekbar.dragging)) self.applyControlsVisibility();
         return @intFromBool(glib.SOURCE_CONTINUE);
+    }
+
+    fn onInputActivity(context: ?*anyopaque) void {
+        const self: *App = @ptrCast(@alignCast(context orelse return));
+        self.showControlsActivity();
+    }
+
+    fn onControlsEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
+        self.setPointerOverControls(true);
+    }
+
+    fn onControlsMotion(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
+        self.setPointerOverControls(true);
+    }
+
+    fn onControlsLeave(_: *gtk.EventControllerMotion, self: *App) callconv(.c) void {
+        self.setPointerOverControls(false);
+    }
+
+    fn showControlsActivity(self: *App) void {
+        if (self.shutting_down) return;
+        if (self.visibility.activity(monotonicMs())) self.applyControlsVisibility();
+    }
+
+    fn setPointerOverControls(self: *App, over: bool) void {
+        if (self.shutting_down) return;
+        if (self.visibility.setPointerOverControls(over, monotonicMs())) self.applyControlsVisibility();
+    }
+
+    fn applyControlsVisibility(self: *App) void {
+        const root = self.control_bar.root orelse return;
+        const visible = self.visibility.visible;
+        if (visible) {
+            root.removeCssClass("onda-controls-hidden");
+            root.setCanTarget(1);
+            root.setCanFocus(1);
+        } else {
+            root.addCssClass("onda-controls-hidden");
+            root.setCanTarget(0);
+            root.setCanFocus(0);
+            const area = self.surface.area.as(gtk.Widget);
+            if (area.hasFocus() == 0) _ = area.grabFocus();
+        }
     }
 
     fn updateControls(self: *App) void {
@@ -299,6 +356,7 @@ pub const App = struct {
         self.seek_latched = false;
         self.seek_restarted = false;
         self.seekbar.dragTo(fraction);
+        self.showControlsActivity();
         self.control_bar.updateSeekView(self.seekbar.view());
         return true;
     }
@@ -314,6 +372,7 @@ pub const App = struct {
         const self = actionApp(context) orelse return;
         if (!self.seekbar.dragging) return;
         const fraction = self.seekbar.endDrag();
+        self.showControlsActivity();
         self.control_bar.updateSeekView(self.seekbar.view());
         if (fraction) |value| {
             const seconds = self.seekbar.timeForFraction(value) orelse return;

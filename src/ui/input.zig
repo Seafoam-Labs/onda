@@ -156,10 +156,16 @@ const ActiveButton = struct {
 
 const button_count: usize = 20;
 
+pub const ActivityHandler = struct {
+    context: ?*anyopaque = null,
+    callback: *const fn (context: ?*anyopaque) void,
+};
+
 pub const Input = struct {
     allocator: std.mem.Allocator,
     player: *player.Player,
     area: *gtk.GLArea,
+    activity: ?ActivityHandler = null,
     shutting_down: bool = false,
     held: std.ArrayList(HeldKey) = .empty,
     active_buttons: [button_count]ActiveButton = @splat(.{}),
@@ -202,6 +208,14 @@ pub const Input = struct {
         _ = gobject.Object.signals.notify.connect(window, *Input, onWindowNotify, self, .{});
     }
 
+    pub fn setActivityHandler(self: *Input, handler: ActivityHandler) void {
+        self.activity = handler;
+    }
+
+    fn notifyActivity(self: *Input) void {
+        if (self.activity) |handler| handler.callback(handler.context);
+    }
+
     pub fn shutdown(self: *Input) void {
         self.shutting_down = true;
         self.held.clearRetainingCapacity();
@@ -215,11 +229,12 @@ pub const Input = struct {
 
     fn onPointerMotion(_: *gtk.EventControllerMotion, x: f64, y: f64, self: *Input) callconv(.c) void {
         if (self.shutting_down) return;
-        self.sendMousePosition(x, y);
+        if (self.sendMousePosition(x, y)) self.notifyActivity();
     }
 
     fn onPointerPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *Input) callconv(.c) void {
         if (self.shutting_down) return;
+        self.notifyActivity();
         _ = self.area.as(gtk.Widget).grabFocus();
         const gdk_button = gesture.as(gtk.GestureSingle).getCurrentButton();
         const mpv_button = buttonIndex(gdk_button) orelse return;
@@ -230,12 +245,13 @@ pub const Input = struct {
         if (active.name_len != 0) return;
         active.name_len = @intCast(name.len);
         @memcpy(active.name_buf[0..name.len], name);
-        self.sendMousePosition(x, y);
+        _ = self.sendMousePosition(x, y);
         self.sendKeyCommand("keydown", active.name_buf[0..active.name_len]);
     }
 
     fn onPointerReleased(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *Input) callconv(.c) void {
         if (self.shutting_down) return;
+        self.notifyActivity();
         const gdk_button = gesture.as(gtk.GestureSingle).getCurrentButton();
         const mpv_button = buttonIndex(gdk_button) orelse return;
         var active = &self.active_buttons[mpv_button];
@@ -247,13 +263,14 @@ pub const Input = struct {
             const state = gesture.as(gtk.EventController).getCurrentEventState();
             name = modifiedKeyName(&name_buf, mpvButtonName(mpv_button), state) orelse return;
         }
-        self.sendMousePosition(x, y);
+        _ = self.sendMousePosition(x, y);
         self.sendKeyCommand("keyup", name);
         active.name_len = 0;
     }
 
     fn onScroll(controller: *gtk.EventControllerScroll, dx: f64, dy: f64, self: *Input) callconv(.c) c_int {
         if (self.shutting_down) return 0;
+        self.notifyActivity();
         const unit = controller.getUnit();
         const state = controller.as(gtk.EventController).getCurrentEventState();
         var handled = false;
@@ -299,6 +316,7 @@ pub const Input = struct {
 
     fn onKeyPressed(_: *gtk.EventControllerKey, keyval: c_uint, keycode: c_uint, state: gdk.ModifierType, self: *Input) callconv(.c) c_int {
         if (self.shutting_down) return 0;
+        self.notifyActivity();
         if (reservedAction(keyval, state)) |action| {
             self.handleReserved(action);
             return 1;
@@ -346,18 +364,19 @@ pub const Input = struct {
         }
     }
 
-    fn sendMousePosition(self: *Input, x: f64, y: f64) void {
+    fn sendMousePosition(self: *Input, x: f64, y: f64) bool {
         const scale = self.area.as(gtk.Widget).getScaleFactor();
-        const px = toPhysical(x, scale) orelse return;
-        const py = toPhysical(y, scale) orelse return;
-        if (self.last_mouse_x == px and self.last_mouse_y == py) return;
-        self.last_mouse_x = px;
-        self.last_mouse_y = py;
+        const px = toPhysical(x, scale) orelse return false;
+        const py = toPhysical(y, scale) orelse return false;
+        if (self.last_mouse_x == px and self.last_mouse_y == py) return false;
         var x_buf: [16]u8 = undefined;
         var y_buf: [16]u8 = undefined;
-        const xs = formatZ(&x_buf, "{d}", .{px}) orelse return;
-        const ys = formatZ(&y_buf, "{d}", .{py}) orelse return;
+        const xs = formatZ(&x_buf, "{d}", .{px}) orelse return false;
+        const ys = formatZ(&y_buf, "{d}", .{py}) orelse return false;
+        self.last_mouse_x = px;
+        self.last_mouse_y = py;
         self.runInputCommand(&.{ "mouse", xs, ys });
+        return true;
     }
 
     fn sendWheel(self: *Input, base: []const u8, state: gdk.ModifierType, scale: f64) void {
