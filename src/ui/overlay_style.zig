@@ -36,6 +36,14 @@ const stylesheet =
     \\  border-radius: 18px;
     \\  padding: 14px;
     \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-surface), 0.45);
+    \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
+    \\  transform: translateX(0px);
+    \\  opacity: 1;
+    \\}
+    \\.onda-playlist-panel.onda-playlist-hidden {
+    \\  transition: transform 200ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in;
+    \\  transform: translateX(360px);
+    \\  opacity: 0;
     \\}
     \\.pearl-light .onda-playlist-panel {
     \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-outline), 0.45);

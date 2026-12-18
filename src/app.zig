@@ -282,6 +282,7 @@ pub const App = struct {
         _ = gtk.EventControllerMotion.signals.leave.connect(panel_motion, *App, onPanelLeave, self, .{});
         panel_widget.addController(panel_motion.as(gtk.EventController));
         overlay.addOverlay(panel_widget);
+        overlay.setMeasureOverlay(panel_widget, 0);
         window.setChild(overlay.as(gtk.Widget));
 
         self.window = window;

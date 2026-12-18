@@ -5,6 +5,33 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 4 playlist panel slide animation, December 18, 2026
+
+- `src/ui/playlist_panel.zig`: the panel stays mapped like the control bar and
+  toggles the `.onda-playlist-hidden` class instead of `GtkWidget:visible`,
+  with `can-target`/`can-focus` disabled while hidden. This allows GTK CSS
+  transitions to run on open/close and keeps the panel's keyboard/pointer
+  targetability in sync with visibility.
+- `src/app.zig`: marked the panel as not measured by the overlay
+  (`gtk_overlay_set_measure_overlay(panel, 0)`) so the mapped-offscreen panel
+  does not raise the window's minimum layout size.
+- `src/ui/overlay_style.zig`: added matching directional slide transitions for
+  the right-side panel. Visible state eases in from `translateX(360px)` to 0
+  over `250ms cubic-bezier(0.25, 1, 0.5, 1)` with opacity `200ms ease`; the
+  hidden class slides out over `200ms cubic-bezier(0.4, 0, 1, 1)` with
+  opacity `160ms ease-in`. Light/dark shadow rules remain on the panel.
+- No live GUI interaction was performed here; the animation remains for the
+  maintainer to verify visually.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **51/51**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Full `overlay_style.zig` stylesheet parsed with headless GTK `CssProvider`:
+  zero errors.
+- `git diff --check`: clean.
+
 ## Phase 4 batch 1: Playlist mirror and side panel, December 18, 2026
 
 - Added `src/controller/playlist.zig`: owns the mirrored playlist entries

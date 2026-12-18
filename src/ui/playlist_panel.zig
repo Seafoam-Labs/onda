@@ -96,8 +96,9 @@ pub const PlaylistPanel = struct {
         empty_widget.setVexpand(1);
         card.append(empty_widget);
 
-        root.setVisible(0);
+        root.addCssClass("onda-playlist-hidden");
         root.setCanTarget(0);
+        root.setCanFocus(0);
 
         self.root = root;
         self.scroll = scroll;
@@ -123,9 +124,16 @@ pub const PlaylistPanel = struct {
     pub fn setVisible(self: *PlaylistPanel, visible: bool) void {
         const root = self.root orelse return;
         self.visible = visible;
-        root.setVisible(@intFromBool(visible));
-        root.setCanTarget(@intFromBool(visible));
-        if (visible) self.scrollToCurrent();
+        if (visible) {
+            root.removeCssClass("onda-playlist-hidden");
+            root.setCanTarget(1);
+            root.setCanFocus(1);
+            self.scrollToCurrent();
+        } else {
+            root.addCssClass("onda-playlist-hidden");
+            root.setCanTarget(0);
+            root.setCanFocus(0);
+        }
     }
 
     pub fn setEntries(self: *PlaylistPanel, mirror: *const playlist.Mirror) void {
