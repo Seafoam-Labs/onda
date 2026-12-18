@@ -59,7 +59,6 @@ pub const App = struct {
     feedback: feedback.Feedback = .{},
     context_failed: bool = false,
     awaiting_playback_restart: bool = false,
-    external_seek_pending: bool = false,
     seekbar: seekbar.Seekbar = .{},
     seek_latched: bool = false,
     seek_restarted: bool = false,
@@ -284,7 +283,7 @@ pub const App = struct {
         self.input.setPointerActivityHandler(.{ .context = @ptrCast(self), .callback = onInputPointerActivity });
         self.input.setReservedHandler(.{ .context = @ptrCast(self), .callback = onReservedAction });
         overlay.setChild(area.as(gtk.Widget));
-        const bar_widget = self.control_bar.init(self.controlBarHandlers());
+        const bar_widget = self.control_bar.init(self.allocator, self.controlBarHandlers());
         const bar_motion = gtk.EventControllerMotion.new();
         bar_motion.as(gtk.EventController).setPropagationPhase(.capture);
         _ = gtk.EventControllerMotion.signals.enter.connect(bar_motion, *App, onControlsEnter, self, .{});
@@ -390,7 +389,12 @@ pub const App = struct {
         // (0) to refresh pointer focus after widget geometry changes. Only a
         // real pointer event (nonzero timestamp) should re-arm the controls.
         if (controller.as(gtk.EventController).getCurrentEventTime() == 0) return;
-        self.control_bar.setPointerSuppressed(false);
+        self.setPointerSuppressed(false);
+    }
+
+    fn setPointerSuppressed(self: *App, suppressed: bool) void {
+        self.control_bar.setPointerSuppressed(suppressed);
+        self.playlist_panel.setPointerSuppressed(suppressed);
     }
 
     fn onOverlayPointerPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *App) callconv(.c) void {
@@ -837,7 +841,6 @@ pub const App = struct {
                 self.reportCommandFailure(err);
                 return;
             };
-            self.showSeekFeedback(seconds);
         }
     }
 
@@ -903,14 +906,9 @@ pub const App = struct {
         const change = events.propertyChange(event);
         if (id == mpv.MPV_EVENT_SEEK) {
             self.seek_restarted = false;
-            if (!self.seek_latched and !self.cache.loading and !self.cache.idle_active) self.external_seek_pending = true;
         }
         if (id == mpv.MPV_EVENT_PLAYBACK_RESTART) {
             if (self.seek_latched) self.seek_restarted = true;
-            if (self.external_seek_pending) {
-                self.external_seek_pending = false;
-                if (self.cache.time_pos) |pos| self.showSeekFeedback(pos);
-            }
             if (self.awaiting_playback_restart) {
                 self.awaiting_playback_restart = false;
                 self.feedback.finishLoad(self.feedbackSnapshot());
@@ -919,7 +917,6 @@ pub const App = struct {
         if (id == mpv.MPV_EVENT_START_FILE or id == mpv.MPV_EVENT_END_FILE or id == mpv.MPV_EVENT_IDLE) {
             self.seek_latched = false;
             self.seek_restarted = false;
-            self.external_seek_pending = false;
             self.applied_video_width = null;
             self.applied_video_height = null;
         }
@@ -931,6 +928,7 @@ pub const App = struct {
                 if (!self.context_failed) self.showLoadingStatus();
             } else if (id == mpv.MPV_EVENT_END_FILE or id == mpv.MPV_EVENT_IDLE) {
                 self.awaiting_playback_restart = false;
+                self.feedback.endFile(self.feedbackSnapshot());
                 self.surface.setBlank(true);
                 if (!self.context_failed) self.status_overlay.hidePending();
             } else if (id == mpv.MPV_EVENT_FILE_LOADED) {
@@ -1029,8 +1027,8 @@ pub const App = struct {
     fn applyFullscreen(self: *App, fullscreen: bool) void {
         const window = self.window orelse return;
         if (fullscreen) window.fullscreen() else window.unfullscreen();
-        if (self.controls_hovered) {
-            self.control_bar.setPointerSuppressed(true);
+        if (self.controls_hovered or self.panel_hovered) {
+            self.setPointerSuppressed(true);
         }
     }
 
@@ -1110,6 +1108,7 @@ pub const App = struct {
             .speed = self.cache.speed,
             .loading = self.cache.loading,
             .idle_active = self.cache.idle_active,
+            .eof_reached = self.cache.eof_reached,
             .audio_selected = self.cache.tracks.selectedId(.audio),
             .sub_selected = self.cache.tracks.selectedId(.sub),
         };
@@ -1161,15 +1160,6 @@ pub const App = struct {
         }
         const id_text = formatZ(value_buffer, "{d}", .{track_id}) orelse return i18n.tr("Track");
         return i18n.format(label_buffer, "Track {id}", &.{.{ .name = "id", .value = id_text }}) catch i18n.tr("Track");
-    }
-
-    fn showSeekFeedback(self: *App, seconds: f64) void {
-        if (!self.ui_initialized) return;
-        var time_buffer: [16]u8 = undefined;
-        const time = seekbar.formatTime(&time_buffer, seconds) orelse return;
-        var text_buffer: [64]u8 = undefined;
-        const text = i18n.format(&text_buffer, "Seek: {time}", &.{.{ .name = "time", .value = time }}) catch return;
-        self.toast.show(text, monotonicMs());
     }
 
     fn showToastFormatted(self: *App, template: [:0]const u8, detail: []const u8) void {

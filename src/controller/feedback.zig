@@ -23,6 +23,7 @@ pub const Snapshot = struct {
     speed: ?f64 = null,
     loading: bool = false,
     idle_active: bool = false,
+    eof_reached: bool = false,
     audio_selected: ?i64 = null,
     sub_selected: ?i64 = null,
 };
@@ -55,6 +56,11 @@ pub const Feedback = struct {
     pub fn finishLoad(self: *Feedback, snapshot: Snapshot) void {
         self.resetBaseline(snapshot);
         self.suppress_tracks = false;
+    }
+
+    pub fn endFile(self: *Feedback, snapshot: Snapshot) void {
+        self.resetBaseline(snapshot);
+        self.suppress_tracks = true;
     }
 
     fn floatChanged(old: ?f64, new: ?f64) bool {
@@ -99,7 +105,7 @@ pub const Feedback = struct {
             const sub_changed = snapshot.sub_selected != self.sub_selected;
             self.audio_selected = snapshot.audio_selected;
             self.sub_selected = snapshot.sub_selected;
-            if (snapshot.loading or self.suppress_tracks) return null;
+            if (snapshot.loading or snapshot.idle_active or snapshot.eof_reached or self.suppress_tracks) return null;
             if (audio_changed) return .{ .track = .{ .kind = .audio, .id = snapshot.audio_selected } };
             if (sub_changed) return .{ .track = .{ .kind = .sub, .id = snapshot.sub_selected } };
             return null;
@@ -175,6 +181,38 @@ test "feedback suppresses load and idle transitions for pause and tracks" {
     snapshot.idle_active = true;
     snapshot.pause = false;
     try std.testing.expect(feedback.observeProperty("pause", snapshot) == null);
+}
+
+test "feedback suppresses track changes when a file ends or reaches EOF" {
+    var feedback: Feedback = .{};
+    var snapshot = testSnapshot();
+    feedback.resetBaseline(snapshot);
+
+    snapshot.eof_reached = true;
+    feedback.endFile(snapshot);
+    snapshot.audio_selected = null;
+    snapshot.sub_selected = null;
+    try std.testing.expect(feedback.observeProperty("track-list", snapshot) == null);
+
+    snapshot.idle_active = true;
+    try std.testing.expect(feedback.observeProperty("track-list", snapshot) == null);
+
+    snapshot = testSnapshot();
+    feedback.finishLoad(snapshot);
+    feedback.endFile(snapshot);
+    snapshot.audio_selected = null;
+    try std.testing.expect(feedback.observeProperty("track-list", snapshot) == null);
+}
+
+test "feedback still reports an intentional track-off change while playing" {
+    var feedback: Feedback = .{};
+    var snapshot = testSnapshot();
+    feedback.finishLoad(snapshot);
+
+    snapshot.audio_selected = null;
+    const event = feedback.observeProperty("track-list", snapshot).?;
+    try std.testing.expectEqual(tracks.Kind.audio, event.track.kind);
+    try std.testing.expect(event.track.id == null);
 }
 
 test "feedback baseline reset accepts unloaded tracks without events" {

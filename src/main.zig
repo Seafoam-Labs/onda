@@ -80,6 +80,7 @@ test {
     _ = @import("ui/playlist_panel.zig");
     _ = @import("ui/status_overlay.zig");
     _ = @import("ui/surface.zig");
+    _ = @import("ui/targetable.zig");
     _ = @import("ui/toast.zig");
     _ = @import("ui/track_menu.zig");
 }

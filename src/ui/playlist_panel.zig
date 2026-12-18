@@ -27,6 +27,7 @@ pub const PlaylistPanel = struct {
     count: ?i64 = null,
     visible: bool = false,
     syncing: bool = false,
+    pointer_suppressed: bool = false,
     shutting_down: bool = false,
 
     pub fn init(self: *PlaylistPanel, handlers: Handlers) *gtk.Widget {
@@ -116,6 +117,17 @@ pub const PlaylistPanel = struct {
         self.shutting_down = true;
     }
 
+    pub fn setPointerSuppressed(self: *PlaylistPanel, suppressed: bool) void {
+        if (self.pointer_suppressed == suppressed) return;
+        self.pointer_suppressed = suppressed;
+        const root = self.root orelse return;
+        if (suppressed) {
+            root.setCanTarget(0);
+        } else if (self.visible) {
+            root.setCanTarget(1);
+        }
+    }
+
     pub fn setBottomMargin(self: *PlaylistPanel, margin: c_int) void {
         const root = self.root orelse return;
         root.setMarginBottom(@max(16, margin));
@@ -126,7 +138,7 @@ pub const PlaylistPanel = struct {
         self.visible = visible;
         if (visible) {
             root.removeCssClass("onda-playlist-hidden");
-            root.setCanTarget(1);
+            root.setCanTarget(@intFromBool(!self.pointer_suppressed));
             root.setCanFocus(1);
             self.scrollToCurrent();
         } else {

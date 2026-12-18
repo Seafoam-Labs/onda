@@ -5,6 +5,59 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Seek toast removal, December 18, 2026
+
+- Amended specification §5.7 and §9.4 (recorded in `docs/REVIEW.md`) to remove
+  seek feedback toasts. The seekbar and elapsed/remaining time labels already
+  display position; seek toasts were redundant. Volume/mute/pause/speed/track
+  and error feedback remain.
+- `src/app.zig`: removed `external_seek_pending`, seekbar-release
+  `showSeekFeedback()` calls, external-seek `PLAYBACK_RESTART` toast, and the
+  `Seek: {time}` helper. Kept seekbar latch/restart handling for stale
+  `time-pos` suppression.
+- No live GUI verification was performed for this change; static and unit
+  checks passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **67/67**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `git diff --check`: clean.
+
+## Phase 4 code review fixes, December 18, 2026
+
+- `src/controller/feedback.zig`: added `Snapshot.eof_reached` and
+  `Feedback.endFile()`, and suppressed track feedback while loading, idle, at
+  EOF, or after end-of-file. Prevents mpv clearing `track-list` on normal
+  EOF/stop from producing a spurious `Audio: Off`/`Subtitles: Off` toast;
+  intentional track-off changes during playback still report. Added tests for
+  EOF/end-of-file suppression and intentional track-off feedback.
+- `src/controller/media_filter.zig`: accepted the known GIO MIME types for
+  listed extensions `rm`, `rmvb`, `asf`, and `xspf`
+  (`application/vnd.rn-realmedia`, `application/vnd.rn-realmedia-vbr`,
+  `application/vnd.ms-asf`, `application/xspf+xml`) and added assertions for
+  them.
+- `src/ui/targetable.zig`: added a small `Patch` helper that records and
+  restores prior `can_target` values instead of assuming every descendant was
+  originally targetable.
+- `src/ui/control_bar.zig`, `src/ui/playlist_panel.zig`, `src/app.zig`:
+  switched control-bar pointer suppression to `targetable.Patch` (recording
+  prior `can_target` values); extended fullscreen layout-change suppression and
+  the overlay click guard to the visible playlist panel when the pointer is over
+  it, and restore both on real pointer motion. `ControlBar` initialization now
+  receives the app allocator for patch tracking; the playlist panel suppresses
+  its root targetability while keeping visibility state authoritative.
+- No live GUI verification was performed for these follow-up changes; static
+  and unit checks passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **67/67**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `git diff --check`: clean.
+
 ## Fullscreen control-bar pointer stability fix, December 18, 2026
 
 - Maintainer reported that toggling fullscreen while the pointer was over the
@@ -31,9 +84,9 @@ checks not run with the reason. The normative specification is
   immediate same-spot click still toggles fullscreen back.
 - `build.zig`: exposed the existing `graphene1` module to the app root for
   `GtkWidget.computeBounds` hit-testing.
-- No live GUI verification was performed here; verify entering fullscreen from
-  the icon with the pointer over the bar and immediately clicking the same spot
-  again, plus normal pointer-motion re-arming.
+- Maintainer confirmed live that entering fullscreen from the icon and
+  immediately clicking the same spot again works as intended, including normal
+  pointer-motion re-arming.
 
 Checks actually run:
 

@@ -30,7 +30,11 @@ fn mimeAccepted(mime: []const u8) bool {
         "application/vnd.apple.mpegurl",
         "application/x-mpegurl",
         "application/pls+xml",
+        "application/xspf+xml",
         "application/dash+xml",
+        "application/vnd.rn-realmedia",
+        "application/vnd.rn-realmedia-vbr",
+        "application/vnd.ms-asf",
     };
     for (extra) |candidate| {
         if (std.ascii.eqlIgnoreCase(mime, candidate)) return true;
@@ -92,8 +96,12 @@ test "media filter accepts media and playlists and rejects non-media" {
     const allocator = std.testing.allocator;
     try std.testing.expect(isMediaFile(allocator, "/tmp/movie.mp4"));
     try std.testing.expect(isMediaFile(allocator, "/tmp/movie.mkv"));
+    try std.testing.expect(isMediaFile(allocator, "/tmp/movie.rm"));
+    try std.testing.expect(isMediaFile(allocator, "/tmp/movie.rmvb"));
+    try std.testing.expect(isMediaFile(allocator, "/tmp/movie.asf"));
     try std.testing.expect(isMediaFile(allocator, "/tmp/song.flac"));
     try std.testing.expect(isMediaFile(allocator, "/tmp/list.m3u8"));
+    try std.testing.expect(isMediaFile(allocator, "/tmp/list.xspf"));
     try std.testing.expect(isMediaFile(allocator, "https://example.com/clip.webm?token=1"));
     try std.testing.expect(!isMediaFile(allocator, "/tmp/notes.txt"));
     try std.testing.expect(!isMediaFile(allocator, "/tmp/image.png"));

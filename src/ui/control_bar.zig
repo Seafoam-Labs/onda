@@ -9,6 +9,7 @@ const i18n = @import("../bootstrap/i18n.zig");
 const seekbar = @import("../controller/seekbar.zig");
 const tracks = @import("../controller/tracks.zig");
 const window_sizing = @import("../controller/window_sizing.zig");
+const targetable = @import("targetable.zig");
 const track_menu = @import("track_menu.zig");
 
 pub const Handlers = struct {
@@ -57,10 +58,14 @@ pub const ControlBar = struct {
     last_volume_icon_percent: ?u8 = null,
     last_fullscreen: ?bool = null,
     pointer_suppressed: bool = false,
+    targetable_patch: targetable.Patch = .{},
     shutting_down: bool = false,
 
-    pub fn init(self: *ControlBar, handlers: Handlers) *gtk.Widget {
-        self.* = .{ .handlers = handlers };
+    pub fn init(self: *ControlBar, allocator: std.mem.Allocator, handlers: Handlers) *gtk.Widget {
+        self.* = .{
+            .handlers = handlers,
+            .targetable_patch = targetable.Patch.init(allocator),
+        };
 
         const bar = pearl.widgets.card();
         const bar_widget = bar.as(gtk.Widget);
@@ -295,10 +300,17 @@ pub const ControlBar = struct {
     /// though the fullscreen button itself can still toggle back immediately.
     pub fn setPointerSuppressed(self: *ControlBar, suppressed: bool) void {
         if (self.pointer_suppressed == suppressed) return;
+        const root = self.root orelse {
+            self.pointer_suppressed = suppressed;
+            return;
+        };
         self.pointer_suppressed = suppressed;
-        const root = self.root orelse return;
-        const keep = self.fullscreen_button;
-        setDescendantsTargetable(root, !suppressed, if (keep) |button| button.as(gtk.Widget) else null);
+        if (suppressed) {
+            const keep = if (self.fullscreen_button) |button| button.as(gtk.Widget) else null;
+            self.targetable_patch.setDescendantsExcept(root, false, keep);
+        } else {
+            self.targetable_patch.restore();
+        }
     }
 
     pub fn pointerSuppressed(self: *const ControlBar) bool {
@@ -325,6 +337,10 @@ pub const ControlBar = struct {
     }
 
     pub fn shutdown(self: *ControlBar) void {
+        if (self.shutting_down) return;
+        self.targetable_patch.restore();
+        self.targetable_patch.deinit();
+        self.pointer_suppressed = false;
         self.audio_menu.shutdown();
         self.subtitle_menu.shutdown();
         self.shutting_down = true;
@@ -535,49 +551,6 @@ pub const ControlBar = struct {
         self.handlers.volume_changed(self.handlers.context, value);
     }
 };
-
-fn setDescendantsTargetable(widget: *gtk.Widget, targetable: bool, keep: ?*gtk.Widget) void {
-    var child = widget.getFirstChild();
-    while (child) |current| : (child = current.getNextSibling()) {
-        applyTargetable(current, targetable, keep);
-    }
-}
-
-fn applyTargetable(widget: *gtk.Widget, targetable: bool, keep: ?*gtk.Widget) void {
-    if (keep) |kept| {
-        if (widget == kept) {
-            setSubtreeTargetable(widget, true);
-            return;
-        }
-        if (widgetInSubtree(widget, kept)) {
-            widget.setCanTarget(1);
-            var child = widget.getFirstChild();
-            while (child) |current| : (child = current.getNextSibling()) {
-                applyTargetable(current, targetable, keep);
-            }
-            return;
-        }
-    }
-    setSubtreeTargetable(widget, targetable);
-}
-
-fn widgetInSubtree(root: *gtk.Widget, target: ?*gtk.Widget) bool {
-    const wanted = target orelse return false;
-    if (root == wanted) return true;
-    var child = root.getFirstChild();
-    while (child) |current| : (child = current.getNextSibling()) {
-        if (widgetInSubtree(current, wanted)) return true;
-    }
-    return false;
-}
-
-fn setSubtreeTargetable(widget: *gtk.Widget, targetable: bool) void {
-    widget.setCanTarget(@intFromBool(targetable));
-    var child = widget.getFirstChild();
-    while (child) |current| : (child = current.getNextSibling()) {
-        setSubtreeTargetable(current, targetable);
-    }
-}
 
 fn iconButtonImage(button: *gtk.Button) ?*gtk.Image {
     const child = button.getChild() orelse return null;

@@ -3,6 +3,18 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Phase 4 seek-toast amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: remove the redundant seek feedback toast (both seekbar-release and
+  external mpv seek paths). The seekbar and elapsed/remaining time labels are
+  the single position display; keep toasts for volume/mute/pause/speed/track
+  changes and error reporting.
+- Sections updated: §5.7 (`MPV_EVENT_SEEK` action now seeking state/latch),
+  §9.4 (remove seek from feedback-toast list and state that seek position is
+  shown by the seekbar/time labels only)
+- Diagram: unchanged (still lists generic feedback toasts)
+
 ## Specification v1 — accepted December 16, 2026
 
 - Reviewer: project maintainer
