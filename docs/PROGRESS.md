@@ -5,6 +5,61 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 5 settings Batch 5: Interface, December 18, 2026
+
+- Extended `src/controller/appearance.zig` with the Phyto/Dome-compatible theme
+  modes `follow_pearl`, `light`, `dark`, and `native_gtk`, plus pure theme
+  resolution:
+  - Follow Pearl keeps the existing published-palette/portal behavior;
+  - Light/Dark force stock Pearl palettes and ignore published/portal color
+    schemes;
+  - System GTK theme (`native_gtk`) uses the GTK prefer-dark variant and
+    disables libpearl component widget styling through `Style.setWidgets(false)`
+    so stock GTK controls are drawn by the desktop theme;
+  - reduced motion continues to follow the portal in every mode.
+- Extended `src/controller/settings.zig`:
+  - added interface mpv specs: `cursor-autohide` (no / 1s / 2s / 3s / 5s),
+    `cursor-autohide-fs-only`, and `fullscreen` (start fullscreen);
+  - added app-level `Interface` preferences: `theme` (default Follow Pearl) and
+    `controls_hide` (`always` default / `fullscreen_only` / `never`);
+  - added effective loading, option projection, validation, and tests for the
+    Interface catalog.
+- Extended `src/controller/preferences.zig` schema v2 with the optional
+  `interface` section, strict validation, conflict checks against
+  `mpv_options`, default omission, and round-trip/invalid-value tests.
+- Extended `src/ui/settings_screen.zig` Interface page:
+  - Appearance card with an actual theme dropdown menu (`Follow Pearl`, `Light`,
+    `Dark`, `System GTK theme`), consistent with Phyto/Dome modes;
+  - Window and controls card with a bottom-bar visibility menu
+    (`Auto-hide controls`, `Auto-hide in fullscreen only`, `Always visible`) and
+    the Start fullscreen toggle;
+  - Cursor card with auto-hide delay dropdown and fullscreen-only toggle;
+  - clear-override actions remain limited to non-toggle mpv-backed controls;
+    app-level menus persist their selected values directly.
+- Extended `src/app.zig`:
+  - theme resolution/native GTK styling applied on startup and immediately
+    after saving preferences;
+  - bottom-bar visibility follows the Interface setting in windowed and
+    fullscreen modes, with control visibility refreshed on fullscreen changes;
+  - startup/save paths now include Interface mpv overrides and default
+    restoration when an override is cleared.
+- Headless private-bus smoke verification (isolated `dbus-run-session`, isolated
+  XDG dirs, headless Broadway service mode with `ao=null`): a v2 preferences
+  file containing theme `native_gtk`, controls `fullscreen_only`, cursor and
+  fullscreen overrides started successfully with no rejected-option errors and
+  MPRIS functional.
+- No live GUI verification was performed; probe 11 remains in progress.
+  Normative specification, diagram, and review record remain for Batch 6
+  wrap-up.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **105/105**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
 ## Phase 5 settings Batch 4: Subtitles, December 18, 2026
 
 - Extended `src/controller/settings.zig`:

@@ -4,8 +4,68 @@ const std = @import("std");
 const pearl = @import("pearl");
 
 pub const Variant = enum { dark, light };
+pub const ThemeMode = enum { follow_pearl, light, dark, native_gtk };
 
 pub const max_published_bytes: usize = 4096;
+
+pub fn themeModeText(mode: ThemeMode) [:0]const u8 {
+    return switch (mode) {
+        .follow_pearl => "follow_pearl",
+        .light => "light",
+        .dark => "dark",
+        .native_gtk => "native_gtk",
+    };
+}
+
+pub fn parseThemeMode(text: []const u8) ?ThemeMode {
+    if (std.mem.eql(u8, text, "follow_pearl")) return .follow_pearl;
+    if (std.mem.eql(u8, text, "light")) return .light;
+    if (std.mem.eql(u8, text, "dark")) return .dark;
+    if (std.mem.eql(u8, text, "native_gtk")) return .native_gtk;
+    return null;
+}
+
+pub const Resolved = struct {
+    variant: Variant,
+    palette: ?Palette,
+    native_gtk: bool,
+    reduced_motion: bool,
+};
+
+pub fn resolveTheme(
+    mode: ThemeMode,
+    observed_variant: Variant,
+    gtk_variant: Variant,
+    published_palette: ?Palette,
+    reduced_motion: bool,
+) Resolved {
+    return switch (mode) {
+        .follow_pearl => .{
+            .variant = observed_variant,
+            .palette = published_palette,
+            .native_gtk = false,
+            .reduced_motion = reduced_motion,
+        },
+        .light => .{
+            .variant = .light,
+            .palette = null,
+            .native_gtk = false,
+            .reduced_motion = reduced_motion,
+        },
+        .dark => .{
+            .variant = .dark,
+            .palette = null,
+            .native_gtk = false,
+            .reduced_motion = reduced_motion,
+        },
+        .native_gtk => .{
+            .variant = gtk_variant,
+            .palette = null,
+            .native_gtk = true,
+            .reduced_motion = reduced_motion,
+        },
+    };
+}
 
 pub fn fromPreferDark(prefer_dark: bool) Variant {
     return if (prefer_dark) .dark else .light;
@@ -132,6 +192,36 @@ test "appearance maps GTK prefer-dark to Pearl scope" {
     try std.testing.expectEqual(Variant.light, fromPreferDark(false));
     try std.testing.expectEqualStrings("pearl-dark", scope(.dark));
     try std.testing.expectEqualStrings("pearl-light", scope(.light));
+}
+
+test "theme modes resolve palettes and native GTK preference" {
+    var sample: Palette = undefined;
+    @memset(std.mem.asBytes(&sample.colors), '#');
+    const follow = resolveTheme(.follow_pearl, .light, .dark, sample, true);
+    try std.testing.expectEqual(Variant.light, follow.variant);
+    try std.testing.expect(follow.palette != null);
+    try std.testing.expect(!follow.native_gtk);
+    try std.testing.expect(follow.reduced_motion);
+
+    const light = resolveTheme(.light, .dark, .dark, sample, false);
+    try std.testing.expectEqual(Variant.light, light.variant);
+    try std.testing.expect(light.palette == null);
+    try std.testing.expect(!light.native_gtk);
+    try std.testing.expect(!light.reduced_motion);
+
+    const dark = resolveTheme(.dark, .light, .light, sample, true);
+    try std.testing.expectEqual(Variant.dark, dark.variant);
+    try std.testing.expect(dark.palette == null);
+    try std.testing.expect(!dark.native_gtk);
+
+    const native = resolveTheme(.native_gtk, .light, .dark, sample, false);
+    try std.testing.expectEqual(Variant.dark, native.variant);
+    try std.testing.expect(native.palette == null);
+    try std.testing.expect(native.native_gtk);
+
+    try std.testing.expectEqual(ThemeMode.follow_pearl, parseThemeMode("follow_pearl").?);
+    try std.testing.expectEqual(ThemeMode.native_gtk, parseThemeMode("native_gtk").?);
+    try std.testing.expect(parseThemeMode("system") == null);
 }
 
 test "appearance parses published Pearl palette and rejects invalid data" {

@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const glib = @import("glib2");
+const appearance = @import("appearance.zig");
 const settings = @import("settings.zig");
 
 pub const schema_version: u32 = 2;
@@ -27,6 +28,7 @@ pub const Preferences = struct {
     video: settings.Video = .{},
     audio: settings.Audio = .{},
     subtitles: settings.Subtitles = .{},
+    interface: settings.Interface = .{},
 
     pub fn deinit(self: *Preferences, allocator: std.mem.Allocator) void {
         for (self.mpv_options.items) |*option| option.deinit(allocator);
@@ -88,7 +90,8 @@ pub fn validatePreferences(prefs: *const Preferences) ParseError!void {
         if (prefs.playback.definesOption(option.name) or
             prefs.video.definesOption(option.name) or
             prefs.audio.definesOption(option.name) or
-            prefs.subtitles.definesOption(option.name))
+            prefs.subtitles.definesOption(option.name) or
+            prefs.interface.definesOption(option.name))
         {
             return error.ConflictingOption;
         }
@@ -138,6 +141,14 @@ const FileSubtitles = struct {
     delay: ?f64 = null,
 };
 
+const FileInterface = struct {
+    theme: ?[]const u8 = null,
+    controls_hide: ?[]const u8 = null,
+    cursor_autohide: ?[]const u8 = null,
+    cursor_autohide_fs_only: ?bool = null,
+    start_fullscreen: ?bool = null,
+};
+
 const FileDocument = struct {
     version: u32,
     mpv_options: []const FileOption = &.{},
@@ -145,6 +156,7 @@ const FileDocument = struct {
     video: ?FileVideo = null,
     audio: ?FileAudio = null,
     subtitles: ?FileSubtitles = null,
+    interface: ?FileInterface = null,
 };
 
 fn setVideoNumber(allocator: std.mem.Allocator, video: *settings.Video, id: settings.SettingId, value: f64) ParseError!void {
@@ -181,7 +193,7 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
     defer parsed.deinit();
 
     if (parsed.value.version != 1 and parsed.value.version != schema_version) return error.UnsupportedVersion;
-    if (parsed.value.version == 1 and (parsed.value.playback != null or parsed.value.video != null or parsed.value.audio != null or parsed.value.subtitles != null)) return error.InvalidJson;
+    if (parsed.value.version == 1 and (parsed.value.playback != null or parsed.value.video != null or parsed.value.audio != null or parsed.value.subtitles != null or parsed.value.interface != null)) return error.InvalidJson;
     const options = parsed.value.mpv_options;
     if (options.len > max_options) return error.TooManyOptions;
 
@@ -256,6 +268,19 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
             if (file_subtitles.position) |value| try setSubtitleNumber(allocator, &result.subtitles, .subtitles_position, value);
             if (file_subtitles.delay) |value| try setSubtitleNumber(allocator, &result.subtitles, .subtitles_delay, value);
         }
+        if (parsed.value.interface) |file_interface| {
+            if (file_interface.theme) |text| {
+                result.interface.theme = appearance.parseThemeMode(text) orelse return error.InvalidSettingValue;
+            }
+            if (file_interface.controls_hide) |text| {
+                result.interface.controls_hide = settings.parseControlsHide(text) orelse return error.InvalidSettingValue;
+            }
+            if (file_interface.cursor_autohide) |text| {
+                result.interface.cursor_autohide = settings.parseCursorAutohide(text) orelse return error.InvalidSettingValue;
+            }
+            result.interface.cursor_autohide_fs_only = file_interface.cursor_autohide_fs_only;
+            result.interface.start_fullscreen = file_interface.start_fullscreen;
+        }
     }
     try validatePreferences(&result);
     return result;
@@ -302,6 +327,13 @@ pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseE
         .position = prefs.subtitles.position,
         .delay = prefs.subtitles.delay,
     };
+    const out_interface: ?FileInterface = if (prefs.interface.isEmpty()) null else .{
+        .theme = if (prefs.interface.theme != .follow_pearl) appearance.themeModeText(prefs.interface.theme) else null,
+        .controls_hide = if (prefs.interface.controls_hide != .always) prefs.interface.controls_hide.text() else null,
+        .cursor_autohide = if (prefs.interface.cursor_autohide) |value| value.text() else null,
+        .cursor_autohide_fs_only = prefs.interface.cursor_autohide_fs_only,
+        .start_fullscreen = prefs.interface.start_fullscreen,
+    };
     return std.json.Stringify.valueAlloc(allocator, FileDocument{
         .version = prefs.version,
         .mpv_options = out_options,
@@ -309,6 +341,7 @@ pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseE
         .video = out_video,
         .audio = out_audio,
         .subtitles = out_subtitles,
+        .interface = out_interface,
     }, .{ .whitespace = .indent_2, .emit_null_optional_fields = false }) catch return error.OutOfMemory;
 }
 
@@ -604,6 +637,45 @@ test "preferences round-trip typed subtitle overrides and reject invalid values"
     try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"subtitles\":{\"delay\":3601}}"));
     try std.testing.expectError(error.ConflictingOption, parse(allocator, "{\"version\":2,\"subtitles\":{\"auto_load\":\"all\"},\"mpv_options\":[{\"name\":\"sub-auto\",\"value\":\"no\"}]}"));
     try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"subtitles\":{\"auto_load\":\"no\"}}"));
+}
+
+test "preferences round-trip interface preferences and reject invalid values" {
+    const allocator = std.testing.allocator;
+
+    var prefs: Preferences = .{};
+    defer prefs.deinit(allocator);
+    prefs.interface.theme = .native_gtk;
+    prefs.interface.controls_hide = .fullscreen_only;
+    try prefs.interface.setValue(allocator, .interface_cursor_autohide, .{ .choice = "2000" });
+    try prefs.interface.setValue(allocator, .interface_cursor_autohide_fs_only, .{ .flag = true });
+    try prefs.interface.setValue(allocator, .interface_start_fullscreen, .{ .flag = true });
+
+    const bytes = try serialize(allocator, &prefs);
+    defer allocator.free(bytes);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"interface\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"theme\": \"native_gtk\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"controls_hide\": \"fullscreen_only\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "null") == null);
+
+    var parsed = try parse(allocator, bytes);
+    defer parsed.deinit(allocator);
+    try std.testing.expectEqual(appearance.ThemeMode.native_gtk, parsed.interface.theme);
+    try std.testing.expectEqual(settings.ControlsHide.fullscreen_only, parsed.interface.controls_hide);
+    try std.testing.expectEqual(settings.CursorAutohide.ms2000, parsed.interface.cursor_autohide.?);
+    try std.testing.expectEqual(@as(?bool, true), parsed.interface.cursor_autohide_fs_only);
+    try std.testing.expectEqual(@as(?bool, true), parsed.interface.start_fullscreen);
+
+    var defaults = try parse(allocator, "{\"version\":2,\"interface\":{}}");
+    defer defaults.deinit(allocator);
+    try std.testing.expectEqual(appearance.ThemeMode.follow_pearl, defaults.interface.theme);
+    try std.testing.expectEqual(settings.ControlsHide.always, defaults.interface.controls_hide);
+    try std.testing.expect(defaults.interface.isEmpty());
+
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"interface\":{\"theme\":\"system\"}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"interface\":{\"controls_hide\":\"sometimes\"}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"interface\":{\"cursor_autohide\":\"1500\"}}"));
+    try std.testing.expectError(error.ConflictingOption, parse(allocator, "{\"version\":2,\"interface\":{\"start_fullscreen\":true},\"mpv_options\":[{\"name\":\"fullscreen\",\"value\":\"no\"}]}"));
+    try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"interface\":{\"theme\":\"dark\"}}"));
 }
 
 test "preferences storage persists, recovers last-good, and falls back to defaults" {

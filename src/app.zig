@@ -49,8 +49,10 @@ pub const App = struct {
     gtk_settings: ?*gtk.Settings = null,
     prefer_dark_handler: c_ulong = 0,
     appearance: appearance.Variant = .dark,
+    appearance_mode: appearance.ThemeMode = .follow_pearl,
     appearance_palette: ?appearance.Palette = null,
     appearance_reduced_motion: bool = false,
+    appearance_native_gtk: bool = false,
     appearance_applied: bool = false,
     theme_observer: theme_observer.ThemeObserver = .{},
     player: player.Player = undefined,
@@ -158,6 +160,16 @@ pub const App = struct {
             return err;
         };
         self.preferences.subtitles.appendOptions(self.allocator, &typed_pairs) catch |err| {
+            self.preferences.deinit(self.allocator);
+            var cleanup_paths = paths;
+            cleanup_paths.deinit(self.allocator);
+            self.preferences_paths = null;
+            self.overlay_style.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+            return err;
+        };
+        self.preferences.interface.appendOptions(self.allocator, &typed_pairs) catch |err| {
             self.preferences.deinit(self.allocator);
             var cleanup_paths = paths;
             cleanup_paths.deinit(self.allocator);
@@ -330,48 +342,54 @@ pub const App = struct {
     fn syncAppearance(self: *App) void {
         const settings = self.gtk_settings orelse return;
         const gtk_variant = appearance.fromPreferDark(preferDark(settings));
-        const variant = self.theme_observer.variant(gtk_variant);
-        const palette = self.theme_observer.publishedPalette();
-        const reduced = self.theme_observer.reducedMotion();
+        const observed_variant = self.theme_observer.variant(gtk_variant);
+        const mode = self.preferences.interface.theme;
+        const resolved = appearance.resolveTheme(
+            mode,
+            observed_variant,
+            gtk_variant,
+            self.theme_observer.publishedPalette(),
+            self.theme_observer.reducedMotion(),
+        );
         if (self.appearance_applied and
-            variant == self.appearance and
-            reduced == self.appearance_reduced_motion and
-            appearance.paletteEql(self.appearance_palette, palette))
+            mode == self.appearance_mode and
+            resolved.variant == self.appearance and
+            resolved.reduced_motion == self.appearance_reduced_motion and
+            resolved.native_gtk == self.appearance_native_gtk and
+            appearance.paletteEql(self.appearance_palette, resolved.palette))
         {
             return;
         }
-        self.applyAppearance(variant, palette, reduced);
+        self.applyAppearance(mode, resolved);
     }
 
-    fn applyAppearance(
-        self: *App,
-        variant: appearance.Variant,
-        palette: ?appearance.Palette,
-        reduced_motion: bool,
-    ) void {
-        self.appearance_palette = palette;
-        const scope: [:0]const u8 = if (self.appearance_palette != null) "pearl-custom" else appearance.scope(variant);
+    fn applyAppearance(self: *App, mode: appearance.ThemeMode, resolved: appearance.Resolved) void {
+        self.appearance_mode = mode;
+        self.appearance_palette = resolved.palette;
+        self.appearance_native_gtk = resolved.native_gtk;
+        const scope: [:0]const u8 = if (self.appearance_palette != null) "pearl-custom" else appearance.scope(resolved.variant);
         const pearl_palette: pearl.theme.Palette = if (self.appearance_palette) |*stored|
             stored.toPearl()
-        else switch (variant) {
+        else switch (resolved.variant) {
             .dark => pearl.theme.dark,
             .light => pearl.theme.light,
         };
+        self.style.setWidgets(!resolved.native_gtk);
         self.style.setPalette(scope, pearl_palette);
         if (self.window) |window| {
             const widget = window.as(gtk.Widget);
             widget.removeCssClass("pearl-dark");
             widget.removeCssClass("pearl-light");
             widget.removeCssClass("pearl-custom");
-            if (reduced_motion) {
+            if (resolved.reduced_motion) {
                 widget.addCssClass("pearl-reduced-motion");
             } else {
                 widget.removeCssClass("pearl-reduced-motion");
             }
             self.style.apply(widget);
         }
-        self.appearance = variant;
-        self.appearance_reduced_motion = reduced_motion;
+        self.appearance = resolved.variant;
+        self.appearance_reduced_motion = resolved.reduced_motion;
         self.appearance_applied = true;
     }
 
@@ -727,7 +745,13 @@ pub const App = struct {
 
     fn applyControlsVisibility(self: *App) void {
         const root = self.control_bar.root orelse return;
-        const visible = self.visibility.visible and !self.settings_visible;
+        const fullscreen = if (self.window) |window| window.isFullscreen() != 0 else self.cache.fullscreen;
+        const allow_hide = switch (self.preferences.interface.controls_hide) {
+            .always => true,
+            .fullscreen_only => fullscreen,
+            .never => false,
+        };
+        const visible = !self.settings_visible and (!allow_hide or self.visibility.visible);
         self.top_bar.setControlsVisible(visible);
         if (visible) {
             root.removeCssClass("onda-controls-hidden");
@@ -1034,6 +1058,10 @@ pub const App = struct {
             screen.showError(i18n.tr("Unable to read preferences."));
             return;
         };
+        screen.collectInterface(&next.interface) catch {
+            screen.showError(i18n.tr("Unable to read preferences."));
+            return;
+        };
         screen.collectOptions(self.allocator, &next.mpv_options) catch {
             screen.showError(i18n.tr("Unable to read preferences."));
             return;
@@ -1067,6 +1095,10 @@ pub const App = struct {
             screen.showError(i18n.tr("Out of memory."));
             return;
         };
+        self.preferences.interface.appendOptions(self.allocator, &old_typed_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
         var new_typed_options: std.ArrayList(settings_model.MpvOption) = .empty;
         defer settings_model.deinitMpvOptions(self.allocator, &new_typed_options);
         next.playback.appendOptions(self.allocator, &new_typed_options) catch {
@@ -1082,6 +1114,10 @@ pub const App = struct {
             return;
         };
         next.subtitles.appendOptions(self.allocator, &new_typed_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
+        next.interface.appendOptions(self.allocator, &new_typed_options) catch {
             screen.showError(i18n.tr("Out of memory."));
             return;
         };
@@ -1124,6 +1160,7 @@ pub const App = struct {
         self.preferences.deinit(self.allocator);
         self.preferences = next;
         next = .{};
+        self.syncAppearance();
         self.setSettingsVisible(false);
         self.toast.show(
             if (restart_needed)
@@ -1668,6 +1705,7 @@ pub const App = struct {
         const name = std.mem.span(pspec.f_name orelse return);
         if (!std.mem.eql(u8, name, gtk.Window.properties.fullscreened.name)) return;
         self.syncFullscreenChrome();
+        if (self.ui_initialized) self.applyControlsVisibility();
     }
 
     fn onWindowDestroy(_: *gtk.Widget, self: *App) callconv(.c) void {
@@ -1689,6 +1727,7 @@ pub const App = struct {
             self.setPointerSuppressed(true);
         }
         self.refreshPointerOverControls();
+        self.applyControlsVisibility();
     }
 
     fn syncFullscreenChrome(self: *App) void {

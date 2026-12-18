@@ -5,8 +5,12 @@ const gio = @import("gio2");
 const gtk = @import("gtk4");
 const pearl = @import("pearl");
 const i18n = @import("../bootstrap/i18n.zig");
+const appearance = @import("../controller/appearance.zig");
 const preferences = @import("../controller/preferences.zig");
 const settings = @import("../controller/settings.zig");
+
+const theme_modes = [_]appearance.ThemeMode{ .follow_pearl, .light, .dark, .native_gtk };
+const controls_hide_modes = [_]settings.ControlsHide{ .always, .fullscreen_only, .never };
 
 pub const Handlers = struct {
     context: *anyopaque,
@@ -113,6 +117,9 @@ fn settingTitle(id: settings.SettingId) [:0]const u8 {
         .subtitles_font_size => i18n.tr("Subtitle font size"),
         .subtitles_position => i18n.tr("Subtitle position"),
         .subtitles_delay => i18n.tr("Subtitle delay"),
+        .interface_cursor_autohide => i18n.tr("Hide cursor after inactivity"),
+        .interface_cursor_autohide_fs_only => i18n.tr("Hide cursor only in fullscreen"),
+        .interface_start_fullscreen => i18n.tr("Start fullscreen"),
     };
 }
 
@@ -144,6 +151,9 @@ fn settingDescription(id: settings.SettingId) [:0]const u8 {
         .subtitles_font_size => i18n.tr("Subtitle font size (1 to 9000)."),
         .subtitles_position => i18n.tr("Subtitle vertical position (0 is top, 100 is bottom, up to 150)."),
         .subtitles_delay => i18n.tr("Shift subtitle timing relative to video, in seconds."),
+        .interface_cursor_autohide => i18n.tr("Auto-hide the mouse cursor after the selected delay."),
+        .interface_cursor_autohide_fs_only => i18n.tr("Only auto-hide the cursor while fullscreen."),
+        .interface_start_fullscreen => i18n.tr("Start the window in fullscreen mode."),
     };
 }
 
@@ -191,6 +201,13 @@ fn choiceLabel(id: settings.SettingId, value: []const u8) [:0]const u8 {
             if (std.mem.eql(u8, value, "fuzzy")) return i18n.tr("Fuzzy match");
             if (std.mem.eql(u8, value, "all")) return i18n.tr("All files");
         },
+        .interface_cursor_autohide => {
+            if (std.mem.eql(u8, value, "no")) return i18n.tr("Never");
+            if (std.mem.eql(u8, value, "1000")) return i18n.tr("1 second");
+            if (std.mem.eql(u8, value, "2000")) return i18n.tr("2 seconds");
+            if (std.mem.eql(u8, value, "3000")) return i18n.tr("3 seconds");
+            if (std.mem.eql(u8, value, "5000")) return i18n.tr("5 seconds");
+        },
         else => {},
     }
     return i18n.tr("Unknown");
@@ -205,11 +222,14 @@ pub const SettingsScreen = struct {
     subtitle: ?*gtk.Label = null,
     entries_box: ?*gtk.Box = null,
     error_label: ?*gtk.Label = null,
+    theme_dropdown: ?*gtk.DropDown = null,
+    controls_hide_dropdown: ?*gtk.DropDown = null,
     rows: std.ArrayList(Row) = .empty,
     playback_rows: std.ArrayList(SettingRow) = .empty,
     video_rows: std.ArrayList(SettingRow) = .empty,
     audio_rows: std.ArrayList(SettingRow) = .empty,
     subtitles_rows: std.ArrayList(SettingRow) = .empty,
+    interface_rows: std.ArrayList(SettingRow) = .empty,
     nav_buttons: [page_order.len]?*gtk.ToggleButton = @splat(null),
     selected_page: usize = 0,
     updating_nav: bool = false,
@@ -326,8 +346,8 @@ pub const SettingsScreen = struct {
                 .video => self.buildVideoPage(body),
                 .audio => self.buildAudioPage(body),
                 .subtitles => self.buildSubtitlesPage(body),
+                .interface => self.buildInterfacePage(body),
                 .advanced => self.buildAdvancedPage(body),
-                else => self.buildPlaceholderPage(body),
             }
             scroller.setChild(body_widget);
             _ = stack.addNamed(scroller.as(gtk.Widget), pageName(page));
@@ -550,7 +570,7 @@ pub const SettingsScreen = struct {
             .subtitles_languages,
             .subtitles_embedded_fonts,
         };
-        const appearance = [_]settings.SettingId{
+        const appearance_ids = [_]settings.SettingId{
             .subtitles_font_size,
             .subtitles_position,
         };
@@ -567,7 +587,7 @@ pub const SettingsScreen = struct {
             &self.subtitles_rows,
             i18n.tr("Appearance"),
             i18n.tr("Subtitle size and vertical position."),
-            &appearance,
+            &appearance_ids,
         );
         self.appendSettingSection(
             body,
@@ -575,6 +595,85 @@ pub const SettingsScreen = struct {
             i18n.tr("Timing"),
             i18n.tr("Subtitle delay relative to video."),
             &timing,
+        );
+    }
+
+    fn buildInterfacePage(self: *SettingsScreen, body: *gtk.Box) void {
+        const appearance_card = pearl.widgets.card();
+        const appearance_widget = appearance_card.as(gtk.Widget);
+        appearance_widget.addCssClass("onda-settings-card");
+        appearance_card.setSpacing(12);
+        const appearance_title = pearl.widgets.label(i18n.tr("Appearance").ptr, "pearl-card-title");
+        appearance_title.setWrap(0);
+        appearance_title.as(gtk.Widget).setHexpand(1);
+        appearance_card.append(appearance_title.as(gtk.Widget));
+        const appearance_description = pearl.widgets.label(
+            i18n.tr("Follow Pearl uses Pearl's published palette; System GTK theme lets the desktop GTK theme draw stock controls.").ptr,
+            "pearl-secondary",
+        );
+        appearance_description.setWrap(1);
+        appearance_card.append(appearance_description.as(gtk.Widget));
+
+        const theme_labels = [_][:0]const u8{
+            i18n.tr("Follow Pearl"),
+            i18n.tr("Light"),
+            i18n.tr("Dark"),
+            i18n.tr("System GTK theme"),
+        };
+        const theme_dropdown = buildMenuDropDown(&theme_labels);
+        theme_dropdown.as(gtk.Widget).setHalign(.end);
+        theme_dropdown.as(gtk.Widget).setValign(.center);
+        pearl.widgets.name(theme_dropdown.as(gtk.Widget), i18n.tr("Theme").ptr);
+        const theme_title = i18n.tr("Theme");
+        const theme_description = i18n.tr("Choose how onda colors its interface.");
+        pearl.widgets.formRow(appearance_card, theme_title, theme_description, theme_dropdown.as(gtk.Widget));
+        self.theme_dropdown = theme_dropdown;
+        body.append(appearance_widget);
+
+        const controls_card = pearl.widgets.card();
+        const controls_widget = controls_card.as(gtk.Widget);
+        controls_widget.addCssClass("onda-settings-card");
+        controls_card.setSpacing(12);
+        const controls_title = pearl.widgets.label(i18n.tr("Window and controls").ptr, "pearl-card-title");
+        controls_title.setWrap(0);
+        controls_title.as(gtk.Widget).setHexpand(1);
+        controls_card.append(controls_title.as(gtk.Widget));
+
+        const controls_labels = [_][:0]const u8{
+            i18n.tr("Auto-hide controls"),
+            i18n.tr("Auto-hide in fullscreen only"),
+            i18n.tr("Always visible"),
+        };
+        const controls_dropdown = buildMenuDropDown(&controls_labels);
+        controls_dropdown.as(gtk.Widget).setHalign(.end);
+        controls_dropdown.as(gtk.Widget).setValign(.center);
+        pearl.widgets.name(controls_dropdown.as(gtk.Widget), i18n.tr("Bottom bar").ptr);
+        pearl.widgets.formRow(
+            controls_card,
+            i18n.tr("Bottom bar"),
+            i18n.tr("Choose when the bottom control bar and fullscreen top bar auto-hide after inactivity."),
+            controls_dropdown.as(gtk.Widget),
+        );
+        self.controls_hide_dropdown = controls_dropdown;
+        self.appendSettingRow(
+            &self.interface_rows,
+            controls_card,
+            settings.specForId(.interface_start_fullscreen),
+        ) catch |err| {
+            std.log.err("failed to add interface setting: {s}", .{@errorName(err)});
+        };
+        body.append(controls_widget);
+
+        const cursor_ids = [_]settings.SettingId{
+            .interface_cursor_autohide,
+            .interface_cursor_autohide_fs_only,
+        };
+        self.appendSettingSection(
+            body,
+            &self.interface_rows,
+            i18n.tr("Cursor"),
+            i18n.tr("Cursor auto-hide behavior."),
+            &cursor_ids,
         );
     }
 
@@ -761,6 +860,13 @@ pub const SettingsScreen = struct {
         self.reloadRows(self.video_rows.items, &prefs.video, &effective.video, effective);
         self.reloadRows(self.audio_rows.items, &prefs.audio, &effective.audio, effective);
         self.reloadRows(self.subtitles_rows.items, &prefs.subtitles, &effective.subtitles, effective);
+        self.reloadRows(self.interface_rows.items, &prefs.interface, &effective.interface, effective);
+        if (self.theme_dropdown) |dropdown| {
+            dropdown.setSelected(@intCast(themeModeIndex(prefs.interface.theme)));
+        }
+        if (self.controls_hide_dropdown) |dropdown| {
+            dropdown.setSelected(@intCast(controlsHideIndex(prefs.interface.controls_hide)));
+        }
         self.reloadAdvancedRows(prefs.mpv_options.items) catch |err| {
             std.log.err("failed to reload extra mpv options: {s}", .{@errorName(err)});
             self.showError(i18n.tr("Unable to load extra mpv options."));
@@ -880,6 +986,7 @@ pub const SettingsScreen = struct {
         for (self.video_rows.items) |*row| self.freeRowLoadedText(row);
         for (self.audio_rows.items) |*row| self.freeRowLoadedText(row);
         for (self.subtitles_rows.items) |*row| self.freeRowLoadedText(row);
+        for (self.interface_rows.items) |*row| self.freeRowLoadedText(row);
         self.rows.deinit(self.allocator);
         self.rows = .empty;
         self.playback_rows.deinit(self.allocator);
@@ -890,6 +997,8 @@ pub const SettingsScreen = struct {
         self.audio_rows = .empty;
         self.subtitles_rows.deinit(self.allocator);
         self.subtitles_rows = .empty;
+        self.interface_rows.deinit(self.allocator);
+        self.interface_rows = .empty;
     }
 
     fn freeRowLoadedText(self: *SettingsScreen, row: *SettingRow) void {
@@ -918,6 +1027,24 @@ pub const SettingsScreen = struct {
 
     pub fn collectSubtitles(self: *const SettingsScreen, out: *settings.Subtitles) settings.SetError!void {
         return collectRows(self.allocator, self.subtitles_rows.items, out);
+    }
+
+    pub fn collectInterface(self: *const SettingsScreen, out: *settings.Interface) settings.SetError!void {
+        try collectRows(self.allocator, self.interface_rows.items, out);
+        if (self.theme_dropdown) |dropdown| {
+            const selected = dropdown.getSelected();
+            out.theme = if (@as(usize, @intCast(selected)) < theme_modes.len)
+                theme_modes[@intCast(selected)]
+            else
+                .follow_pearl;
+        }
+        if (self.controls_hide_dropdown) |dropdown| {
+            const selected = dropdown.getSelected();
+            out.controls_hide = if (@as(usize, @intCast(selected)) < controls_hide_modes.len)
+                controls_hide_modes[@intCast(selected)]
+            else
+                .always;
+        }
     }
 
     pub fn collectOptions(self: *const SettingsScreen, allocator: std.mem.Allocator, out: *std.ArrayList(preferences.Option)) !void {
@@ -1046,7 +1173,8 @@ pub const SettingsScreen = struct {
         if (resetSettingRow(self.playback_rows.items, reset)) return;
         if (resetSettingRow(self.video_rows.items, reset)) return;
         if (resetSettingRow(self.audio_rows.items, reset)) return;
-        _ = resetSettingRow(self.subtitles_rows.items, reset);
+        if (resetSettingRow(self.subtitles_rows.items, reset)) return;
+        _ = resetSettingRow(self.interface_rows.items, reset);
     }
 
     fn onSettingNumberChanged(scale: *gtk.Range, self: *SettingsScreen) callconv(.c) void {
@@ -1168,6 +1296,26 @@ fn readSettingRow(row: *const SettingsScreen.SettingRow) settings.SetError!setti
         .spin => |spin| .{ .number = settings.snapNumber(row.spec, spin.getValue()) },
         .text => |entry| .{ .text = std.mem.span(entry.as(gtk.Editable).getText()) },
     };
+}
+
+fn buildMenuDropDown(labels: []const [:0]const u8) *gtk.DropDown {
+    const model = gtk.StringList.new(null);
+    for (labels) |label| model.append(label.ptr);
+    return gtk.DropDown.new(model.as(gio.ListModel), null);
+}
+
+fn themeModeIndex(mode: appearance.ThemeMode) usize {
+    for (theme_modes, 0..) |candidate, index| {
+        if (candidate == mode) return index;
+    }
+    return 0;
+}
+
+fn controlsHideIndex(mode: settings.ControlsHide) usize {
+    for (controls_hide_modes, 0..) |candidate, index| {
+        if (candidate == mode) return index;
+    }
+    return 0;
 }
 
 fn formatNumber(buffer: []u8, spec: *const settings.OptionSpec, value: f64) ?[:0]const u8 {

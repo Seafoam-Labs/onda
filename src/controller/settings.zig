@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 const std = @import("std");
+const appearance = @import("appearance.zig");
 const player = @import("../player/player.zig");
 
 pub const SetError = error{ InvalidValue, OutOfMemory };
@@ -37,6 +38,10 @@ pub const SettingId = enum {
     subtitles_font_size,
     subtitles_position,
     subtitles_delay,
+
+    interface_cursor_autohide,
+    interface_cursor_autohide_fs_only,
+    interface_start_fullscreen,
 };
 
 pub const ControlKind = enum { flag, choice, number, text };
@@ -179,6 +184,54 @@ pub fn parseSubAuto(text: []const u8) ?SubAuto {
     return null;
 }
 
+pub const CursorAutohide = enum {
+    no,
+    ms1000,
+    ms2000,
+    ms3000,
+    ms5000,
+
+    pub fn text(self: CursorAutohide) [:0]const u8 {
+        return switch (self) {
+            .no => "no",
+            .ms1000 => "1000",
+            .ms2000 => "2000",
+            .ms3000 => "3000",
+            .ms5000 => "5000",
+        };
+    }
+};
+
+pub fn parseCursorAutohide(text: []const u8) ?CursorAutohide {
+    if (std.mem.eql(u8, text, "no")) return .no;
+    if (std.mem.eql(u8, text, "1000")) return .ms1000;
+    if (std.mem.eql(u8, text, "2000")) return .ms2000;
+    if (std.mem.eql(u8, text, "3000")) return .ms3000;
+    if (std.mem.eql(u8, text, "5000")) return .ms5000;
+    return null;
+}
+
+pub const ControlsHide = enum {
+    always,
+    fullscreen_only,
+    never,
+
+    pub fn text(self: ControlsHide) [:0]const u8 {
+        return switch (self) {
+            .always => "always",
+            .fullscreen_only => "fullscreen_only",
+            .never => "never",
+        };
+    }
+};
+
+pub fn parseControlsHide(text: []const u8) ?ControlsHide {
+    if (std.mem.eql(u8, text, "always")) return .always;
+    if (std.mem.eql(u8, text, "fullscreen_only")) return .fullscreen_only;
+    if (std.mem.eql(u8, text, "never")) return .never;
+    return null;
+}
+
 pub fn validLanguageList(text: []const u8) bool {
     if (text.len == 0 or text.len > max_language_list) return false;
     if (!std.unicode.utf8ValidateSlice(text)) return false;
@@ -304,6 +357,14 @@ const sub_auto_choices = [_]Choice{
     .{ .value = "exact" },
     .{ .value = "fuzzy" },
     .{ .value = "all" },
+};
+
+const cursor_autohide_choices = [_]Choice{
+    .{ .value = "no" },
+    .{ .value = "1000" },
+    .{ .value = "2000" },
+    .{ .value = "3000" },
+    .{ .value = "5000" },
 };
 
 pub const playback_specs = [_]OptionSpec{
@@ -521,6 +582,28 @@ pub const subtitles_specs = [_]OptionSpec{
     },
 };
 
+pub const interface_specs = [_]OptionSpec{
+    .{
+        .id = .interface_cursor_autohide,
+        .mpv_name = "cursor-autohide",
+        .kind = .choice,
+        .choices = &cursor_autohide_choices,
+        .default = .{ .choice = "1000" },
+    },
+    .{
+        .id = .interface_cursor_autohide_fs_only,
+        .mpv_name = "cursor-autohide-fs-only",
+        .kind = .flag,
+        .default = .{ .flag = false },
+    },
+    .{
+        .id = .interface_start_fullscreen,
+        .mpv_name = "fullscreen",
+        .kind = .flag,
+        .default = .{ .flag = false },
+    },
+};
+
 pub fn specForId(id: SettingId) *const OptionSpec {
     for (&playback_specs) |*spec| {
         if (spec.id == id) return spec;
@@ -532,6 +615,9 @@ pub fn specForId(id: SettingId) *const OptionSpec {
         if (spec.id == id) return spec;
     }
     for (&subtitles_specs) |*spec| {
+        if (spec.id == id) return spec;
+    }
+    for (&interface_specs) |*spec| {
         if (spec.id == id) return spec;
     }
     unreachable;
@@ -903,6 +989,66 @@ pub const Subtitles = struct {
     }
 };
 
+pub const Interface = struct {
+    theme: appearance.ThemeMode = .follow_pearl,
+    controls_hide: ControlsHide = .always,
+    cursor_autohide: ?CursorAutohide = null,
+    cursor_autohide_fs_only: ?bool = null,
+    start_fullscreen: ?bool = null,
+
+    pub fn isEmpty(self: *const Interface) bool {
+        return self.theme == .follow_pearl and
+            self.controls_hide == .always and
+            self.cursor_autohide == null and
+            self.cursor_autohide_fs_only == null and
+            self.start_fullscreen == null;
+    }
+
+    pub fn getValue(self: *const Interface, id: SettingId) ?Value {
+        return switch (id) {
+            .interface_cursor_autohide => if (self.cursor_autohide) |value| .{ .choice = value.text() } else null,
+            .interface_cursor_autohide_fs_only => if (self.cursor_autohide_fs_only) |value| .{ .flag = value } else null,
+            .interface_start_fullscreen => if (self.start_fullscreen) |value| .{ .flag = value } else null,
+            else => null,
+        };
+    }
+
+    pub fn setValue(self: *Interface, allocator: Allocator, id: SettingId, value: Value) SetError!void {
+        _ = allocator;
+        switch (id) {
+            .interface_cursor_autohide => {
+                self.cursor_autohide = parseCursorAutohide(try choiceText(value)) orelse return error.InvalidValue;
+            },
+            .interface_cursor_autohide_fs_only => {
+                self.cursor_autohide_fs_only = try flagValue(value);
+            },
+            .interface_start_fullscreen => {
+                self.start_fullscreen = try flagValue(value);
+            },
+            else => return error.InvalidValue,
+        }
+    }
+
+    pub fn appendOptions(self: *const Interface, allocator: Allocator, out: *std.ArrayList(MpvOption)) Allocator.Error!void {
+        if (self.cursor_autohide) |value| {
+            try appendOption(allocator, out, "cursor-autohide", .{ .choice = value.text() });
+        }
+        if (self.cursor_autohide_fs_only) |value| {
+            try appendOption(allocator, out, "cursor-autohide-fs-only", .{ .flag = value });
+        }
+        if (self.start_fullscreen) |value| {
+            try appendOption(allocator, out, "fullscreen", .{ .flag = value });
+        }
+    }
+
+    pub fn definesOption(self: *const Interface, name: []const u8) bool {
+        for (interface_specs) |spec| {
+            if (self.getValue(spec.id) != null and std.mem.eql(u8, spec.mpv_name, name)) return true;
+        }
+        return false;
+    }
+};
+
 fn choiceText(value: Value) SetError![:0]const u8 {
     return switch (value) {
         .choice => |text| text,
@@ -1049,6 +1195,7 @@ pub const Effective = struct {
     video: Video = .{},
     audio: Audio = .{},
     subtitles: Subtitles = .{},
+    interface: Interface = .{},
     raw_choices: std.ArrayList(RawChoice) = .empty,
 
     pub fn deinit(self: *Effective, allocator: Allocator) void {
@@ -1102,6 +1249,9 @@ fn loadChoiceSpec(
             .subtitles_auto_load => {
                 result.subtitles.setValue(allocator, spec.id, value) catch {};
             },
+            .interface_cursor_autohide => {
+                result.interface.setValue(allocator, spec.id, value) catch {};
+            },
             else => {},
         }
         return;
@@ -1132,6 +1282,9 @@ fn loadEffectiveSpec(
                 },
                 .subtitles_embedded_fonts => {
                     result.subtitles.setValue(allocator, spec.id, .{ .flag = enabled }) catch {};
+                },
+                .interface_cursor_autohide_fs_only, .interface_start_fullscreen => {
+                    result.interface.setValue(allocator, spec.id, .{ .flag = enabled }) catch {};
                 },
                 else => {},
             }
@@ -1181,6 +1334,7 @@ pub fn loadEffective(allocator: Allocator, player_ref: *player.Player) Effective
     for (&video_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
     for (&audio_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
     for (&subtitles_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
+    for (&interface_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
     return result;
 }
 
@@ -1195,6 +1349,9 @@ pub fn defaultValueForOption(name: []const u8) ?Value {
         if (std.mem.eql(u8, spec.mpv_name, name)) return spec.default;
     }
     for (subtitles_specs) |spec| {
+        if (std.mem.eql(u8, spec.mpv_name, name)) return spec.default;
+    }
+    for (interface_specs) |spec| {
         if (std.mem.eql(u8, spec.mpv_name, name)) return spec.default;
     }
     return null;
@@ -1376,6 +1533,44 @@ test "subtitles catalog validates choices and numeric ranges" {
     try std.testing.expectError(error.InvalidValue, subtitles.setValue(allocator, .audio_delay, .{ .number = 1 }));
     try subtitles.setValue(allocator, .subtitles_languages, .{ .text = "   " });
     try std.testing.expectEqualStrings("", subtitles.languages.?);
+}
+
+test "interface catalog maps mpv options and keeps app preferences separate" {
+    const allocator = std.testing.allocator;
+    var interface: Interface = .{};
+    try std.testing.expect(interface.isEmpty());
+    interface.theme = .native_gtk;
+    interface.controls_hide = .fullscreen_only;
+    try std.testing.expect(!interface.isEmpty());
+    try interface.setValue(allocator, .interface_cursor_autohide, .{ .choice = "2000" });
+    try interface.setValue(allocator, .interface_cursor_autohide_fs_only, .{ .flag = true });
+    try interface.setValue(allocator, .interface_start_fullscreen, .{ .flag = true });
+
+    var options: std.ArrayList(MpvOption) = .empty;
+    defer deinitMpvOptions(allocator, &options);
+    try interface.appendOptions(allocator, &options);
+    try std.testing.expectEqual(@as(usize, 3), options.items.len);
+    try std.testing.expectEqualStrings("cursor-autohide", options.items[0].name);
+    try std.testing.expectEqualStrings("2000", options.items[0].value);
+    try std.testing.expectEqualStrings("cursor-autohide-fs-only", options.items[1].name);
+    try std.testing.expectEqualStrings("yes", options.items[1].value);
+    try std.testing.expectEqualStrings("fullscreen", options.items[2].name);
+    try std.testing.expectEqualStrings("yes", options.items[2].value);
+    try std.testing.expect(interface.definesOption("fullscreen"));
+    try std.testing.expect(!interface.definesOption("alang"));
+    try std.testing.expect(valueEql(.{ .choice = "1000" }, defaultValueForOption("cursor-autohide").?));
+    try std.testing.expect(valueEql(.{ .flag = false }, defaultValueForOption("fullscreen").?));
+}
+
+test "interface catalog validates cursor choices" {
+    const allocator = std.testing.allocator;
+    var interface: Interface = .{};
+    try std.testing.expectError(error.InvalidValue, interface.setValue(allocator, .interface_cursor_autohide, .{ .choice = "1500" }));
+    try std.testing.expectError(error.InvalidValue, interface.setValue(allocator, .interface_cursor_autohide_fs_only, .{ .choice = "yes" }));
+    try std.testing.expectEqual(ControlsHide.fullscreen_only, parseControlsHide("fullscreen_only").?);
+    try std.testing.expectEqual(CursorAutohide.ms3000, parseCursorAutohide("3000").?);
+    try std.testing.expect(parseControlsHide("sometimes") == null);
+    try std.testing.expect(parseCursorAutohide("1500") == null);
 }
 
 test "playback catalog validates value kinds and choices" {
