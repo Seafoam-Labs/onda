@@ -17,6 +17,7 @@ const cursor_autohide = @import("controller/cursor_autohide.zig");
 const feedback = @import("controller/feedback.zig");
 const media_filter = @import("controller/media_filter.zig");
 const overlay_visibility = @import("controller/overlay_visibility.zig");
+const preferences = @import("controller/preferences.zig");
 const state = @import("controller/state.zig");
 const seekbar = @import("controller/seekbar.zig");
 const tracks = @import("controller/tracks.zig");
@@ -28,6 +29,7 @@ const control_bar = @import("ui/control_bar.zig");
 const input = @import("ui/input.zig");
 const overlay_style = @import("ui/overlay_style.zig");
 const playlist_panel = @import("ui/playlist_panel.zig");
+const preferences_panel = @import("ui/preferences_panel.zig");
 const status_overlay = @import("ui/status_overlay.zig");
 const surface = @import("ui/surface.zig");
 const toast = @import("ui/toast.zig");
@@ -48,6 +50,7 @@ pub const App = struct {
     playlist_visible: bool = false,
     controls_hovered: bool = false,
     panel_hovered: bool = false,
+    preferences_hovered: bool = false,
     suppressed_press_fullscreen: bool = false,
     visibility: overlay_visibility.Visibility = .{},
     cursor: cursor_autohide.CursorAutohide = .{},
@@ -57,6 +60,14 @@ pub const App = struct {
     status_overlay: status_overlay.StatusOverlay = .{},
     toast: toast.Toast = .{},
     feedback: feedback.Feedback = .{},
+    preferences: preferences.Preferences = .{},
+    preferences_paths: ?preferences.Paths = null,
+    preferences_recovered: bool = false,
+    preferences_reset: bool = false,
+    option_issues: std.ArrayList(player.OptionIssue) = .empty,
+    option_issues_reported: bool = false,
+    preferences_panel: preferences_panel.PreferencesPanel = .{},
+    preferences_visible: bool = false,
     context_failed: bool = false,
     awaiting_playback_restart: bool = false,
     seekbar: seekbar.Seekbar = .{},
@@ -77,7 +88,7 @@ pub const App = struct {
     shutting_down: bool = false,
     signal_source_id: c_uint = 0,
 
-    pub fn init(self: *App, display: *gdk.Display) player.InitError!void {
+    pub fn init(self: *App, display: *gdk.Display) !void {
         self.* = .{
             .allocator = std.heap.c_allocator,
             .gtk_app = gtk.Application.new("org.aqueous.Onda", .{ .handles_command_line = true }),
@@ -85,7 +96,40 @@ pub const App = struct {
             .overlay_style = overlay_style.OverlayStyle.init(display),
         };
         self.gtk_app.as(gio.Application).setVersion("0.0.0");
-        self.player.init(self.allocator, .{ .context = self, .callback = onPlayerEvent }) catch |err| {
+
+        const paths = preferences.Paths.initDefault(self.allocator) catch |err| {
+            self.overlay_style.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+            return err;
+        };
+        self.preferences_paths = paths;
+        const loaded = preferences.load(self.allocator, paths);
+        self.preferences = loaded.preferences;
+        self.preferences_recovered = loaded.source == .last_good;
+        self.preferences_reset = loaded.source == .defaults and loaded.replaced_invalid;
+
+        const extra_options = self.allocator.alloc(player.ExtraOption, self.preferences.mpv_options.items.len) catch |err| {
+            self.preferences.deinit(self.allocator);
+            var cleanup_paths = paths;
+            cleanup_paths.deinit(self.allocator);
+            self.preferences_paths = null;
+            self.overlay_style.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+            return err;
+        };
+        defer self.allocator.free(extra_options);
+        for (self.preferences.mpv_options.items, 0..) |option, index| {
+            extra_options[index] = .{ .name = option.name, .value = option.value };
+        }
+
+        self.player.init(self.allocator, .{ .context = self, .callback = onPlayerEvent }, extra_options, &self.option_issues) catch |err| {
+            self.preferences.deinit(self.allocator);
+            var cleanup_paths = paths;
+            cleanup_paths.deinit(self.allocator);
+            self.preferences_paths = null;
+            self.clearOptionIssues();
             self.overlay_style.deinit();
             self.style.deinit();
             self.gtk_app.unref();
@@ -93,6 +137,10 @@ pub const App = struct {
         };
         errdefer {
             self.cache.deinit(self.allocator);
+            self.clearOptionIssues();
+            self.preferences.deinit(self.allocator);
+            if (self.preferences_paths) |*prefs_paths| prefs_paths.deinit(self.allocator);
+            self.preferences_paths = null;
             self.player.deinit();
             self.overlay_style.deinit();
             self.style.deinit();
@@ -121,6 +169,12 @@ pub const App = struct {
         return self.gtk_app.as(gio.Application).run(argc, argv);
     }
 
+    fn clearOptionIssues(self: *App) void {
+        for (self.option_issues.items) |*issue| issue.deinit(self.allocator);
+        self.option_issues.deinit(self.allocator);
+        self.option_issues = .empty;
+    }
+
     pub fn deinit(self: *App) void {
         self.beginTeardown();
 
@@ -142,10 +196,15 @@ pub const App = struct {
             self.gtk_settings = null;
         }
         if (self.ui_initialized) self.input.deinit();
+        self.preferences_panel.shutdown();
         if (self.window) |window| window.destroy();
         self.window = null;
         self.cache.deinit(self.allocator);
         self.pending.deinit(self.allocator);
+        self.clearOptionIssues();
+        self.preferences.deinit(self.allocator);
+        if (self.preferences_paths) |*paths| paths.deinit(self.allocator);
+        self.preferences_paths = null;
         self.overlay_style.deinit();
         self.style.deinit();
         self.gtk_app.unref();
@@ -164,6 +223,7 @@ pub const App = struct {
             self.file_chooser = null;
         }
         if (self.ui_initialized) {
+            self.preferences_panel.shutdown();
             self.control_bar.shutdown();
             self.playlist_panel.shutdown();
             self.status_overlay.shutdown();
@@ -300,6 +360,18 @@ pub const App = struct {
         panel_widget.addController(panel_motion.as(gtk.EventController));
         overlay.addOverlay(panel_widget);
         overlay.setMeasureOverlay(panel_widget, 0);
+        self.preferences_panel.init(self.allocator, self.preferencesPanelHandlers(), self.preferences.mpv_options.items);
+        if (self.preferences_panel.button) |button| {
+            const button_widget = button.as(gtk.Widget);
+            self.attachPreferencesHover(button_widget);
+            overlay.addOverlay(button_widget);
+            overlay.setMeasureOverlay(button_widget, 0);
+        }
+        if (self.preferences_panel.root) |preferences_widget| {
+            self.attachPreferencesHover(preferences_widget);
+            overlay.addOverlay(preferences_widget);
+            overlay.setMeasureOverlay(preferences_widget, 0);
+        }
         self.status_overlay.init(overlay);
         self.toast.init(overlay);
         const pointer_motion = gtk.EventControllerMotion.new();
@@ -346,6 +418,32 @@ pub const App = struct {
         if (self.cache.fullscreen) window.fullscreen();
         if (self.cache.window_maximized) window.maximize();
         if (self.cache.window_minimized) window.minimize();
+        self.reportPreferencesNotices();
+    }
+
+    fn reportPreferencesNotices(self: *App) void {
+        if (!self.ui_initialized) return;
+        if (self.option_issues.items.len > 0 and !self.option_issues_reported) {
+            self.option_issues_reported = true;
+            const issue = self.option_issues.items[0];
+            var buffer: [512]u8 = undefined;
+            const text = i18n.format(
+                &buffer,
+                "Option '{option}' rejected: {error}",
+                &.{ .{ .name = "option", .value = issue.name }, .{ .name = "error", .value = issue.detail } },
+            ) catch i18n.tr("An mpv option was rejected.");
+            self.toast.show(text, monotonicMs());
+            return;
+        }
+        if (self.preferences_reset) {
+            self.preferences_reset = false;
+            self.toast.show(i18n.tr("Preferences reset to defaults due to invalid configuration"), monotonicMs());
+            return;
+        }
+        if (self.preferences_recovered) {
+            self.preferences_recovered = false;
+            self.toast.show(i18n.tr("Preferences recovered from last saved copy"), monotonicMs());
+        }
     }
 
     fn monotonicMs() i64 {
@@ -395,6 +493,7 @@ pub const App = struct {
     fn setPointerSuppressed(self: *App, suppressed: bool) void {
         self.control_bar.setPointerSuppressed(suppressed);
         self.playlist_panel.setPointerSuppressed(suppressed);
+        self.preferences_panel.setPointerSuppressed(suppressed);
     }
 
     fn onOverlayPointerPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *App) callconv(.c) void {
@@ -432,6 +531,27 @@ pub const App = struct {
         self.setPanelHovered(false);
     }
 
+    fn attachPreferencesHover(self: *App, widget: *gtk.Widget) void {
+        const motion = gtk.EventControllerMotion.new();
+        motion.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.EventControllerMotion.signals.enter.connect(motion, *App, onPreferencesEnter, self, .{});
+        _ = gtk.EventControllerMotion.signals.motion.connect(motion, *App, onPreferencesMotion, self, .{});
+        _ = gtk.EventControllerMotion.signals.leave.connect(motion, *App, onPreferencesLeave, self, .{});
+        widget.addController(motion.as(gtk.EventController));
+    }
+
+    fn onPreferencesEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
+        self.setPreferencesHovered(true);
+    }
+
+    fn onPreferencesMotion(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
+        self.setPreferencesHovered(true);
+    }
+
+    fn onPreferencesLeave(_: *gtk.EventControllerMotion, self: *App) callconv(.c) void {
+        self.setPreferencesHovered(false);
+    }
+
     fn setControlsHovered(self: *App, over: bool) void {
         self.controls_hovered = over;
         self.refreshPointerOverControls();
@@ -442,11 +562,16 @@ pub const App = struct {
         self.refreshPointerOverControls();
     }
 
+    fn setPreferencesHovered(self: *App, over: bool) void {
+        self.preferences_hovered = over;
+        self.refreshPointerOverControls();
+    }
+
     fn refreshPointerOverControls(self: *App) void {
         if (self.shutting_down) return;
         const now_ms = monotonicMs();
         self.cursor.pointerActivity(now_ms);
-        const over = self.controls_hovered or self.panel_hovered;
+        const over = self.controls_hovered or self.panel_hovered or self.preferences_hovered;
         if (self.visibility.setPointerOverControls(over, now_ms)) self.applyControlsVisibility();
         self.syncCursor(now_ms);
     }
@@ -485,6 +610,7 @@ pub const App = struct {
     fn applyControlsVisibility(self: *App) void {
         const root = self.control_bar.root orelse return;
         const visible = self.visibility.visible;
+        self.preferences_panel.setControlsVisible(visible);
         if (visible) {
             root.removeCssClass("onda-controls-hidden");
             root.setCanTarget(1);
@@ -572,8 +698,116 @@ pub const App = struct {
         switch (action) {
             .quit => self.runCommand(&.{"quit"}),
             .open => self.openFileChooser(),
-            .preferences => {},
+            .preferences => self.setPreferencesVisible(true),
         }
+    }
+
+    fn preferencesPanelHandlers(self: *App) preferences_panel.Handlers {
+        return .{
+            .context = @ptrCast(self),
+            .toggle = onPreferencesToggle,
+            .close = onPreferencesClose,
+            .save = onPreferencesSave,
+        };
+    }
+
+    fn onPreferencesToggle(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.setPreferencesVisible(!self.preferences_visible);
+    }
+
+    fn onPreferencesClose(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.setPreferencesVisible(false);
+    }
+
+    fn setPreferencesVisible(self: *App, visible: bool) void {
+        if (self.shutting_down or !self.ui_initialized) return;
+        if (self.preferences_visible == visible) return;
+        self.preferences_visible = visible;
+        self.preferences_panel.setVisible(visible);
+        if (visible) self.showControlsActivity();
+    }
+
+    fn onPreferencesSave(context: *anyopaque, panel: *preferences_panel.PreferencesPanel) void {
+        const self = actionApp(context) orelse return;
+        if (self.shutting_down) return;
+        var next: preferences.Preferences = .{};
+        defer next.deinit(self.allocator);
+        panel.collectOptions(self.allocator, &next.mpv_options) catch {
+            panel.showError(i18n.tr("Unable to read preferences."));
+            return;
+        };
+        preferences.validateOptions(next.mpv_options.items) catch |err| {
+            panel.showError(preferencesErrorText(err));
+            return;
+        };
+        var restart_needed = false;
+        for (next.mpv_options.items) |option| {
+            if (player.isReservedOption(option.name)) {
+                var buffer: [256]u8 = undefined;
+                const text = i18n.format(
+                    &buffer,
+                    "Option '{option}' is reserved and cannot be overridden.",
+                    &.{.{ .name = "option", .value = option.name }},
+                ) catch i18n.tr("Reserved option.");
+                panel.showError(text);
+                return;
+            }
+            switch (self.player.applyRuntimeOption(option.name, option.value)) {
+                .applied => {},
+                .requires_restart => restart_needed = true,
+                .rejected => |err| {
+                    var buffer: [512]u8 = undefined;
+                    const text = i18n.format(
+                        &buffer,
+                        "Option '{option}' was rejected: {error}",
+                        &.{ .{ .name = "option", .value = option.name }, .{ .name = "error", .value = @errorName(err) } },
+                    ) catch i18n.tr("The operation failed.");
+                    panel.showError(text);
+                    return;
+                },
+            }
+        }
+        const paths = self.preferences_paths orelse {
+            panel.showError(i18n.tr("Preferences storage is unavailable."));
+            return;
+        };
+        preferences.save(self.allocator, paths, &next) catch |err| {
+            std.log.err("failed to save preferences: {s}", .{@errorName(err)});
+            var buffer: [256]u8 = undefined;
+            const text = i18n.format(
+                &buffer,
+                "Unable to save preferences: {error}",
+                &.{.{ .name = "error", .value = @errorName(err) }},
+            ) catch i18n.tr("The operation failed.");
+            panel.showError(text);
+            return;
+        };
+        self.preferences.deinit(self.allocator);
+        self.preferences = next;
+        next = .{};
+        self.setPreferencesVisible(false);
+        self.toast.show(
+            if (restart_needed)
+                i18n.tr("Preferences saved; some options apply after restart")
+            else
+                i18n.tr("Preferences saved"),
+            monotonicMs(),
+        );
+    }
+
+    fn preferencesErrorText(err: preferences.ParseError) [:0]const u8 {
+        return switch (err) {
+            error.OutOfMemory => i18n.tr("Out of memory."),
+            error.FileTooLarge => i18n.tr("Preferences are too large."),
+            error.InvalidJson => i18n.tr("Invalid preferences file."),
+            error.UnsupportedVersion => i18n.tr("Unsupported preferences version."),
+            error.TooManyOptions => i18n.tr("Too many extra mpv options."),
+            error.InvalidOptionName => i18n.tr("Option names must use only letters, digits, '.', '_' or '-'."),
+            error.InvalidOptionValue => i18n.tr("Option values must be non-empty single-line text."),
+            error.DuplicateOption => i18n.tr("Each mpv option may only be listed once."),
+        };
     }
 
     fn onOpenFileAction(context: *anyopaque) void {
@@ -1027,7 +1261,7 @@ pub const App = struct {
     fn applyFullscreen(self: *App, fullscreen: bool) void {
         const window = self.window orelse return;
         if (fullscreen) window.fullscreen() else window.unfullscreen();
-        if (self.controls_hovered or self.panel_hovered) {
+        if (self.controls_hovered or self.panel_hovered or self.preferences_hovered) {
             self.setPointerSuppressed(true);
         }
     }

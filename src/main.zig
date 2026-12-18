@@ -66,6 +66,7 @@ test {
     _ = @import("controller/media_filter.zig");
     _ = @import("controller/overlay_visibility.zig");
     _ = @import("controller/playlist.zig");
+    _ = @import("controller/preferences.zig");
     _ = @import("controller/seekbar.zig");
     _ = @import("controller/state.zig");
     _ = @import("controller/tracks.zig");
@@ -78,6 +79,7 @@ test {
     _ = @import("ui/input.zig");
     _ = @import("ui/overlay_style.zig");
     _ = @import("ui/playlist_panel.zig");
+    _ = @import("ui/preferences_panel.zig");
     _ = @import("ui/status_overlay.zig");
     _ = @import("ui/surface.zig");
     _ = @import("ui/targetable.zig");

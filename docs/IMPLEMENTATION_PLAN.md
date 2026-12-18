@@ -576,6 +576,10 @@ The binding stays mpv's; the window action is onda's projection.
   fullscreen button toggles `cycle fullscreen`, follows the cached `fullscreen`
   property, and uses standard `view-fullscreen-symbolic`/`view-restore-symbolic`
   glyphs (libpearl 0.1.1 ships no fullscreen icon).
+- Preferences: a floating circular settings button sits at the top left, outside
+  the control bar, follows the controls’ idle-hide/show-on-activity behavior,
+  and toggles an overlay preferences panel with the same slide/fade animation
+  idiom as the playlist panel.
 - libpearl 0.1.1 has no overlay style tokens (`theme/style.zig` Tokens covers
   component radii/borders/padding/shadow/motion only). Fallback: onda-local CSS
   provider at priority 602, above libpearl's component provider 601 (note
@@ -795,12 +799,12 @@ keys + forwarding, loading/error states, open via chooser
   disturbing playback.
 
 ### Phase 5 — beyond MVP (chosen after review)
-MPRIS (D-Bus; **[PROBE]** binding choice — GDBus via zig-gobject vs libdbus/sd-bus;
-must not add a thread zone violating Rule 1), preferences + settings storage
-(discover Pearl convention), playlist reorder/remove, extra mpv options
+MPRIS (D-Bus via GIO/GDBus through the pinned zig-gobject bindings; no new thread
+zone violating Rule 1), preferences + settings storage (`$XDG_CONFIG_HOME/onda/preferences.json`
+and `last-good.json`), playlist reorder/remove, extra mpv options
 (format/validation/init-vs-runtime; rejected option reported, onda still starts).
-- MPRIS bus name `org.mpris.MediaPlayer2.onda` **[PROBE]** exact suffix convention;
-  remote control + track/state visible to other apps.
+- MPRIS bus name `org.mpris.MediaPlayer2.onda` (single-instance GApplication; no
+  instance suffix); remote control + track/state visible to other apps.
 - Preferences survive restart; invalid value refused/corrected.
 - Deferred (not new functionality): seekbar previews, yt-dlp site extraction
   (upstream ytdl already loads), resume position (upstream watch-later),
@@ -820,8 +824,6 @@ Render/GL lifecycle and hwdec are manual Phase 1 gates (no headless GL assumptio
 Resolved probes are recorded with evidence in `docs/PROBES.md`; numbering is
 retained.
 
-9. MPRIS D-Bus binding (Phase 5) — no new thread zone.
-10. Settings storage convention (Phase 5).
 11. Initial window-size cap + small-window layout metrics.
 
 ---

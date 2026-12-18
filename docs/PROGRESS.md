@@ -5,6 +5,50 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 5 batch 1: Probes, preferences storage, and extra mpv options, December 18, 2026
+
+- Resolved probes 9 and 10 with evidence in `docs/PROBES.md`, recorded the
+  review in `docs/REVIEW.md`, updated §12 Phase 5/§13, and refreshed the
+  `docs/ONDA.mmd` MPRIS node.
+  - MPRIS: GDBus via existing `gio2`/`glib2` bindings; bus name
+    `org.mpris.MediaPlayer2.onda` for single-instance GApplication; no new
+    thread zone or external D-Bus library.
+  - Settings: `$XDG_CONFIG_HOME/onda/preferences.json` and `last-good.json`,
+    versioned typed JSON with validation, defaults, atomic replacement, and
+    last-known-good recovery, using `glib.getUserConfigDir()`.
+- Added `src/controller/preferences.zig`: strict schema v1 parser/serializer
+  (`mpv_options` array of `{name, value}`), validation limits, XDG path helper,
+  atomic save, and startup load with last-good/defaults recovery; unit tests
+  cover round-trip, rejection cases, persistence, recovery, and reset.
+- Extended `src/player/player.zig`: startup `ExtraOption` application before
+  `mpv_initialize` (reserved §5.1 names and rejected options are recorded without
+  preventing startup), plus runtime option application distinguishing live
+  application, restart-required, rejected values, and unknown options.
+- Added `src/ui/preferences_panel.zig` and wired `Ctrl+,`: in-window overlay
+  preferences panel for extra mpv options with add/remove rows, save/cancel,
+  validation errors, and localized strings. The panel stays mapped and toggles
+  an `.onda-preferences-hidden` CSS class with playlist-style slide/fade
+  transitions; `src/app.zig` loads/saves preferences, reports recovered/reset
+  files and rejected options, and frees owned state.
+- Added a floating circular Preferences button at the top left, outside the
+  control bar (`pearl-emblem-system-symbolic`, localized tooltip), toggling the
+  overlay panel; the panel opens below it with matching slide/fade animation.
+  The button shares the control bar’s `.onda-controls-hidden` visibility state
+  (fade/slide out on idle, restored by pointer/key activity) and contributes to
+  pointer-over-controls hold/cursor-exemption tracking. Spec §9.1 updated and
+  recorded in `docs/REVIEW.md`.
+- Added `.onda-preferences-error` overlay CSS; refreshed `src/main.zig` test
+  imports.
+- No live GUI verification was performed for this batch; static and unit checks
+  passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **71/71**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `git diff --check`: clean.
+
 ## Seek toast removal, December 18, 2026
 
 - Amended specification §5.7 and §9.4 (recorded in `docs/REVIEW.md`) to remove

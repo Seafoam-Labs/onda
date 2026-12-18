@@ -74,6 +74,47 @@ const stylesheet =
     \\.onda-toast label {
     \\  color: var(--pearl-text);
     \\}
+    \\.onda-preferences-button {
+    \\  background: alpha(var(--pearl-container), 0.94);
+    \\  border: 1px solid alpha(var(--pearl-outline), 0.32);
+    \\  border-radius: 999px;
+    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-surface), 0.45);
+    \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
+    \\  transform: translateY(0px);
+    \\  opacity: 1;
+    \\}
+    \\.onda-preferences-button.onda-controls-hidden {
+    \\  transition: transform 200ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in;
+    \\  transform: translateY(-64px);
+    \\  opacity: 0;
+    \\}
+    \\.pearl-light .onda-preferences-button {
+    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-outline), 0.45);
+    \\}
+    \\.onda-preferences-panel {
+    \\  background: alpha(var(--pearl-container), 0.94);
+    \\  border: 1px solid alpha(var(--pearl-outline), 0.32);
+    \\  border-radius: 18px;
+    \\  padding: 14px;
+    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-surface), 0.45);
+    \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
+    \\  transform: translateX(0px);
+    \\  opacity: 1;
+    \\}
+    \\.onda-preferences-panel.onda-preferences-hidden {
+    \\  transition: transform 200ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in;
+    \\  transform: translateX(-360px);
+    \\  opacity: 0;
+    \\}
+    \\.pearl-light .onda-preferences-panel {
+    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-outline), 0.45);
+    \\}
+    \\.onda-preferences-panel .pearl-secondary {
+    \\  color: var(--pearl-text);
+    \\}
+    \\.onda-preferences-error {
+    \\  color: var(--pearl-error);
+    \\}
 ;
 
 pub const OverlayStyle = struct {

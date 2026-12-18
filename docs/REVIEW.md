@@ -3,6 +3,30 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Phase 5 preferences entry-point amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: expose preferences through a floating circular settings button at the
+  top left, outside the control bar (`pearl-emblem-system-symbolic`, localized
+  “Preferences” tooltip), in addition to the reserved `Ctrl+,` shortcut.
+  Preferences render as an in-window overlay panel with playlist-style
+  slide/fade transitions rather than a separate modal window.
+- Sections updated: §9.1
+- Diagram: unchanged
+
+## Phase 5 probe resolutions — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: resolve probes 9 and 10. Use GDBus through the existing pinned
+  `gio2`/`glib2` bindings without libdbus/sd-bus or a new event loop/thread zone;
+  MPRIS bus name is `org.mpris.MediaPlayer2.onda` for the single-instance app.
+  Onda settings use `$XDG_CONFIG_HOME/onda/preferences.json` with
+  `last-good.json`, following Pearl's versioned typed JSON, validation,
+  atomic-save, and last-known-good convention without touching Pearl shell's
+  `pearl/preferences.json`.
+- Sections updated: §12 Phase 5, §13 (pruned resolved probes 9 and 10)
+- Diagram: updated MPRIS node to remove `[PROBE]` and record GDBus via GIO
+
 ## Phase 4 seek-toast amendment — accepted December 18, 2026
 
 - Reviewer: project maintainer
