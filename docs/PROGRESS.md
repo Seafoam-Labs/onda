@@ -5,6 +5,26 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Playback render main-loop fix, December 18, 2026
+
+- `src/ui/surface.zig`: pass `MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME = 0` to
+  `mpv_render_context_render()` from `GtkGLArea::render`. With mpv's default
+  (blocking enabled) and `--video-timing-offset=0.05`, each video frame could
+  block the GTK main thread until the frame's target display time, stalling
+  GTK frame-clock work such as CSS transitions while video played. Disabling
+  the blocking wait keeps video rendering on the GTK render signal without
+  sleeping the main loop; the option override set (§5.1) is unchanged.
+- Maintainer confirmed live that CSS animations are smooth while video is
+  playing with this fix. A/V sync remains for the maintainer to verify in normal
+  playback.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **55/55**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `git diff --check`: clean.
+
 ## Phase 4 batch 2: Audio and subtitle track menus, December 18, 2026
 
 - Added `src/controller/tracks.zig`: owns audio and subtitle track mirrors parsed
