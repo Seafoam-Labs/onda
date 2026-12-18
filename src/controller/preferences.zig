@@ -24,6 +24,7 @@ pub const Preferences = struct {
     version: u32 = schema_version,
     mpv_options: std.ArrayList(Option) = .empty,
     playback: settings.Playback = .{},
+    video: settings.Video = .{},
 
     pub fn deinit(self: *Preferences, allocator: std.mem.Allocator) void {
         for (self.mpv_options.items) |*option| option.deinit(allocator);
@@ -80,7 +81,9 @@ pub fn validateOptions(options: []const Option) ParseError!void {
 pub fn validatePreferences(prefs: *const Preferences) ParseError!void {
     try validateOptions(prefs.mpv_options.items);
     for (prefs.mpv_options.items) |option| {
-        if (prefs.playback.definesOption(option.name)) return error.ConflictingOption;
+        if (prefs.playback.definesOption(option.name) or prefs.video.definesOption(option.name)) {
+            return error.ConflictingOption;
+        }
     }
 }
 
@@ -97,10 +100,23 @@ const FilePlayback = struct {
     hr_seek: ?[]const u8 = null,
 };
 
+const FileVideo = struct {
+    hwdec: ?[]const u8 = null,
+    deinterlace: ?[]const u8 = null,
+    rotate: ?u16 = null,
+    interpolation: ?bool = null,
+    brightness: ?f64 = null,
+    contrast: ?f64 = null,
+    gamma: ?f64 = null,
+    saturation: ?f64 = null,
+    hue: ?f64 = null,
+};
+
 const FileDocument = struct {
     version: u32,
     mpv_options: []const FileOption = &.{},
     playback: ?FilePlayback = null,
+    video: ?FileVideo = null,
 };
 
 pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Preferences {
@@ -116,7 +132,7 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
     defer parsed.deinit();
 
     if (parsed.value.version != 1 and parsed.value.version != schema_version) return error.UnsupportedVersion;
-    if (parsed.value.version == 1 and parsed.value.playback != null) return error.InvalidJson;
+    if (parsed.value.version == 1 and (parsed.value.playback != null or parsed.value.video != null)) return error.InvalidJson;
     const options = parsed.value.mpv_options;
     if (options.len > max_options) return error.TooManyOptions;
 
@@ -145,6 +161,34 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
                 result.playback.hr_seek = settings.parseHrSeek(text) orelse return error.InvalidSettingValue;
             }
         }
+        if (parsed.value.video) |file_video| {
+            if (file_video.hwdec) |text| {
+                result.video.hwdec = settings.parseHwdec(text) orelse return error.InvalidSettingValue;
+            }
+            if (file_video.deinterlace) |text| {
+                result.video.deinterlace = settings.parseDeinterlace(text) orelse return error.InvalidSettingValue;
+            }
+            if (file_video.rotate) |degrees| {
+                if (!settings.validVideoRotate(degrees)) return error.InvalidSettingValue;
+                result.video.rotate = degrees;
+            }
+            result.video.interpolation = file_video.interpolation;
+            if (file_video.brightness) |value| {
+                result.video.setValue(.video_brightness, .{ .number = value }) catch return error.InvalidSettingValue;
+            }
+            if (file_video.contrast) |value| {
+                result.video.setValue(.video_contrast, .{ .number = value }) catch return error.InvalidSettingValue;
+            }
+            if (file_video.gamma) |value| {
+                result.video.setValue(.video_gamma, .{ .number = value }) catch return error.InvalidSettingValue;
+            }
+            if (file_video.saturation) |value| {
+                result.video.setValue(.video_saturation, .{ .number = value }) catch return error.InvalidSettingValue;
+            }
+            if (file_video.hue) |value| {
+                result.video.setValue(.video_hue, .{ .number = value }) catch return error.InvalidSettingValue;
+            }
+        }
     }
     try validatePreferences(&result);
     return result;
@@ -164,10 +208,22 @@ pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseE
         .shuffle = prefs.playback.shuffle,
         .hr_seek = if (prefs.playback.hr_seek) |value| value.text() else null,
     };
+    const out_video: ?FileVideo = if (prefs.video.isEmpty()) null else .{
+        .hwdec = if (prefs.video.hwdec) |value| value.text() else null,
+        .deinterlace = if (prefs.video.deinterlace) |value| value.text() else null,
+        .rotate = prefs.video.rotate,
+        .interpolation = prefs.video.interpolation,
+        .brightness = prefs.video.brightness,
+        .contrast = prefs.video.contrast,
+        .gamma = prefs.video.gamma,
+        .saturation = prefs.video.saturation,
+        .hue = prefs.video.hue,
+    };
     return std.json.Stringify.valueAlloc(allocator, FileDocument{
         .version = prefs.version,
         .mpv_options = out_options,
         .playback = out_playback,
+        .video = out_video,
     }, .{ .whitespace = .indent_2, .emit_null_optional_fields = false }) catch return error.OutOfMemory;
 }
 
@@ -342,6 +398,48 @@ test "preferences migrate v1 and round-trip typed playback overrides" {
     try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"playback\":{\"hr_seek\":\"alwaysish\"}}"));
     try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"playback\":{\"keep_open\":\"no\"}}"));
     try std.testing.expectError(error.ConflictingOption, parse(allocator, "{\"version\":2,\"playback\":{\"keep_open\":\"yes\"},\"mpv_options\":[{\"name\":\"keep-open\",\"value\":\"no\"}]}"));
+}
+
+test "preferences round-trip typed video overrides and reject invalid values" {
+    const allocator = std.testing.allocator;
+
+    var prefs: Preferences = .{};
+    defer prefs.deinit(allocator);
+    try prefs.video.setValue(.video_hwdec, .{ .choice = "auto-safe" });
+    try prefs.video.setValue(.video_deinterlace, .{ .choice = "auto" });
+    try prefs.video.setValue(.video_rotate, .{ .choice = "90" });
+    try prefs.video.setValue(.video_interpolation, .{ .flag = true });
+    try prefs.video.setValue(.video_brightness, .{ .number = -25 });
+    try prefs.video.setValue(.video_contrast, .{ .number = 12.5 });
+    try prefs.video.setValue(.video_gamma, .{ .number = 5 });
+    try prefs.video.setValue(.video_saturation, .{ .number = -10 });
+    try prefs.video.setValue(.video_hue, .{ .number = 20 });
+
+    const bytes = try serialize(allocator, &prefs);
+    defer allocator.free(bytes);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"video\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"rotate\": 90") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "null") == null);
+
+    var parsed = try parse(allocator, bytes);
+    defer parsed.deinit(allocator);
+    try std.testing.expectEqual(settings.Hwdec.@"auto-safe", parsed.video.hwdec.?);
+    try std.testing.expectEqual(settings.Deinterlace.auto, parsed.video.deinterlace.?);
+    try std.testing.expectEqual(@as(?u16, 90), parsed.video.rotate);
+    try std.testing.expectEqual(@as(?bool, true), parsed.video.interpolation);
+    try std.testing.expectEqual(@as(?f64, -25), parsed.video.brightness);
+    try std.testing.expectEqual(@as(?f64, 12.5), parsed.video.contrast);
+    try std.testing.expectEqual(@as(?f64, 5), parsed.video.gamma);
+    try std.testing.expectEqual(@as(?f64, -10), parsed.video.saturation);
+    try std.testing.expectEqual(@as(?f64, 20), parsed.video.hue);
+
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"video\":{\"hwdec\":\"nvdec\"}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"video\":{\"deinterlace\":\"sometimes\"}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"video\":{\"rotate\":45}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"video\":{\"brightness\":101}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"video\":{\"contrast\":-101}}"));
+    try std.testing.expectError(error.ConflictingOption, parse(allocator, "{\"version\":2,\"video\":{\"hwdec\":\"auto\"},\"mpv_options\":[{\"name\":\"hwdec\",\"value\":\"no\"}]}"));
+    try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"video\":{\"hwdec\":\"no\"}}"));
 }
 
 test "preferences storage persists, recovers last-good, and falls back to defaults" {

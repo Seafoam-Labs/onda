@@ -5,6 +5,47 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 5 settings Batch 2: Video, December 18, 2026
+
+- Extended `src/controller/settings.zig`:
+  - added Video specs: `hwdec` (no / auto-safe / auto / auto-copy),
+    `deinterlace` (no / auto / yes), `video-rotate` (0 / 90 / 180 / 270),
+    `interpolation`, and picture adjustments (`brightness`, `contrast`,
+    `gamma`, `saturation`, `hue`, each -100..100).
+  - added numeric `Value` support, owned formatted mpv option values with
+    `deinitMpvOptions`, and unified effective loading via `settings.Effective`.
+  - unrecognized effective choice values from `mpv.conf` (for example custom
+    `hwdec` identifiers or non-90° `video-rotate`) are retained as raw choices
+    so the UI can display and preserve them.
+- Extended `src/controller/preferences.zig` schema v2 with the optional `video`
+  section, strict value/range validation, conflict checks against
+  `mpv_options`, and round-trip/migration tests.
+- Extended `src/ui/settings_screen.zig`:
+  - generalized player rows across Playback/Video and replaced the placeholder
+    Video page with Decoding, Transform, and Picture cards;
+  - added dropdowns, toggle, and numeric sliders with live value labels for the
+    picture adjustments; sliders set `GtkRange` round digits and snap values to
+    the catalog decimal precision on load, change, read and save, with fixed
+    decimal labels (fixes fractional pointer-drag values such as
+    `15.476190476190466`); clear-override actions remain limited to dropdowns
+    and sliders (not toggles);
+  - dropdowns now use dynamic `GtkStringList` models so an unrecognized
+    effective `mpv.conf` value appears as a “Current mpv value (...)” entry and
+    is preserved unless the user picks another value.
+- Extended `src/app.zig` startup/save handling to include Video overrides and
+  runtime default restoration when an override is cleared.
+- No live GUI verification was performed; probe 11 remains in progress.
+  Normative specification, diagram, and review record are unchanged for this
+  batch.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **95/95**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
 ## Phase 5 settings Batch 1: schema v2 foundation + Playback, December 18, 2026
 
 - Added `src/controller/settings.zig`: typed settings catalog foundation

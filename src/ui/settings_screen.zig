@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 const std = @import("std");
+const gio = @import("gio2");
 const gtk = @import("gtk4");
 const pearl = @import("pearl");
 const i18n = @import("../bootstrap/i18n.zig");
@@ -91,6 +92,15 @@ fn settingTitle(id: settings.SettingId) [:0]const u8 {
         .playback_start_paused => i18n.tr("Start paused"),
         .playback_shuffle => i18n.tr("Shuffle playlist on load"),
         .playback_hr_seek => i18n.tr("Seeking precision"),
+        .video_hwdec => i18n.tr("Hardware decoding"),
+        .video_deinterlace => i18n.tr("Deinterlace"),
+        .video_rotate => i18n.tr("Rotate video"),
+        .video_interpolation => i18n.tr("Motion interpolation"),
+        .video_brightness => i18n.tr("Brightness"),
+        .video_contrast => i18n.tr("Contrast"),
+        .video_gamma => i18n.tr("Gamma"),
+        .video_saturation => i18n.tr("Saturation"),
+        .video_hue => i18n.tr("Hue"),
     };
 }
 
@@ -101,6 +111,15 @@ fn settingDescription(id: settings.SettingId) [:0]const u8 {
         .playback_start_paused => i18n.tr("Open new files paused instead of starting playback immediately."),
         .playback_shuffle => i18n.tr("Shuffle files and loaded playlists using mpv's shuffle option."),
         .playback_hr_seek => i18n.tr("Control when mpv uses precise seeks beyond keyframes."),
+        .video_hwdec => i18n.tr("Use hardware video decoding when available; mpv falls back to software if needed."),
+        .video_deinterlace => i18n.tr("Deinterlace interlaced video content."),
+        .video_rotate => i18n.tr("Rotate the video output."),
+        .video_interpolation => i18n.tr("Enable mpv frame interpolation for smoother motion."),
+        .video_brightness => i18n.tr("Adjust video brightness (-100 to 100)."),
+        .video_contrast => i18n.tr("Adjust video contrast (-100 to 100)."),
+        .video_gamma => i18n.tr("Adjust video gamma (-100 to 100)."),
+        .video_saturation => i18n.tr("Adjust video saturation (-100 to 100)."),
+        .video_hue => i18n.tr("Adjust video hue (-100 to 100)."),
     };
 }
 
@@ -118,6 +137,23 @@ fn choiceLabel(id: settings.SettingId, value: []const u8) [:0]const u8 {
             if (std.mem.eql(u8, value, "always")) return i18n.tr("Always precise");
             if (std.mem.eql(u8, value, "no")) return i18n.tr("Fast (keyframes)");
         },
+        .video_hwdec => {
+            if (std.mem.eql(u8, value, "no")) return i18n.tr("Off");
+            if (std.mem.eql(u8, value, "auto-safe")) return i18n.tr("Auto (safe)");
+            if (std.mem.eql(u8, value, "auto")) return i18n.tr("Auto");
+            if (std.mem.eql(u8, value, "auto-copy")) return i18n.tr("Auto (copy)");
+        },
+        .video_deinterlace => {
+            if (std.mem.eql(u8, value, "no")) return i18n.tr("Off");
+            if (std.mem.eql(u8, value, "auto")) return i18n.tr("Auto");
+            if (std.mem.eql(u8, value, "yes")) return i18n.tr("On");
+        },
+        .video_rotate => {
+            if (std.mem.eql(u8, value, "0")) return i18n.tr("None");
+            if (std.mem.eql(u8, value, "90")) return i18n.tr("90°");
+            if (std.mem.eql(u8, value, "180")) return i18n.tr("180°");
+            if (std.mem.eql(u8, value, "270")) return i18n.tr("270°");
+        },
         else => {},
     }
     return i18n.tr("Unknown");
@@ -133,7 +169,8 @@ pub const SettingsScreen = struct {
     entries_box: ?*gtk.Box = null,
     error_label: ?*gtk.Label = null,
     rows: std.ArrayList(Row) = .empty,
-    playback_rows: std.ArrayList(PlaybackRow) = .empty,
+    playback_rows: std.ArrayList(SettingRow) = .empty,
+    video_rows: std.ArrayList(SettingRow) = .empty,
     nav_buttons: [page_order.len]?*gtk.ToggleButton = @splat(null),
     selected_page: usize = 0,
     updating_nav: bool = false,
@@ -147,18 +184,31 @@ pub const SettingsScreen = struct {
         remove: *gtk.Button,
     };
 
-    const PlaybackControl = union(enum) {
-        flag: *gtk.Switch,
-        choice: *gtk.DropDown,
+    const ChoiceControl = struct {
+        dropdown: *gtk.DropDown,
+        model: *gtk.StringList,
     };
 
-    const PlaybackRow = struct {
+    const NumericControl = struct {
+        scale: *gtk.Scale,
+        value_label: *gtk.Label,
+    };
+
+    const SettingControl = union(enum) {
+        flag: *gtk.Switch,
+        choice: ChoiceControl,
+        number: NumericControl,
+    };
+
+    const SettingRow = struct {
         spec: *const settings.OptionSpec,
-        control: PlaybackControl,
+        control: SettingControl,
         reset: ?*gtk.Button = null,
         effective: settings.Value,
         had_override: bool,
         reset_pending: bool = false,
+        unknown_effective: ?[:0]u8 = null,
+        unknown_index: ?c_uint = null,
     };
 
     pub fn init(
@@ -166,7 +216,7 @@ pub const SettingsScreen = struct {
         allocator: std.mem.Allocator,
         handlers: Handlers,
         initial_preferences: *const preferences.Preferences,
-        effective_playback: settings.Playback,
+        effective: *const settings.Effective,
     ) void {
         self.* = .{
             .allocator = allocator,
@@ -231,6 +281,7 @@ pub const SettingsScreen = struct {
             body_widget.setVexpand(1);
             switch (page) {
                 .playback => self.buildPlaybackPage(body),
+                .video => self.buildVideoPage(body),
                 .advanced => self.buildAdvancedPage(body),
                 else => self.buildPlaceholderPage(body),
             }
@@ -261,7 +312,7 @@ pub const SettingsScreen = struct {
 
         root.append(main_widget);
 
-        self.reload(initial_preferences, effective_playback);
+        self.reload(initial_preferences, effective);
         self.selectPage(0);
     }
 
@@ -375,14 +426,78 @@ pub const SettingsScreen = struct {
 
         for (settings.playback_specs, 0..) |_, index| {
             const spec = &settings.playback_specs[index];
-            self.appendPlaybackRow(card, spec) catch |err| {
+            self.appendSettingRow(&self.playback_rows, card, spec) catch |err| {
                 std.log.err("failed to add playback setting: {s}", .{@errorName(err)});
             };
         }
         body.append(card_widget);
     }
 
-    fn appendPlaybackRow(self: *SettingsScreen, host: *gtk.Box, spec: *const settings.OptionSpec) !void {
+    fn buildVideoPage(self: *SettingsScreen, body: *gtk.Box) void {
+        const decoding = [_]settings.SettingId{ .video_hwdec, .video_deinterlace };
+        const transform = [_]settings.SettingId{ .video_rotate, .video_interpolation };
+        const picture = [_]settings.SettingId{
+            .video_brightness,
+            .video_contrast,
+            .video_gamma,
+            .video_saturation,
+            .video_hue,
+        };
+        self.appendVideoSection(
+            body,
+            i18n.tr("Decoding"),
+            i18n.tr("Hardware decoding and deinterlacing."),
+            &decoding,
+        );
+        self.appendVideoSection(
+            body,
+            i18n.tr("Transform"),
+            i18n.tr("Rotation and motion interpolation."),
+            &transform,
+        );
+        self.appendVideoSection(
+            body,
+            i18n.tr("Picture"),
+            i18n.tr("Brightness, contrast, gamma, saturation and hue adjustments."),
+            &picture,
+        );
+    }
+
+    fn appendVideoSection(
+        self: *SettingsScreen,
+        body: *gtk.Box,
+        title_text: [:0]const u8,
+        description_text: [:0]const u8,
+        ids: []const settings.SettingId,
+    ) void {
+        const card = pearl.widgets.card();
+        const card_widget = card.as(gtk.Widget);
+        card_widget.addCssClass("onda-settings-card");
+        card.setSpacing(12);
+
+        const title = pearl.widgets.label(title_text.ptr, "pearl-card-title");
+        title.setWrap(0);
+        title.as(gtk.Widget).setHexpand(1);
+        card.append(title.as(gtk.Widget));
+
+        const description = pearl.widgets.label(description_text.ptr, "pearl-secondary");
+        description.setWrap(1);
+        card.append(description.as(gtk.Widget));
+
+        for (ids) |id| {
+            self.appendSettingRow(&self.video_rows, card, settings.specForId(id)) catch |err| {
+                std.log.err("failed to add video setting: {s}", .{@errorName(err)});
+            };
+        }
+        body.append(card_widget);
+    }
+
+    fn appendSettingRow(
+        self: *SettingsScreen,
+        rows: *std.ArrayList(SettingRow),
+        host: *gtk.Box,
+        spec: *const settings.OptionSpec,
+    ) !void {
         const title = settingTitle(spec.id);
         const description = settingDescription(spec.id);
 
@@ -391,7 +506,7 @@ pub const SettingsScreen = struct {
         control_row_widget.setHalign(.end);
         control_row_widget.setValign(.center);
 
-        var control: PlaybackControl = undefined;
+        var control: SettingControl = undefined;
         var reset: ?*gtk.Button = null;
         switch (spec.kind) {
             .flag => {
@@ -403,38 +518,62 @@ pub const SettingsScreen = struct {
                 control_row.append(toggle.as(gtk.Widget));
             },
             .choice => {
-                var labels: [16]?[*:0]const u8 = @splat(null);
-                if (spec.choices.len + 1 > labels.len) return error.TooManyChoices;
-                for (spec.choices, 0..) |choice, index| {
-                    labels[index] = choiceLabel(spec.id, choice.value).ptr;
+                const model = gtk.StringList.new(null);
+                for (spec.choices) |choice| {
+                    model.append(choiceLabel(spec.id, choice.value).ptr);
                 }
-                const dropdown = gtk.DropDown.newFromStrings(@ptrCast(&labels));
+                const dropdown = gtk.DropDown.new(model.as(gio.ListModel), null);
                 dropdown.as(gtk.Widget).setHalign(.end);
                 dropdown.as(gtk.Widget).setValign(.center);
                 pearl.widgets.name(dropdown.as(gtk.Widget), title.ptr);
-                control = .{ .choice = dropdown };
+                control = .{ .choice = .{ .dropdown = dropdown, .model = model } };
                 control_row.append(dropdown.as(gtk.Widget));
+                reset = self.appendClearButton(control_row);
+            },
+            .number => {
+                const scale = gtk.Scale.newWithRange(.horizontal, spec.min_value, spec.max_value, spec.step);
+                scale.setDrawValue(0);
+                scale.setDigits(@intCast(spec.decimals));
+                scale.as(gtk.Range).setRoundDigits(@intCast(spec.decimals));
+                const scale_widget = scale.as(gtk.Widget);
+                scale_widget.setSizeRequest(180, -1);
+                scale_widget.setHalign(.end);
+                scale_widget.setValign(.center);
+                pearl.widgets.name(scale_widget, title.ptr);
+                _ = gtk.Range.signals.value_changed.connect(scale.as(gtk.Range), *SettingsScreen, onSettingNumberChanged, self, .{});
 
-                const clear = pearl.widgets.iconButton("view-refresh-symbolic", i18n.tr("Clear override and use mpv default").ptr);
-                const clear_widget = clear.as(gtk.Widget);
-                clear_widget.addCssClass("flat");
-                clear_widget.setValign(.center);
-                clear_widget.setVisible(0);
-                _ = gtk.Button.signals.clicked.connect(clear, *SettingsScreen, onPlaybackResetClicked, self, .{});
-                control_row.append(clear_widget);
-                reset = clear;
+                const value_label = pearl.widgets.label("0", "pearl-secondary");
+                value_label.as(gtk.Widget).setHalign(.end);
+                value_label.as(gtk.Widget).setValign(.center);
+                value_label.as(gtk.Widget).setSizeRequest(36, -1);
+
+                control = .{ .number = .{ .scale = scale, .value_label = value_label } };
+                control_row.append(scale_widget);
+                control_row.append(value_label.as(gtk.Widget));
+                reset = self.appendClearButton(control_row);
             },
         }
 
         pearl.widgets.formRow(host, title, description, control_row_widget);
 
-        try self.playback_rows.append(self.allocator, .{
+        try rows.append(self.allocator, .{
             .spec = spec,
             .control = control,
             .reset = reset,
             .effective = spec.default,
             .had_override = false,
         });
+    }
+
+    fn appendClearButton(self: *SettingsScreen, control_row: *gtk.Box) *gtk.Button {
+        const clear = pearl.widgets.iconButton("view-refresh-symbolic", i18n.tr("Clear override and use mpv default").ptr);
+        const clear_widget = clear.as(gtk.Widget);
+        clear_widget.addCssClass("flat");
+        clear_widget.setValign(.center);
+        clear_widget.setVisible(0);
+        _ = gtk.Button.signals.clicked.connect(clear, *SettingsScreen, onSettingResetClicked, self, .{});
+        control_row.append(clear_widget);
+        return clear;
     }
 
     fn buildAdvancedPage(self: *SettingsScreen, body: *gtk.Box) void {
@@ -472,24 +611,69 @@ pub const SettingsScreen = struct {
         body.append(card_widget);
     }
 
-    pub fn reload(self: *SettingsScreen, prefs: *const preferences.Preferences, effective_playback: settings.Playback) void {
+    pub fn reload(self: *SettingsScreen, prefs: *const preferences.Preferences, effective: *const settings.Effective) void {
         if (self.shutting_down) return;
-        for (self.playback_rows.items) |*row| {
-            const override = prefs.playback.getValue(row.spec.id);
-            const effective = effective_playback.getValue(row.spec.id) orelse row.spec.default;
-            const display = override orelse effective;
-            setPlaybackRowValue(row, display) catch |err| {
-                std.log.warn("failed to load setting '{s}': {s}", .{ row.spec.mpv_name, @errorName(err) });
-            };
-            row.effective = effective;
-            row.had_override = override != null;
-            row.reset_pending = false;
-            if (row.reset) |reset| reset.as(gtk.Widget).setVisible(@intFromBool(row.had_override));
-        }
+        self.reloadRows(self.playback_rows.items, &prefs.playback, &effective.playback, effective);
+        self.reloadRows(self.video_rows.items, &prefs.video, &effective.video, effective);
         self.reloadAdvancedRows(prefs.mpv_options.items) catch |err| {
             std.log.err("failed to reload extra mpv options: {s}", .{@errorName(err)});
             self.showError(i18n.tr("Unable to load extra mpv options."));
         };
+    }
+
+    fn reloadRows(
+        self: *SettingsScreen,
+        rows: []SettingRow,
+        prefs_section: anytype,
+        effective_section: anytype,
+        effective: *const settings.Effective,
+    ) void {
+        for (rows) |*row| {
+            self.clearRowUnknownChoice(row);
+            const override = prefs_section.getValue(row.spec.id);
+            var effective_value = effective_section.getValue(row.spec.id);
+            if (effective_value == null) {
+                if (effective.rawChoice(row.spec.id)) |raw| {
+                    if (row.control == .choice) {
+                        if (self.allocator.dupeSentinel(u8, raw, 0) catch null) |owned| {
+                            var buffer: [512]u8 = undefined;
+                            const label_text = i18n.format(
+                                &buffer,
+                                "Current mpv value ({value})",
+                                &.{.{ .name = "value", .value = raw }},
+                            ) catch i18n.tr("Current mpv value");
+                            row.control.choice.model.append(label_text.ptr);
+                            row.unknown_index = @intCast(row.spec.choices.len);
+                            row.unknown_effective = owned;
+                            effective_value = .{ .choice = owned };
+                        }
+                    }
+                }
+            }
+            const final_effective = settings.normalizeValue(row.spec, effective_value orelse row.spec.default);
+            const display = override orelse final_effective;
+            setSettingRowValue(row, display) catch |err| {
+                std.log.warn("failed to load setting '{s}': {s}", .{ row.spec.mpv_name, @errorName(err) });
+            };
+            row.effective = final_effective;
+            row.had_override = override != null;
+            row.reset_pending = false;
+            if (row.reset) |reset| reset.as(gtk.Widget).setVisible(@intFromBool(row.had_override));
+        }
+    }
+
+    fn clearRowUnknownChoice(self: *SettingsScreen, row: *SettingRow) void {
+        if (row.unknown_effective) |text| {
+            self.allocator.free(text);
+            row.unknown_effective = null;
+        }
+        if (row.unknown_index) |index| {
+            switch (row.control) {
+                .choice => |choice| choice.model.remove(index),
+                else => {},
+            }
+            row.unknown_index = null;
+        }
     }
 
     fn reloadAdvancedRows(self: *SettingsScreen, options: []const preferences.Option) !void {
@@ -534,10 +718,20 @@ pub const SettingsScreen = struct {
     pub fn shutdown(self: *SettingsScreen) void {
         if (self.shutting_down) return;
         self.shutting_down = true;
+        for (self.playback_rows.items) |*row| {
+            if (row.unknown_effective) |text| self.allocator.free(text);
+            row.unknown_effective = null;
+        }
+        for (self.video_rows.items) |*row| {
+            if (row.unknown_effective) |text| self.allocator.free(text);
+            row.unknown_effective = null;
+        }
         self.rows.deinit(self.allocator);
         self.rows = .empty;
         self.playback_rows.deinit(self.allocator);
         self.playback_rows = .empty;
+        self.video_rows.deinit(self.allocator);
+        self.video_rows = .empty;
     }
 
     pub fn showError(self: *SettingsScreen, text: [:0]const u8) void {
@@ -546,11 +740,11 @@ pub const SettingsScreen = struct {
     }
 
     pub fn collectPlayback(self: *const SettingsScreen, out: *settings.Playback) settings.SetError!void {
-        for (self.playback_rows.items) |*row| {
-            const current = try readPlaybackRow(row);
-            if (!settings.shouldPersistValue(row.effective, current, row.spec.default, row.had_override, row.reset_pending)) continue;
-            try out.setValue(row.spec.id, current);
-        }
+        return collectRows(self.playback_rows.items, out);
+    }
+
+    pub fn collectVideo(self: *const SettingsScreen, out: *settings.Video) settings.SetError!void {
+        return collectRows(self.video_rows.items, out);
     }
 
     pub fn collectOptions(self: *const SettingsScreen, allocator: std.mem.Allocator, out: *std.ArrayList(preferences.Option)) !void {
@@ -674,49 +868,128 @@ pub const SettingsScreen = struct {
         }
     }
 
-    fn onPlaybackResetClicked(reset: *gtk.Button, self: *SettingsScreen) callconv(.c) void {
+    fn onSettingResetClicked(reset: *gtk.Button, self: *SettingsScreen) callconv(.c) void {
+        if (self.shutting_down) return;
+        if (resetSettingRow(self.playback_rows.items, reset)) return;
+        _ = resetSettingRow(self.video_rows.items, reset);
+    }
+
+    fn onSettingNumberChanged(scale: *gtk.Range, self: *SettingsScreen) callconv(.c) void {
         if (self.shutting_down) return;
         for (self.playback_rows.items) |*row| {
-            const row_reset = row.reset orelse continue;
-            if (row_reset != reset) continue;
-            setPlaybackRowValue(row, row.spec.default) catch return;
-            row.reset_pending = true;
-            reset.as(gtk.Widget).setVisible(0);
-            return;
+            if (updateNumberLabel(row, scale)) return;
+        }
+        for (self.video_rows.items) |*row| {
+            if (updateNumberLabel(row, scale)) return;
         }
     }
 };
 
-fn setPlaybackRowValue(row: *const SettingsScreen.PlaybackRow, value: settings.Value) settings.SetError!void {
+fn collectRows(rows: []const SettingsScreen.SettingRow, out: anytype) settings.SetError!void {
+    for (rows) |*row| {
+        const current = try readSettingRow(row);
+        if (!settings.shouldPersistValue(row.effective, current, row.spec.default, row.had_override, row.reset_pending)) continue;
+        try out.setValue(row.spec.id, current);
+    }
+}
+
+fn resetSettingRow(rows: []SettingsScreen.SettingRow, reset: *gtk.Button) bool {
+    for (rows) |*row| {
+        const row_reset = row.reset orelse continue;
+        if (row_reset != reset) continue;
+        setSettingRowValue(row, row.spec.default) catch return true;
+        row.reset_pending = true;
+        reset.as(gtk.Widget).setVisible(0);
+        return true;
+    }
+    return false;
+}
+
+fn updateNumberLabel(row: *const SettingsScreen.SettingRow, range: *gtk.Range) bool {
+    switch (row.control) {
+        .number => |numeric| {
+            if (numeric.scale.as(gtk.Range) != range) return false;
+            const raw = range.getValue();
+            const snapped = settings.snapNumber(row.spec, raw);
+            if (snapped != raw) range.setValue(snapped);
+            var buffer: [64]u8 = undefined;
+            const text = formatNumber(&buffer, row.spec, snapped) orelse return true;
+            numeric.value_label.setText(text.ptr);
+            return true;
+        },
+        else => return false,
+    }
+}
+
+fn setSettingRowValue(row: *const SettingsScreen.SettingRow, value: settings.Value) settings.SetError!void {
     switch (row.control) {
         .flag => |toggle| switch (value) {
             .flag => |enabled| toggle.setActive(@intFromBool(enabled)),
-            .choice => return error.InvalidValue,
+            .choice, .number => return error.InvalidValue,
         },
-        .choice => |dropdown| switch (value) {
+        .choice => |choice_control| switch (value) {
             .choice => |text| {
                 for (row.spec.choices, 0..) |choice, index| {
                     if (std.mem.eql(u8, choice.value, text)) {
-                        dropdown.setSelected(@intCast(index));
+                        choice_control.dropdown.setSelected(@intCast(index));
                         return;
+                    }
+                }
+                if (row.unknown_index) |index| {
+                    if (row.unknown_effective) |unknown| {
+                        if (std.mem.eql(u8, unknown, text)) {
+                            choice_control.dropdown.setSelected(index);
+                            return;
+                        }
                     }
                 }
                 return error.InvalidValue;
             },
-            .flag => return error.InvalidValue,
+            .flag, .number => return error.InvalidValue,
+        },
+        .number => |numeric| switch (value) {
+            .number => |number| {
+                const snapped = settings.snapNumber(row.spec, number);
+                numeric.scale.as(gtk.Range).setValue(snapped);
+                var buffer: [64]u8 = undefined;
+                const text = formatNumber(&buffer, row.spec, snapped) orelse return;
+                numeric.value_label.setText(text.ptr);
+            },
+            .flag, .choice => return error.InvalidValue,
         },
     }
 }
 
-fn readPlaybackRow(row: *const SettingsScreen.PlaybackRow) settings.SetError!settings.Value {
+fn readSettingRow(row: *const SettingsScreen.SettingRow) settings.SetError!settings.Value {
     return switch (row.control) {
         .flag => |toggle| .{ .flag = toggle.getActive() != 0 },
-        .choice => |dropdown| blk: {
-            const selected = dropdown.getSelected();
-            if (@as(usize, @intCast(selected)) >= row.spec.choices.len) return error.InvalidValue;
-            break :blk .{ .choice = row.spec.choices[@intCast(selected)].value };
+        .choice => |choice_control| blk: {
+            const selected = choice_control.dropdown.getSelected();
+            if (@as(usize, @intCast(selected)) < row.spec.choices.len) {
+                break :blk .{ .choice = row.spec.choices[@intCast(selected)].value };
+            }
+            if (row.unknown_index) |index| {
+                if (selected == index) {
+                    if (row.unknown_effective) |unknown| break :blk .{ .choice = unknown };
+                }
+            }
+            return error.InvalidValue;
         },
+        .number => |numeric| .{ .number = settings.snapNumber(row.spec, numeric.scale.as(gtk.Range).getValue()) },
     };
+}
+
+fn formatNumber(buffer: []u8, spec: *const settings.OptionSpec, value: f64) ?[:0]const u8 {
+    if (buffer.len == 0) return null;
+    const writable = buffer[0 .. buffer.len - 1];
+    const written = switch (spec.decimals) {
+        0 => std.fmt.bufPrint(writable, "{d:.0}", .{value}) catch return null,
+        1 => std.fmt.bufPrint(writable, "{d:.1}", .{value}) catch return null,
+        2 => std.fmt.bufPrint(writable, "{d:.2}", .{value}) catch return null,
+        else => std.fmt.bufPrint(writable, "{d:.3}", .{value}) catch return null,
+    };
+    writable[written.len] = 0;
+    return writable[0..written.len :0];
 }
 
 test "settings screen declarations compile" {
