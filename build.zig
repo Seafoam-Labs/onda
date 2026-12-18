@@ -66,7 +66,7 @@ pub fn build(b: *std.Build) void {
     });
     root_module.addImport("pearl", pearl_module);
     root_module.addImport("pearl_i18n", i18n_module);
-    for ([_][]const u8{ "gtk4", "gdk4", "gio2", "glib2", "gobject2", "gdkwayland4", "gdkx114", "glibunix2" }) |name| {
+    for ([_][]const u8{ "gtk4", "gdk4", "gio2", "glib2", "gobject2", "graphene1", "gdkwayland4", "gdkx114", "glibunix2" }) |name| {
         root_module.addImport(name, gobject_dep.module(name));
     }
     root_module.addImport("mpv", mpv_bindings.mod);

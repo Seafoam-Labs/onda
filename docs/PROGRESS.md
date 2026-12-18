@@ -5,6 +5,71 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Fullscreen control-bar pointer stability fix, December 18, 2026
+
+- Maintainer reported that toggling fullscreen while the pointer was over the
+  control bar could let the stationary pointer drift onto the adjacent Open
+  button after the window expanded, selecting/opening the file picker on a
+  second quick press. A captured screenshot showed the pointer still over the
+  fullscreen icon while Open had the hover highlight.
+- Root cause: GTK's synthetic post-layout motion event uses the widget-local
+  pointer coordinates cached before the window resized, so after the fullscreen
+  layout change pointer focus lands on the control that moved under those stale
+  coordinates (Open). A subsequent press is dispatched to that stale focus
+  target rather than re-picked from the new press coordinates.
+- `src/ui/control_bar.zig`: added `setPointerSuppressed()`, which keeps the bar
+  itself targetable while making all controls except the fullscreen button
+  non-targetable, preventing hover/click drift onto neighboring controls.
+  Added `fullscreenContains()` to hit-test the fullscreen button's current
+  allocation.
+- `src/app.zig`: applies suppression on fullscreen layout changes when the
+  pointer is over the controls. An overlay motion controller ignores GTK's
+  synthetic motion event (`GDK_CURRENT_TIME`/timestamp 0) and clears
+  suppression only on real pointer motion. A capture-phase click gesture on the
+  overlay swallows clicks while suppressed and redirects a click whose press
+  and release both land on the fullscreen button's current bounds, so an
+  immediate same-spot click still toggles fullscreen back.
+- `build.zig`: exposed the existing `graphene1` module to the app root for
+  `GtkWidget.computeBounds` hit-testing.
+- No live GUI verification was performed here; verify entering fullscreen from
+  the icon with the pointer over the bar and immediately clicking the same spot
+  again, plus normal pointer-motion re-arming.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **64/64**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `git diff --check`: clean.
+
+## Phase 4 batch 5: Acceptance wrap-up and verification, December 18, 2026
+
+- Live maintainer confirmations recorded across Phase 4:
+  - Playlist panel list/next/prev/highlight behavior works.
+  - Playlist panel slide animation works and CSS animations are smooth during
+    playback after the render main-loop fix.
+  - Toast timing and EOF behavior work as intended.
+  - Batch 4 open chooser, drag-and-drop, reserved-key handling, and
+    playback-undisturbed non-media drop rejection work.
+  - Light/dark fallback remains confirmed from Phase 3.
+- Added final edge-case tests: dropped audio-only files before render readiness
+  load append-only (no replace), and directory paths are rejected by the media
+  pre-check (`/tmp`).
+- Probe 11 remains `In progress` pending explicit runtime small-window/fullscreen
+  layout metrics with the expanded control bar (playlist, audio, subtitle, open
+  buttons); the measured control-bar minimum still drives window minimum size
+  and the playlist panel bottom inset.
+- No specification changes were required for Phase 4.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **64/64**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Full `overlay_style.zig` stylesheet parsed with headless GTK `CssProvider`:
+  zero errors.
+- `git diff --check`: clean.
+
 ## Phase 4 batch 4: Open chooser, drag-and-drop, and reserved keys, December 18, 2026
 
 - `src/ui/input.zig`: added a `ReservedHandler` callback so reserved GUI keys

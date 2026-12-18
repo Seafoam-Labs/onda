@@ -99,5 +99,6 @@ test "media filter accepts media and playlists and rejects non-media" {
     try std.testing.expect(!isMediaFile(allocator, "/tmp/image.png"));
     try std.testing.expect(!isMediaFile(allocator, "/tmp/archive.zip"));
     try std.testing.expect(!isMediaFile(allocator, "/tmp/not-media"));
+    try std.testing.expect(!isMediaFile(allocator, "/tmp"));
     try std.testing.expect(!isMediaFile(allocator, "https://example.com/page"));
 }

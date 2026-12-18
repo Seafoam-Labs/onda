@@ -3,6 +3,7 @@
 const std = @import("std");
 const gtk = @import("gtk4");
 const gobject = @import("gobject2");
+const graphene = @import("graphene1");
 const pearl = @import("pearl");
 const i18n = @import("../bootstrap/i18n.zig");
 const seekbar = @import("../controller/seekbar.zig");
@@ -55,6 +56,7 @@ pub const ControlBar = struct {
     last_volume_icon_mute: ?bool = null,
     last_volume_icon_percent: ?u8 = null,
     last_fullscreen: ?bool = null,
+    pointer_suppressed: bool = false,
     shutting_down: bool = false,
 
     pub fn init(self: *ControlBar, handlers: Handlers) *gtk.Widget {
@@ -287,6 +289,36 @@ pub const ControlBar = struct {
         return self.audio_menu.isOpen() or self.subtitle_menu.isOpen();
     }
 
+    /// Keep the bar and fullscreen button targetable while making the other
+    /// controls non-targetable. Used across fullscreen layout changes so a
+    /// stationary pointer cannot drift onto a neighboring control button,
+    /// though the fullscreen button itself can still toggle back immediately.
+    pub fn setPointerSuppressed(self: *ControlBar, suppressed: bool) void {
+        if (self.pointer_suppressed == suppressed) return;
+        self.pointer_suppressed = suppressed;
+        const root = self.root orelse return;
+        const keep = self.fullscreen_button;
+        setDescendantsTargetable(root, !suppressed, if (keep) |button| button.as(gtk.Widget) else null);
+    }
+
+    pub fn pointerSuppressed(self: *const ControlBar) bool {
+        return self.pointer_suppressed;
+    }
+
+    /// Tests a point in `target` coordinates against the fullscreen button's
+    /// current allocation. Used by the window-level click guard to recognize a
+    /// click on the fullscreen button even when GTK's pointer focus is stale.
+    pub fn fullscreenContains(self: *const ControlBar, target: *gtk.Widget, x: f64, y: f64) bool {
+        const button = self.fullscreen_button orelse return false;
+        var bounds: graphene.Rect = undefined;
+        if (button.as(gtk.Widget).computeBounds(target, &bounds) == 0) return false;
+        const px: f32 = @floatCast(x);
+        const py: f32 = @floatCast(y);
+        const right = bounds.f_origin.f_x + bounds.f_size.f_width;
+        const bottom = bounds.f_origin.f_y + bounds.f_size.f_height;
+        return px >= bounds.f_origin.f_x and px <= right and py >= bounds.f_origin.f_y and py <= bottom;
+    }
+
     pub fn closeMenus(self: *ControlBar) void {
         self.audio_menu.close();
         self.subtitle_menu.close();
@@ -503,6 +535,49 @@ pub const ControlBar = struct {
         self.handlers.volume_changed(self.handlers.context, value);
     }
 };
+
+fn setDescendantsTargetable(widget: *gtk.Widget, targetable: bool, keep: ?*gtk.Widget) void {
+    var child = widget.getFirstChild();
+    while (child) |current| : (child = current.getNextSibling()) {
+        applyTargetable(current, targetable, keep);
+    }
+}
+
+fn applyTargetable(widget: *gtk.Widget, targetable: bool, keep: ?*gtk.Widget) void {
+    if (keep) |kept| {
+        if (widget == kept) {
+            setSubtreeTargetable(widget, true);
+            return;
+        }
+        if (widgetInSubtree(widget, kept)) {
+            widget.setCanTarget(1);
+            var child = widget.getFirstChild();
+            while (child) |current| : (child = current.getNextSibling()) {
+                applyTargetable(current, targetable, keep);
+            }
+            return;
+        }
+    }
+    setSubtreeTargetable(widget, targetable);
+}
+
+fn widgetInSubtree(root: *gtk.Widget, target: ?*gtk.Widget) bool {
+    const wanted = target orelse return false;
+    if (root == wanted) return true;
+    var child = root.getFirstChild();
+    while (child) |current| : (child = current.getNextSibling()) {
+        if (widgetInSubtree(current, wanted)) return true;
+    }
+    return false;
+}
+
+fn setSubtreeTargetable(widget: *gtk.Widget, targetable: bool) void {
+    widget.setCanTarget(@intFromBool(targetable));
+    var child = widget.getFirstChild();
+    while (child) |current| : (child = current.getNextSibling()) {
+        setSubtreeTargetable(current, targetable);
+    }
+}
 
 fn iconButtonImage(button: *gtk.Button) ?*gtk.Image {
     const child = button.getChild() orelse return null;

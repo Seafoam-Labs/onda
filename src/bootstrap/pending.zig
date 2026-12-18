@@ -204,6 +204,21 @@ test "pending queue appends drops without replacing" {
     try log.expect(3, "more.mkv", false);
 }
 
+test "dropped audio-only before readiness is append-only" {
+    const allocator = std.testing.allocator;
+    var queue: Pending = .{};
+    defer queue.deinit(allocator);
+    var log: Recording = .{};
+    const loader = log.loader();
+
+    const drops = [_][:0]const u8{"song.mp3"};
+    try queue.acceptAppend(allocator, &drops, loader);
+    try std.testing.expectEqual(@as(usize, 1), log.len);
+    try log.expect(0, "song.mp3", false);
+    queue.release(allocator, loader);
+    try std.testing.expectEqual(@as(usize, 1), log.len);
+}
+
 test "pending queue keeps CLI replace ahead of queued drops" {
     const allocator = std.testing.allocator;
     var queue: Pending = .{};

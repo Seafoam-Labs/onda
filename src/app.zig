@@ -48,6 +48,7 @@ pub const App = struct {
     playlist_visible: bool = false,
     controls_hovered: bool = false,
     panel_hovered: bool = false,
+    suppressed_press_fullscreen: bool = false,
     visibility: overlay_visibility.Visibility = .{},
     cursor: cursor_autohide.CursorAutohide = .{},
     window: ?*gtk.Window = null,
@@ -302,6 +303,16 @@ pub const App = struct {
         overlay.setMeasureOverlay(panel_widget, 0);
         self.status_overlay.init(overlay);
         self.toast.init(overlay);
+        const pointer_motion = gtk.EventControllerMotion.new();
+        pointer_motion.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.EventControllerMotion.signals.motion.connect(pointer_motion, *App, onOverlayPointerMotion, self, .{});
+        overlay.as(gtk.Widget).addController(pointer_motion.as(gtk.EventController));
+        const pointer_click = gtk.GestureClick.new();
+        pointer_click.as(gtk.GestureSingle).setButton(0);
+        pointer_click.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.GestureClick.signals.pressed.connect(pointer_click, *App, onOverlayPointerPressed, self, .{});
+        _ = gtk.GestureClick.signals.released.connect(pointer_click, *App, onOverlayPointerReleased, self, .{});
+        overlay.as(gtk.Widget).addController(pointer_click.as(gtk.EventController));
         const drop = gtk.DropTarget.new(0, gdk.DragAction.flags_copy);
         var drop_types = [_]usize{ gio.File.getGObjectType(), gdk.FileList.getGObjectType() };
         drop.setGtypes(&drop_types, drop_types.len);
@@ -371,6 +382,34 @@ pub const App = struct {
 
     fn onControlsMotion(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
         self.setControlsHovered(true);
+    }
+
+    fn onOverlayPointerMotion(controller: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
+        if (!self.control_bar.pointerSuppressed()) return;
+        // GTK's post-layout motion event is synthesized with GDK_CURRENT_TIME
+        // (0) to refresh pointer focus after widget geometry changes. Only a
+        // real pointer event (nonzero timestamp) should re-arm the controls.
+        if (controller.as(gtk.EventController).getCurrentEventTime() == 0) return;
+        self.control_bar.setPointerSuppressed(false);
+    }
+
+    fn onOverlayPointerPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *App) callconv(.c) void {
+        self.suppressed_press_fullscreen = false;
+        if (!self.control_bar.pointerSuppressed()) return;
+        const overlay_widget = if (self.overlay) |overlay| overlay.as(gtk.Widget) else return;
+        const button = gesture.as(gtk.GestureSingle).getCurrentButton();
+        self.suppressed_press_fullscreen = button == 1 and self.control_bar.fullscreenContains(overlay_widget, x, y);
+        _ = gesture.as(gtk.Gesture).setState(.claimed);
+    }
+
+    fn onOverlayPointerReleased(_: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *App) callconv(.c) void {
+        if (!self.suppressed_press_fullscreen) return;
+        self.suppressed_press_fullscreen = false;
+        if (self.shutting_down or !self.ui_initialized) return;
+        const overlay_widget = if (self.overlay) |overlay| overlay.as(gtk.Widget) else return;
+        if (self.control_bar.fullscreenContains(overlay_widget, x, y)) {
+            self.runCommand(&.{ "cycle", "fullscreen" });
+        }
     }
 
     fn onControlsLeave(_: *gtk.EventControllerMotion, self: *App) callconv(.c) void {
@@ -990,6 +1029,9 @@ pub const App = struct {
     fn applyFullscreen(self: *App, fullscreen: bool) void {
         const window = self.window orelse return;
         if (fullscreen) window.fullscreen() else window.unfullscreen();
+        if (self.controls_hovered) {
+            self.control_bar.setPointerSuppressed(true);
+        }
     }
 
     fn updateMinimumWindowSize(self: *App) void {
