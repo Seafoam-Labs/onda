@@ -107,6 +107,12 @@ fn settingTitle(id: settings.SettingId) [:0]const u8 {
         .audio_delay => i18n.tr("Audio delay"),
         .audio_channels => i18n.tr("Audio channels"),
         .audio_volume_max => i18n.tr("Maximum volume"),
+        .subtitles_auto_load => i18n.tr("Auto-load subtitles"),
+        .subtitles_languages => i18n.tr("Preferred subtitle languages"),
+        .subtitles_embedded_fonts => i18n.tr("Embedded fonts"),
+        .subtitles_font_size => i18n.tr("Subtitle font size"),
+        .subtitles_position => i18n.tr("Subtitle position"),
+        .subtitles_delay => i18n.tr("Subtitle delay"),
     };
 }
 
@@ -132,6 +138,12 @@ fn settingDescription(id: settings.SettingId) [:0]const u8 {
         .audio_delay => i18n.tr("Shift audio timing relative to video, in seconds."),
         .audio_channels => i18n.tr("Force an output channel layout; mpv falls back automatically when needed."),
         .audio_volume_max => i18n.tr("Upper limit for volume in percent (100 to 1000)."),
+        .subtitles_auto_load => i18n.tr("Automatically load external subtitle files."),
+        .subtitles_languages => i18n.tr("Language preference list for automatic subtitle selection (comma-separated, for example eng,spa)."),
+        .subtitles_embedded_fonts => i18n.tr("Use fonts embedded in subtitle files."),
+        .subtitles_font_size => i18n.tr("Subtitle font size (1 to 9000)."),
+        .subtitles_position => i18n.tr("Subtitle vertical position (0 is top, 100 is bottom, up to 150)."),
+        .subtitles_delay => i18n.tr("Shift subtitle timing relative to video, in seconds."),
     };
 }
 
@@ -173,6 +185,12 @@ fn choiceLabel(id: settings.SettingId, value: []const u8) [:0]const u8 {
             if (std.mem.eql(u8, value, "stereo")) return i18n.tr("Stereo");
             if (std.mem.eql(u8, value, "5.1")) return i18n.tr("5.1");
         },
+        .subtitles_auto_load => {
+            if (std.mem.eql(u8, value, "no")) return i18n.tr("Off");
+            if (std.mem.eql(u8, value, "exact")) return i18n.tr("Exact match");
+            if (std.mem.eql(u8, value, "fuzzy")) return i18n.tr("Fuzzy match");
+            if (std.mem.eql(u8, value, "all")) return i18n.tr("All files");
+        },
         else => {},
     }
     return i18n.tr("Unknown");
@@ -191,6 +209,7 @@ pub const SettingsScreen = struct {
     playback_rows: std.ArrayList(SettingRow) = .empty,
     video_rows: std.ArrayList(SettingRow) = .empty,
     audio_rows: std.ArrayList(SettingRow) = .empty,
+    subtitles_rows: std.ArrayList(SettingRow) = .empty,
     nav_buttons: [page_order.len]?*gtk.ToggleButton = @splat(null),
     selected_page: usize = 0,
     updating_nav: bool = false,
@@ -306,6 +325,7 @@ pub const SettingsScreen = struct {
                 .playback => self.buildPlaybackPage(body),
                 .video => self.buildVideoPage(body),
                 .audio => self.buildAudioPage(body),
+                .subtitles => self.buildSubtitlesPage(body),
                 .advanced => self.buildAdvancedPage(body),
                 else => self.buildPlaceholderPage(body),
             }
@@ -524,6 +544,40 @@ pub const SettingsScreen = struct {
         );
     }
 
+    fn buildSubtitlesPage(self: *SettingsScreen, body: *gtk.Box) void {
+        const loading = [_]settings.SettingId{
+            .subtitles_auto_load,
+            .subtitles_languages,
+            .subtitles_embedded_fonts,
+        };
+        const appearance = [_]settings.SettingId{
+            .subtitles_font_size,
+            .subtitles_position,
+        };
+        const timing = [_]settings.SettingId{.subtitles_delay};
+        self.appendSettingSection(
+            body,
+            &self.subtitles_rows,
+            i18n.tr("Loading"),
+            i18n.tr("Automatic subtitle loading, language preference and embedded fonts."),
+            &loading,
+        );
+        self.appendSettingSection(
+            body,
+            &self.subtitles_rows,
+            i18n.tr("Appearance"),
+            i18n.tr("Subtitle size and vertical position."),
+            &appearance,
+        );
+        self.appendSettingSection(
+            body,
+            &self.subtitles_rows,
+            i18n.tr("Timing"),
+            i18n.tr("Subtitle delay relative to video."),
+            &timing,
+        );
+    }
+
     fn appendSettingSection(
         self: *SettingsScreen,
         body: *gtk.Box,
@@ -706,6 +760,7 @@ pub const SettingsScreen = struct {
         self.reloadRows(self.playback_rows.items, &prefs.playback, &effective.playback, effective);
         self.reloadRows(self.video_rows.items, &prefs.video, &effective.video, effective);
         self.reloadRows(self.audio_rows.items, &prefs.audio, &effective.audio, effective);
+        self.reloadRows(self.subtitles_rows.items, &prefs.subtitles, &effective.subtitles, effective);
         self.reloadAdvancedRows(prefs.mpv_options.items) catch |err| {
             std.log.err("failed to reload extra mpv options: {s}", .{@errorName(err)});
             self.showError(i18n.tr("Unable to load extra mpv options."));
@@ -824,6 +879,7 @@ pub const SettingsScreen = struct {
         for (self.playback_rows.items) |*row| self.freeRowLoadedText(row);
         for (self.video_rows.items) |*row| self.freeRowLoadedText(row);
         for (self.audio_rows.items) |*row| self.freeRowLoadedText(row);
+        for (self.subtitles_rows.items) |*row| self.freeRowLoadedText(row);
         self.rows.deinit(self.allocator);
         self.rows = .empty;
         self.playback_rows.deinit(self.allocator);
@@ -832,6 +888,8 @@ pub const SettingsScreen = struct {
         self.video_rows = .empty;
         self.audio_rows.deinit(self.allocator);
         self.audio_rows = .empty;
+        self.subtitles_rows.deinit(self.allocator);
+        self.subtitles_rows = .empty;
     }
 
     fn freeRowLoadedText(self: *SettingsScreen, row: *SettingRow) void {
@@ -856,6 +914,10 @@ pub const SettingsScreen = struct {
 
     pub fn collectAudio(self: *const SettingsScreen, out: *settings.Audio) settings.SetError!void {
         return collectRows(self.allocator, self.audio_rows.items, out);
+    }
+
+    pub fn collectSubtitles(self: *const SettingsScreen, out: *settings.Subtitles) settings.SetError!void {
+        return collectRows(self.allocator, self.subtitles_rows.items, out);
     }
 
     pub fn collectOptions(self: *const SettingsScreen, allocator: std.mem.Allocator, out: *std.ArrayList(preferences.Option)) !void {
@@ -983,7 +1045,8 @@ pub const SettingsScreen = struct {
         if (self.shutting_down) return;
         if (resetSettingRow(self.playback_rows.items, reset)) return;
         if (resetSettingRow(self.video_rows.items, reset)) return;
-        _ = resetSettingRow(self.audio_rows.items, reset);
+        if (resetSettingRow(self.audio_rows.items, reset)) return;
+        _ = resetSettingRow(self.subtitles_rows.items, reset);
     }
 
     fn onSettingNumberChanged(scale: *gtk.Range, self: *SettingsScreen) callconv(.c) void {
@@ -995,6 +1058,9 @@ pub const SettingsScreen = struct {
             if (updateNumberLabel(row, scale)) return;
         }
         for (self.audio_rows.items) |*row| {
+            if (updateNumberLabel(row, scale)) return;
+        }
+        for (self.subtitles_rows.items) |*row| {
             if (updateNumberLabel(row, scale)) return;
         }
     }

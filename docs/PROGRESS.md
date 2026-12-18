@@ -5,6 +5,49 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 5 settings Batch 4: Subtitles, December 18, 2026
+
+- Extended `src/controller/settings.zig`:
+  - added Subtitles specs: `sub-auto` (no / exact / fuzzy / all), `slang`
+    (preferred subtitle language list), `embeddedfonts`, `sub-font-size`
+    (1–9000, spin control), `sub-pos` (0–150 slider), and `sub-delay` (seconds,
+    spin control).
+  - added owned subtitle language-list storage with the shared language-list
+    validation, explicit empty override support, and cleanup in
+    `Subtitles.deinit`.
+  - effective loading maps Subtitles options into `settings.Effective` using
+    the shared flag/choice/number/text loaders; raw unknown choice handling
+    remains available for future subtitle options.
+- Extended `src/controller/preferences.zig` schema v2 with the optional
+  `subtitles` section, serialization, strict validation, conflict checks, and
+  round-trip/migration/invalid-value tests. `Preferences.deinit` now releases
+  subtitle language strings as well.
+- Extended `src/ui/settings_screen.zig`:
+  - replaced the Subtitles placeholder with Loading, Appearance, and Timing
+    cards;
+  - reused the existing text entry, toggle, dropdown, spin button, and
+    live-labeled slider controls; clear-override actions remain limited to
+    non-toggle controls;
+  - generalized reload, reset, numeric label updates, collection, and cleanup
+    across Subtitles rows.
+- Extended `src/app.zig` startup/save handling to include Subtitles overrides
+  and runtime default restoration when an override is cleared.
+- Headless private-bus smoke verification (isolated `dbus-run-session`, isolated
+  XDG dirs, headless Broadway service mode with `ao=null`): a v2 preferences
+  file containing all Subtitles overrides started successfully with no
+  rejected-option errors and MPRIS reported `PlaybackStatus = Stopped`.
+- No live GUI verification was performed; probe 11 remains in progress.
+  Normative specification, diagram, and review record are unchanged for this
+  batch.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **101/101**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
 ## Phase 5 settings Batch 3: Audio, December 18, 2026
 
 - Extended `src/controller/settings.zig`:

@@ -30,6 +30,13 @@ pub const SettingId = enum {
     audio_delay,
     audio_channels,
     audio_volume_max,
+
+    subtitles_auto_load,
+    subtitles_languages,
+    subtitles_embedded_fonts,
+    subtitles_font_size,
+    subtitles_position,
+    subtitles_delay,
 };
 
 pub const ControlKind = enum { flag, choice, number, text };
@@ -145,6 +152,30 @@ pub fn parseAudioChannels(text: []const u8) ?AudioChannels {
     if (std.mem.eql(u8, text, "mono")) return .mono;
     if (std.mem.eql(u8, text, "stereo")) return .stereo;
     if (std.mem.eql(u8, text, "5.1")) return .@"5.1";
+    return null;
+}
+
+pub const SubAuto = enum {
+    no,
+    exact,
+    fuzzy,
+    all,
+
+    pub fn text(self: SubAuto) [:0]const u8 {
+        return switch (self) {
+            .no => "no",
+            .exact => "exact",
+            .fuzzy => "fuzzy",
+            .all => "all",
+        };
+    }
+};
+
+pub fn parseSubAuto(text: []const u8) ?SubAuto {
+    if (std.mem.eql(u8, text, "no")) return .no;
+    if (std.mem.eql(u8, text, "exact")) return .exact;
+    if (std.mem.eql(u8, text, "fuzzy")) return .fuzzy;
+    if (std.mem.eql(u8, text, "all")) return .all;
     return null;
 }
 
@@ -266,6 +297,13 @@ const audio_channels_choices = [_]Choice{
     .{ .value = "mono" },
     .{ .value = "stereo" },
     .{ .value = "5.1" },
+};
+
+const sub_auto_choices = [_]Choice{
+    .{ .value = "no" },
+    .{ .value = "exact" },
+    .{ .value = "fuzzy" },
+    .{ .value = "all" },
 };
 
 pub const playback_specs = [_]OptionSpec{
@@ -428,6 +466,61 @@ pub const audio_specs = [_]OptionSpec{
     },
 };
 
+pub const subtitles_specs = [_]OptionSpec{
+    .{
+        .id = .subtitles_auto_load,
+        .mpv_name = "sub-auto",
+        .kind = .choice,
+        .choices = &sub_auto_choices,
+        .default = .{ .choice = "exact" },
+    },
+    .{
+        .id = .subtitles_languages,
+        .mpv_name = "slang",
+        .kind = .text,
+        .default = .{ .text = "" },
+    },
+    .{
+        .id = .subtitles_embedded_fonts,
+        .mpv_name = "embeddedfonts",
+        .kind = .flag,
+        .default = .{ .flag = true },
+    },
+    .{
+        .id = .subtitles_font_size,
+        .mpv_name = "sub-font-size",
+        .kind = .number,
+        .min_value = 1,
+        .max_value = 9000,
+        .step = 1,
+        .decimals = 0,
+        .number_style = .spin,
+        .default = .{ .number = 38 },
+    },
+    .{
+        .id = .subtitles_position,
+        .mpv_name = "sub-pos",
+        .kind = .number,
+        .min_value = 0,
+        .max_value = 150,
+        .step = 1,
+        .decimals = 0,
+        .number_style = .slider,
+        .default = .{ .number = 100 },
+    },
+    .{
+        .id = .subtitles_delay,
+        .mpv_name = "sub-delay",
+        .kind = .number,
+        .min_value = -3600,
+        .max_value = 3600,
+        .step = 0.05,
+        .decimals = 2,
+        .number_style = .spin,
+        .default = .{ .number = 0 },
+    },
+};
+
 pub fn specForId(id: SettingId) *const OptionSpec {
     for (&playback_specs) |*spec| {
         if (spec.id == id) return spec;
@@ -436,6 +529,9 @@ pub fn specForId(id: SettingId) *const OptionSpec {
         if (spec.id == id) return spec;
     }
     for (&audio_specs) |*spec| {
+        if (spec.id == id) return spec;
+    }
+    for (&subtitles_specs) |*spec| {
         if (spec.id == id) return spec;
     }
     unreachable;
@@ -716,6 +812,97 @@ pub const Audio = struct {
     }
 };
 
+pub const Subtitles = struct {
+    auto_load: ?SubAuto = null,
+    languages: ?[:0]u8 = null,
+    embedded_fonts: ?bool = null,
+    font_size: ?f64 = null,
+    position: ?f64 = null,
+    delay: ?f64 = null,
+
+    pub fn deinit(self: *Subtitles, allocator: Allocator) void {
+        if (self.languages) |text| allocator.free(text);
+        self.* = .{};
+    }
+
+    pub fn isEmpty(self: *const Subtitles) bool {
+        return self.auto_load == null and
+            self.languages == null and
+            self.embedded_fonts == null and
+            self.font_size == null and
+            self.position == null and
+            self.delay == null;
+    }
+
+    pub fn getValue(self: *const Subtitles, id: SettingId) ?Value {
+        return switch (id) {
+            .subtitles_auto_load => if (self.auto_load) |value| .{ .choice = value.text() } else null,
+            .subtitles_languages => if (self.languages) |text| .{ .text = text } else null,
+            .subtitles_embedded_fonts => if (self.embedded_fonts) |value| .{ .flag = value } else null,
+            .subtitles_font_size => if (self.font_size) |value| .{ .number = value } else null,
+            .subtitles_position => if (self.position) |value| .{ .number = value } else null,
+            .subtitles_delay => if (self.delay) |value| .{ .number = value } else null,
+            else => null,
+        };
+    }
+
+    pub fn setValue(self: *Subtitles, allocator: Allocator, id: SettingId, value: Value) SetError!void {
+        switch (id) {
+            .subtitles_auto_load => {
+                self.auto_load = parseSubAuto(try choiceText(value)) orelse return error.InvalidValue;
+            },
+            .subtitles_languages => {
+                const text = std.mem.trim(u8, try textValue(value), " \t\r\n");
+                if (text.len > 0 and !validLanguageList(text)) return error.InvalidValue;
+                const next = try allocator.dupeSentinel(u8, text, 0);
+                if (self.languages) |old| allocator.free(old);
+                self.languages = next;
+            },
+            .subtitles_embedded_fonts => {
+                self.embedded_fonts = try flagValue(value);
+            },
+            .subtitles_font_size => {
+                self.font_size = try numberForId(id, value);
+            },
+            .subtitles_position => {
+                self.position = try numberForId(id, value);
+            },
+            .subtitles_delay => {
+                self.delay = try numberForId(id, value);
+            },
+            else => return error.InvalidValue,
+        }
+    }
+
+    pub fn appendOptions(self: *const Subtitles, allocator: Allocator, out: *std.ArrayList(MpvOption)) Allocator.Error!void {
+        if (self.auto_load) |value| {
+            try appendOption(allocator, out, "sub-auto", .{ .choice = value.text() });
+        }
+        if (self.languages) |value| {
+            try appendOption(allocator, out, "slang", .{ .text = value });
+        }
+        if (self.embedded_fonts) |value| {
+            try appendOption(allocator, out, "embeddedfonts", .{ .flag = value });
+        }
+        if (self.font_size) |value| {
+            try appendOption(allocator, out, "sub-font-size", .{ .number = value });
+        }
+        if (self.position) |value| {
+            try appendOption(allocator, out, "sub-pos", .{ .number = value });
+        }
+        if (self.delay) |value| {
+            try appendOption(allocator, out, "sub-delay", .{ .number = value });
+        }
+    }
+
+    pub fn definesOption(self: *const Subtitles, name: []const u8) bool {
+        for (subtitles_specs) |spec| {
+            if (self.getValue(spec.id) != null and std.mem.eql(u8, spec.mpv_name, name)) return true;
+        }
+        return false;
+    }
+};
+
 fn choiceText(value: Value) SetError![:0]const u8 {
     return switch (value) {
         .choice => |text| text,
@@ -861,12 +1048,14 @@ pub const Effective = struct {
     playback: Playback = .{},
     video: Video = .{},
     audio: Audio = .{},
+    subtitles: Subtitles = .{},
     raw_choices: std.ArrayList(RawChoice) = .empty,
 
     pub fn deinit(self: *Effective, allocator: Allocator) void {
         for (self.raw_choices.items) |raw| allocator.free(raw.value);
         self.raw_choices.deinit(allocator);
         self.audio.deinit(allocator);
+        self.subtitles.deinit(allocator);
         self.* = .{};
     }
 
@@ -910,6 +1099,9 @@ fn loadChoiceSpec(
             .audio_channels => {
                 result.audio.setValue(allocator, spec.id, value) catch {};
             },
+            .subtitles_auto_load => {
+                result.subtitles.setValue(allocator, spec.id, value) catch {};
+            },
             else => {},
         }
         return;
@@ -938,6 +1130,9 @@ fn loadEffectiveSpec(
                 .audio_pitch_correction, .audio_normalize_downmix => {
                     result.audio.setValue(allocator, spec.id, .{ .flag = enabled }) catch {};
                 },
+                .subtitles_embedded_fonts => {
+                    result.subtitles.setValue(allocator, spec.id, .{ .flag = enabled }) catch {};
+                },
                 else => {},
             }
         },
@@ -956,6 +1151,9 @@ fn loadEffectiveSpec(
                 .audio_delay, .audio_volume_max => {
                     result.audio.setValue(allocator, spec.id, .{ .number = number }) catch {};
                 },
+                .subtitles_font_size, .subtitles_position, .subtitles_delay => {
+                    result.subtitles.setValue(allocator, spec.id, .{ .number = number }) catch {};
+                },
                 else => {},
             }
         },
@@ -968,6 +1166,9 @@ fn loadEffectiveSpec(
                 .audio_languages => {
                     result.audio.setValue(allocator, spec.id, .{ .text = raw }) catch {};
                 },
+                .subtitles_languages => {
+                    result.subtitles.setValue(allocator, spec.id, .{ .text = raw }) catch {};
+                },
                 else => {},
             }
         },
@@ -979,6 +1180,7 @@ pub fn loadEffective(allocator: Allocator, player_ref: *player.Player) Effective
     for (&playback_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
     for (&video_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
     for (&audio_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
+    for (&subtitles_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
     return result;
 }
 
@@ -990,6 +1192,9 @@ pub fn defaultValueForOption(name: []const u8) ?Value {
         if (std.mem.eql(u8, spec.mpv_name, name)) return spec.default;
     }
     for (audio_specs) |spec| {
+        if (std.mem.eql(u8, spec.mpv_name, name)) return spec.default;
+    }
+    for (subtitles_specs) |spec| {
         if (std.mem.eql(u8, spec.mpv_name, name)) return spec.default;
     }
     return null;
@@ -1117,6 +1322,60 @@ test "audio catalog validates language lists and numeric ranges" {
     try audio.setValue(allocator, .audio_languages, .{ .text = "   " });
     try std.testing.expectEqualStrings("", audio.languages.?);
     try std.testing.expectError(error.InvalidValue, audio.setValue(allocator, .audio_pitch_correction, .{ .number = 1 }));
+}
+
+test "subtitles catalog maps values, text and numbers to mpv options" {
+    const allocator = std.testing.allocator;
+    var subtitles: Subtitles = .{};
+    defer subtitles.deinit(allocator);
+    try subtitles.setValue(allocator, .subtitles_auto_load, .{ .choice = "fuzzy" });
+    try subtitles.setValue(allocator, .subtitles_languages, .{ .text = "  eng,spa \n" });
+    try subtitles.setValue(allocator, .subtitles_embedded_fonts, .{ .flag = false });
+    try subtitles.setValue(allocator, .subtitles_font_size, .{ .number = 42 });
+    try subtitles.setValue(allocator, .subtitles_position, .{ .number = 50 });
+    try subtitles.setValue(allocator, .subtitles_delay, .{ .number = -0.5 });
+
+    var options: std.ArrayList(MpvOption) = .empty;
+    defer deinitMpvOptions(allocator, &options);
+    try subtitles.appendOptions(allocator, &options);
+    try std.testing.expectEqual(@as(usize, 6), options.items.len);
+    try std.testing.expectEqualStrings("sub-auto", options.items[0].name);
+    try std.testing.expectEqualStrings("fuzzy", options.items[0].value);
+    try std.testing.expectEqualStrings("slang", options.items[1].name);
+    try std.testing.expectEqualStrings("eng,spa", options.items[1].value);
+    try std.testing.expectEqualStrings("embeddedfonts", options.items[2].name);
+    try std.testing.expectEqualStrings("no", options.items[2].value);
+    try std.testing.expectEqualStrings("sub-font-size", options.items[3].name);
+    try std.testing.expectEqualStrings("42", options.items[3].value);
+    try std.testing.expectEqualStrings("sub-pos", options.items[4].name);
+    try std.testing.expectEqualStrings("50", options.items[4].value);
+    try std.testing.expectEqualStrings("sub-delay", options.items[5].name);
+    try std.testing.expectEqualStrings("-0.5", options.items[5].value);
+    try std.testing.expect(subtitles.definesOption("slang"));
+    try std.testing.expect(subtitles.definesOption("sub-delay"));
+    try std.testing.expect(!subtitles.definesOption("alang"));
+    try std.testing.expect(valueEql(.{ .choice = "exact" }, defaultValueForOption("sub-auto").?));
+    try std.testing.expect(valueEql(.{ .flag = true }, defaultValueForOption("embeddedfonts").?));
+    try std.testing.expect(valueEql(.{ .number = 38 }, defaultValueForOption("sub-font-size").?));
+    try std.testing.expect(valueEql(.{ .number = 100 }, defaultValueForOption("sub-pos").?));
+}
+
+test "subtitles catalog validates choices and numeric ranges" {
+    const allocator = std.testing.allocator;
+    var subtitles: Subtitles = .{};
+    defer subtitles.deinit(allocator);
+    try std.testing.expectError(error.InvalidValue, subtitles.setValue(allocator, .subtitles_auto_load, .{ .choice = "sometimes" }));
+    try std.testing.expectError(error.InvalidValue, subtitles.setValue(allocator, .subtitles_embedded_fonts, .{ .choice = "yes" }));
+    try std.testing.expectError(error.InvalidValue, subtitles.setValue(allocator, .subtitles_font_size, .{ .number = 0 }));
+    try std.testing.expectError(error.InvalidValue, subtitles.setValue(allocator, .subtitles_font_size, .{ .number = 9001 }));
+    try std.testing.expectError(error.InvalidValue, subtitles.setValue(allocator, .subtitles_position, .{ .number = 151 }));
+    try std.testing.expectError(error.InvalidValue, subtitles.setValue(allocator, .subtitles_position, .{ .number = -1 }));
+    try std.testing.expectError(error.InvalidValue, subtitles.setValue(allocator, .subtitles_delay, .{ .number = 3601 }));
+    try std.testing.expectError(error.InvalidValue, subtitles.setValue(allocator, .subtitles_languages, .{ .text = "eng\nspa" }));
+    try std.testing.expectError(error.InvalidValue, subtitles.setValue(allocator, .subtitles_languages, .{ .flag = true }));
+    try std.testing.expectError(error.InvalidValue, subtitles.setValue(allocator, .audio_delay, .{ .number = 1 }));
+    try subtitles.setValue(allocator, .subtitles_languages, .{ .text = "   " });
+    try std.testing.expectEqualStrings("", subtitles.languages.?);
 }
 
 test "playback catalog validates value kinds and choices" {

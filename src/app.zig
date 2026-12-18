@@ -157,6 +157,16 @@ pub const App = struct {
             self.gtk_app.unref();
             return err;
         };
+        self.preferences.subtitles.appendOptions(self.allocator, &typed_pairs) catch |err| {
+            self.preferences.deinit(self.allocator);
+            var cleanup_paths = paths;
+            cleanup_paths.deinit(self.allocator);
+            self.preferences_paths = null;
+            self.overlay_style.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+            return err;
+        };
 
         const extra_count = typed_pairs.items.len + self.preferences.mpv_options.items.len;
         const extra_options = self.allocator.alloc(player.ExtraOption, extra_count) catch |err| {
@@ -1020,6 +1030,10 @@ pub const App = struct {
             screen.showError(i18n.tr("Unable to read preferences."));
             return;
         };
+        screen.collectSubtitles(&next.subtitles) catch {
+            screen.showError(i18n.tr("Unable to read preferences."));
+            return;
+        };
         screen.collectOptions(self.allocator, &next.mpv_options) catch {
             screen.showError(i18n.tr("Unable to read preferences."));
             return;
@@ -1049,6 +1063,10 @@ pub const App = struct {
             screen.showError(i18n.tr("Out of memory."));
             return;
         };
+        self.preferences.subtitles.appendOptions(self.allocator, &old_typed_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
         var new_typed_options: std.ArrayList(settings_model.MpvOption) = .empty;
         defer settings_model.deinitMpvOptions(self.allocator, &new_typed_options);
         next.playback.appendOptions(self.allocator, &new_typed_options) catch {
@@ -1060,6 +1078,10 @@ pub const App = struct {
             return;
         };
         next.audio.appendOptions(self.allocator, &new_typed_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
+        next.subtitles.appendOptions(self.allocator, &new_typed_options) catch {
             screen.showError(i18n.tr("Out of memory."));
             return;
         };

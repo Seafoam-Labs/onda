@@ -26,11 +26,13 @@ pub const Preferences = struct {
     playback: settings.Playback = .{},
     video: settings.Video = .{},
     audio: settings.Audio = .{},
+    subtitles: settings.Subtitles = .{},
 
     pub fn deinit(self: *Preferences, allocator: std.mem.Allocator) void {
         for (self.mpv_options.items) |*option| option.deinit(allocator);
         self.mpv_options.deinit(allocator);
         self.audio.deinit(allocator);
+        self.subtitles.deinit(allocator);
         self.* = .{};
     }
 };
@@ -85,7 +87,8 @@ pub fn validatePreferences(prefs: *const Preferences) ParseError!void {
     for (prefs.mpv_options.items) |option| {
         if (prefs.playback.definesOption(option.name) or
             prefs.video.definesOption(option.name) or
-            prefs.audio.definesOption(option.name))
+            prefs.audio.definesOption(option.name) or
+            prefs.subtitles.definesOption(option.name))
         {
             return error.ConflictingOption;
         }
@@ -126,12 +129,22 @@ const FileAudio = struct {
     volume_max: ?f64 = null,
 };
 
+const FileSubtitles = struct {
+    auto_load: ?[]const u8 = null,
+    languages: ?[]const u8 = null,
+    embedded_fonts: ?bool = null,
+    font_size: ?f64 = null,
+    position: ?f64 = null,
+    delay: ?f64 = null,
+};
+
 const FileDocument = struct {
     version: u32,
     mpv_options: []const FileOption = &.{},
     playback: ?FilePlayback = null,
     video: ?FileVideo = null,
     audio: ?FileAudio = null,
+    subtitles: ?FileSubtitles = null,
 };
 
 fn setVideoNumber(allocator: std.mem.Allocator, video: *settings.Video, id: settings.SettingId, value: f64) ParseError!void {
@@ -143,6 +156,13 @@ fn setVideoNumber(allocator: std.mem.Allocator, video: *settings.Video, id: sett
 
 fn setAudioNumber(allocator: std.mem.Allocator, audio: *settings.Audio, id: settings.SettingId, value: f64) ParseError!void {
     audio.setValue(allocator, id, .{ .number = value }) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.InvalidValue => error.InvalidSettingValue,
+    };
+}
+
+fn setSubtitleNumber(allocator: std.mem.Allocator, subtitles: *settings.Subtitles, id: settings.SettingId, value: f64) ParseError!void {
+    subtitles.setValue(allocator, id, .{ .number = value }) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.InvalidValue => error.InvalidSettingValue,
     };
@@ -161,7 +181,7 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
     defer parsed.deinit();
 
     if (parsed.value.version != 1 and parsed.value.version != schema_version) return error.UnsupportedVersion;
-    if (parsed.value.version == 1 and (parsed.value.playback != null or parsed.value.video != null or parsed.value.audio != null)) return error.InvalidJson;
+    if (parsed.value.version == 1 and (parsed.value.playback != null or parsed.value.video != null or parsed.value.audio != null or parsed.value.subtitles != null)) return error.InvalidJson;
     const options = parsed.value.mpv_options;
     if (options.len > max_options) return error.TooManyOptions;
 
@@ -222,6 +242,20 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
             }
             if (file_audio.volume_max) |value| try setAudioNumber(allocator, &result.audio, .audio_volume_max, value);
         }
+        if (parsed.value.subtitles) |file_subtitles| {
+            if (file_subtitles.auto_load) |text| {
+                result.subtitles.auto_load = settings.parseSubAuto(text) orelse return error.InvalidSettingValue;
+            }
+            if (file_subtitles.languages) |text| {
+                const trimmed = std.mem.trim(u8, text, " \t\r\n");
+                if (trimmed.len > 0 and !settings.validLanguageList(trimmed)) return error.InvalidSettingValue;
+                result.subtitles.languages = try allocator.dupeSentinel(u8, trimmed, 0);
+            }
+            result.subtitles.embedded_fonts = file_subtitles.embedded_fonts;
+            if (file_subtitles.font_size) |value| try setSubtitleNumber(allocator, &result.subtitles, .subtitles_font_size, value);
+            if (file_subtitles.position) |value| try setSubtitleNumber(allocator, &result.subtitles, .subtitles_position, value);
+            if (file_subtitles.delay) |value| try setSubtitleNumber(allocator, &result.subtitles, .subtitles_delay, value);
+        }
     }
     try validatePreferences(&result);
     return result;
@@ -260,12 +294,21 @@ pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseE
         .channels = if (prefs.audio.channels) |value| value.text() else null,
         .volume_max = prefs.audio.volume_max,
     };
+    const out_subtitles: ?FileSubtitles = if (prefs.subtitles.isEmpty()) null else .{
+        .auto_load = if (prefs.subtitles.auto_load) |value| value.text() else null,
+        .languages = prefs.subtitles.languages,
+        .embedded_fonts = prefs.subtitles.embedded_fonts,
+        .font_size = prefs.subtitles.font_size,
+        .position = prefs.subtitles.position,
+        .delay = prefs.subtitles.delay,
+    };
     return std.json.Stringify.valueAlloc(allocator, FileDocument{
         .version = prefs.version,
         .mpv_options = out_options,
         .playback = out_playback,
         .video = out_video,
         .audio = out_audio,
+        .subtitles = out_subtitles,
     }, .{ .whitespace = .indent_2, .emit_null_optional_fields = false }) catch return error.OutOfMemory;
 }
 
@@ -520,6 +563,47 @@ test "preferences round-trip typed audio overrides and reject invalid values" {
     try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"audio\":{\"volume_max\":99}}"));
     try std.testing.expectError(error.ConflictingOption, parse(allocator, "{\"version\":2,\"audio\":{\"languages\":\"eng\"},\"mpv_options\":[{\"name\":\"alang\",\"value\":\"jpn\"}]}"));
     try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"audio\":{\"languages\":\"eng\"}}"));
+}
+
+test "preferences round-trip typed subtitle overrides and reject invalid values" {
+    const allocator = std.testing.allocator;
+
+    var prefs: Preferences = .{};
+    defer prefs.deinit(allocator);
+    try prefs.subtitles.setValue(allocator, .subtitles_auto_load, .{ .choice = "fuzzy" });
+    try prefs.subtitles.setValue(allocator, .subtitles_languages, .{ .text = "eng,spa" });
+    try prefs.subtitles.setValue(allocator, .subtitles_embedded_fonts, .{ .flag = false });
+    try prefs.subtitles.setValue(allocator, .subtitles_font_size, .{ .number = 42 });
+    try prefs.subtitles.setValue(allocator, .subtitles_position, .{ .number = 50 });
+    try prefs.subtitles.setValue(allocator, .subtitles_delay, .{ .number = -0.5 });
+
+    const bytes = try serialize(allocator, &prefs);
+    defer allocator.free(bytes);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"subtitles\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"languages\": \"eng,spa\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "null") == null);
+
+    var parsed = try parse(allocator, bytes);
+    defer parsed.deinit(allocator);
+    try std.testing.expectEqual(settings.SubAuto.fuzzy, parsed.subtitles.auto_load.?);
+    try std.testing.expectEqualStrings("eng,spa", parsed.subtitles.languages.?);
+    try std.testing.expectEqual(@as(?bool, false), parsed.subtitles.embedded_fonts);
+    try std.testing.expectEqual(@as(?f64, 42), parsed.subtitles.font_size);
+    try std.testing.expectEqual(@as(?f64, 50), parsed.subtitles.position);
+    try std.testing.expectEqual(@as(?f64, -0.5), parsed.subtitles.delay);
+
+    var empty_languages = try parse(allocator, "{\"version\":2,\"subtitles\":{\"languages\":\"\"}}");
+    defer empty_languages.deinit(allocator);
+    try std.testing.expectEqualStrings("", empty_languages.subtitles.languages.?);
+
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"subtitles\":{\"auto_load\":\"sometimes\"}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"subtitles\":{\"languages\":\"eng\\nspa\"}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"subtitles\":{\"font_size\":0}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"subtitles\":{\"font_size\":9001}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"subtitles\":{\"position\":151}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"subtitles\":{\"delay\":3601}}"));
+    try std.testing.expectError(error.ConflictingOption, parse(allocator, "{\"version\":2,\"subtitles\":{\"auto_load\":\"all\"},\"mpv_options\":[{\"name\":\"sub-auto\",\"value\":\"no\"}]}"));
+    try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"subtitles\":{\"auto_load\":\"no\"}}"));
 }
 
 test "preferences storage persists, recovers last-good, and falls back to defaults" {
