@@ -46,6 +46,7 @@ pub const ControlBar = struct {
     last_volume_icon_mute: ?bool = null,
     last_volume_icon_percent: ?u8 = null,
     last_fullscreen: ?bool = null,
+    shutting_down: bool = false,
 
     pub fn init(self: *ControlBar, handlers: Handlers) *gtk.Widget {
         self.* = .{ .handlers = handlers };
@@ -231,6 +232,10 @@ pub const ControlBar = struct {
         }
     }
 
+    pub fn shutdown(self: *ControlBar) void {
+        self.shutting_down = true;
+    }
+
     pub fn minimumSize(self: *ControlBar) window_sizing.Size {
         const root = self.root orelse return .{ .width = 1, .height = 1 };
         var min_width: c_int = 0;
@@ -346,6 +351,7 @@ pub const ControlBar = struct {
     }
 
     fn onSeekPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, _: f64, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down) return;
         const fraction = self.seekFraction(x) orelse return;
         self.seek_hover_fraction = fraction;
         if (!self.handlers.seek_pressed(self.handlers.context, fraction)) {
@@ -356,6 +362,7 @@ pub const ControlBar = struct {
     }
 
     fn onSeekMotion(_: *gtk.EventControllerMotion, x: f64, _: f64, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down) return;
         const fraction = self.seekFraction(x) orelse return;
         if (self.seek_view.dragging) {
             self.seek_hover_fraction = fraction;
@@ -370,44 +377,50 @@ pub const ControlBar = struct {
     }
 
     fn onSeekLeave(_: *gtk.EventControllerMotion, self: *ControlBar) callconv(.c) void {
-        if (self.seek_view.dragging) return;
+        if (self.shutting_down or self.seek_view.dragging) return;
         if (self.seek_hover_fraction == null) return;
         self.seek_hover_fraction = null;
         self.updateSeekTarget();
     }
 
     fn onSeekReleased(_: *gtk.GestureClick, _: c_int, _: f64, _: f64, self: *ControlBar) callconv(.c) void {
-        if (!self.seek_view.dragging) return;
+        if (self.shutting_down or !self.seek_view.dragging) return;
         self.seek_hover_fraction = null;
         self.handlers.seek_released(self.handlers.context);
     }
 
     fn onPreviousClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down) return;
         self.handlers.previous(self.handlers.context);
     }
 
     fn onPlayPauseClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down) return;
         self.handlers.play_pause(self.handlers.context);
     }
 
     fn onNextClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down) return;
         self.handlers.next(self.handlers.context);
     }
 
     fn onStopClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down) return;
         self.handlers.stop(self.handlers.context);
     }
 
     fn onMuteClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down) return;
         self.handlers.mute(self.handlers.context);
     }
 
     fn onFullscreenClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down) return;
         self.handlers.fullscreen(self.handlers.context);
     }
 
     fn onVolumeChanged(range: *gtk.Range, self: *ControlBar) callconv(.c) void {
-        if (self.updating_volume) return;
+        if (self.updating_volume or self.shutting_down) return;
         const value = @max(0, @min(100, range.getValue()));
         self.handlers.volume_changed(self.handlers.context, value);
     }

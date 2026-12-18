@@ -145,6 +145,7 @@ pub const App = struct {
             self.seek_tick_source = 0;
         }
         if (self.ui_initialized) {
+            self.control_bar.shutdown();
             self.input.shutdown();
             self.surface.beginShutdown();
         }
@@ -161,14 +162,14 @@ pub const App = struct {
     }
 
     fn preferDark(settings: *gtk.Settings) bool {
-        var value = gobject.ext.Value.new(c_int);
+        var value = gobject.ext.Value.new(bool);
         defer value.unset();
         gobject.Object.getProperty(
             settings.as(gobject.Object),
             gtk.Settings.properties.gtk_application_prefer_dark_theme.name,
             &value,
         );
-        return gobject.ext.Value.get(&value, c_int) != 0;
+        return gobject.ext.Value.get(&value, bool);
     }
 
     fn syncAppearance(self: *App) void {
@@ -558,6 +559,8 @@ pub const App = struct {
         if (id == mpv.MPV_EVENT_START_FILE or id == mpv.MPV_EVENT_END_FILE or id == mpv.MPV_EVENT_IDLE) {
             self.seek_latched = false;
             self.seek_restarted = false;
+            self.applied_video_width = null;
+            self.applied_video_height = null;
         }
         if (self.ui_initialized) {
             if (id == mpv.MPV_EVENT_START_FILE) {
@@ -669,11 +672,23 @@ pub const App = struct {
     }
 
     fn applyVideoSizing(self: *App) void {
-        const window = self.window orelse return;
-        const video_width = self.cache.video_display_width orelse return;
-        const video_height = self.cache.video_display_height orelse return;
+        const video_width = self.cache.video_display_width orelse {
+            self.applied_video_width = null;
+            self.applied_video_height = null;
+            return;
+        };
+        const video_height = self.cache.video_display_height orelse {
+            self.applied_video_width = null;
+            self.applied_video_height = null;
+            return;
+        };
+        const base = window_sizing.initialSize(video_width, video_height) orelse {
+            self.applied_video_width = null;
+            self.applied_video_height = null;
+            return;
+        };
         if (self.applied_video_width == video_width and self.applied_video_height == video_height) return;
-        const base = window_sizing.initialSize(video_width, video_height) orelse return;
+        const window = self.window orelse return;
         const minimum = if (self.min_window_size.width > 0 and self.min_window_size.height > 0)
             self.min_window_size
         else

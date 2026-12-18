@@ -5,6 +5,31 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 3 code review fixes, December 18, 2026
+
+- `src/app.zig`: `applyVideoSizing` now clears `applied_video_width`/
+  `applied_video_height` when cached video dimensions are unavailable or
+  invalid, and the start/end/idle event path resets them so a following file
+  with the same resolution still receives initial sizing after a window resize.
+- `src/main.zig`: initialize i18n before early `--config-dir` parsing and route
+  the `--config-dir` error messages through `i18n.tr`; early failures still log
+  an error and exit 2.
+- `src/app.zig`: read `gtk-application-prefer-dark-theme` through a boolean
+  `GValue` instead of relying on an implicit boolean-to-int conversion.
+- `src/ui/control_bar.zig`: added a `shutting_down` guard and `shutdown()`
+  method, called from App teardown; control-bar event callbacks now stop
+  touching widgets/handlers after shutdown.
+- Maintainer confirmed live that the light/dark appearance fallback works
+  appropriately. Runtime overlay/cursor/probe 11 checks remain as previously
+  recorded.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **47/47**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `onda --config-dir=` exits 2 with the localized error message.
+
 ## Test-only `--config-dir` override, December 18, 2026
 
 - Added `--config-dir=DIR` parsing in `src/bootstrap/cli.zig` and applied in

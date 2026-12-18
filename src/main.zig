@@ -9,39 +9,35 @@ const app = @import("app.zig");
 const cli = @import("bootstrap/cli.zig");
 const i18n = @import("bootstrap/i18n.zig");
 
+fn failConfigDir(key: [:0]const u8) noreturn {
+    std.log.err("{s}", .{i18n.tr(key)});
+    std.process.exit(2);
+}
+
 fn applyConfigDir(init: std.process.Init, args: anytype) void {
     const option = cli.configDirOption(args);
     const raw = switch (option) {
         .none => return,
-        .invalid => {
-            std.log.err("onda: --config-dir requires a non-empty directory", .{});
-            std.process.exit(2);
-        },
+        .invalid => failConfigDir("onda: --config-dir requires a non-empty directory"),
         .path => |path| path,
     };
     const allocator = init.arena.allocator();
-    const cwd = std.process.currentPathAlloc(init.io, allocator) catch {
-        std.log.err("onda: unable to determine working directory for --config-dir", .{});
-        std.process.exit(2);
-    };
-    const dir = cli.resolveConfigDir(allocator, raw, cwd) catch {
-        std.log.err("onda: unable to resolve --config-dir", .{});
-        std.process.exit(2);
-    };
-    if (glib.setenv("XDG_CONFIG_HOME", dir.ptr, 1) == 0) {
-        std.log.err("onda: unable to set XDG_CONFIG_HOME for --config-dir", .{});
-        std.process.exit(2);
-    }
+    const cwd = std.process.currentPathAlloc(init.io, allocator) catch
+        failConfigDir("onda: unable to determine working directory for --config-dir");
+    const dir = cli.resolveConfigDir(allocator, raw, cwd) catch
+        failConfigDir("onda: unable to resolve --config-dir");
+    if (glib.setenv("XDG_CONFIG_HOME", dir.ptr, 1) == 0)
+        failConfigDir("onda: unable to set XDG_CONFIG_HOME for --config-dir");
 }
 
 pub fn main(init: std.process.Init) void {
     const args = init.minimal.args.toSlice(init.arena.allocator()) catch return;
+    i18n.init(std.heap.c_allocator);
+    defer i18n.deinit();
     applyConfigDir(init, args);
 
     gtk.init();
     pearl.init();
-    i18n.init(std.heap.c_allocator);
-    defer i18n.deinit();
     const display = gdk.Display.getDefault() orelse return;
     gtk.IconTheme.getForDisplay(display).addResourcePath("/org/libpearl/icons");
 
