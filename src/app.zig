@@ -17,6 +17,7 @@ const cursor_autohide = @import("controller/cursor_autohide.zig");
 const overlay_visibility = @import("controller/overlay_visibility.zig");
 const state = @import("controller/state.zig");
 const seekbar = @import("controller/seekbar.zig");
+const tracks = @import("controller/tracks.zig");
 const window_bridge = @import("controller/window_bridge.zig");
 const window_sizing = @import("controller/window_sizing.zig");
 const events = @import("player/events.zig");
@@ -299,6 +300,7 @@ pub const App = struct {
         self.playlist_panel.setEntries(&self.cache.playlist);
         self.playlist_panel.setVisible(self.playlist_visible);
         self.control_bar.setPlaylistOpen(self.playlist_visible);
+        self.control_bar.updateTracks(&self.cache.tracks);
         self.seek_tick_source = glib.timeoutAdd(@intCast(seekbar.tick_poll_ms), onSeekTick, @ptrCast(self));
         window.present();
         window.setFocus(area.as(gtk.Widget));
@@ -323,7 +325,7 @@ pub const App = struct {
         if (!self.seek_latched and self.seekbar.tick(now_ms)) {
             self.control_bar.updateSeekView(self.seekbar.view());
         }
-        if (self.visibility.tick(now_ms, self.seekbar.dragging)) self.applyControlsVisibility();
+        if (self.visibility.tick(now_ms, self.seekbar.dragging or self.control_bar.menuOpen())) self.applyControlsVisibility();
         self.syncCursor(now_ms);
         return @intFromBool(glib.SOURCE_CONTINUE);
     }
@@ -397,7 +399,7 @@ pub const App = struct {
         if (self.shutting_down or self.window == null or !self.ui_initialized) return;
         const context: cursor_autohide.Context = .{
             .fullscreen = self.cache.fullscreen,
-            .hold_visible = self.visibility.pointer_over_controls or self.seekbar.dragging,
+            .hold_visible = self.visibility.pointer_over_controls or self.seekbar.dragging or self.control_bar.menuOpen(),
         };
         if (self.cursor.sync(now_ms, context)) self.applyCursorVisibility();
     }
@@ -420,6 +422,7 @@ pub const App = struct {
             root.setCanTarget(1);
             root.setCanFocus(1);
         } else {
+            self.control_bar.closeMenus();
             root.addCssClass("onda-controls-hidden");
             root.setCanTarget(0);
             root.setCanFocus(0);
@@ -450,6 +453,7 @@ pub const App = struct {
             .mute = onMuteAction,
             .fullscreen = onFullscreenAction,
             .playlist_toggle = onPlaylistToggleAction,
+            .track_selected = onTrackSelectedAction,
             .volume_changed = onVolumeChangedAction,
             .seek_pressed = onSeekPressedAction,
             .seek_dragged = onSeekDraggedAction,
@@ -549,6 +553,28 @@ pub const App = struct {
     fn syncPlaylistCount(self: *App) void {
         if (!self.ui_initialized) return;
         self.playlist_panel.setCount(self.cache.playlist.count);
+    }
+
+    fn syncTracks(self: *App) void {
+        if (!self.ui_initialized) return;
+        self.control_bar.updateTracks(&self.cache.tracks);
+    }
+
+    fn onTrackSelectedAction(context: *anyopaque, kind: tracks.Kind, id: ?i64) void {
+        const self = actionApp(context) orelse return;
+        const property: [:0]const u8 = switch (kind) {
+            .audio => "aid",
+            .sub => "sid",
+        };
+        if (id) |track_id| {
+            var buffer: [24]u8 = undefined;
+            const value = formatZ(&buffer, "{d}", .{track_id}) orelse return;
+            self.runCommand(&.{ "set", property, value });
+        } else {
+            const off: [:0]const u8 = "no";
+            self.runCommand(&.{ "set", property, off });
+        }
+        self.showControlsActivity();
     }
 
     fn onVolumeChangedAction(context: *anyopaque, value: f64) void {
@@ -707,6 +733,8 @@ pub const App = struct {
                 self.syncPlaylistPos();
             } else if (std.mem.eql(u8, prop.name, "playlist-count")) {
                 self.syncPlaylistCount();
+            } else if (std.mem.eql(u8, prop.name, "track-list")) {
+                self.syncTracks();
             }
             return;
         }

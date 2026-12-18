@@ -5,6 +5,43 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 4 batch 2: Audio and subtitle track menus, December 18, 2026
+
+- Added `src/controller/tracks.zig`: owns audio and subtitle track mirrors parsed
+  from mpv's `track-list` NODE (`id`, `title`, `lang`, `codec`, `selected`,
+  `external`, `forced`, `default`), ignoring video tracks per the Phase 4
+  audio+subtitle scope. Labels prefer title, then language, then codec, with
+  `selectedId(kind)` and ownership/clear paths covered by unit tests.
+- Extended `State` (`src/controller/state.zig`) with the `track-list` (NODE)
+  observer, startup seeding, and NONE/invalid clearing; tests build a mixed
+  video/audio/subtitle node tree and verify parsing and selected-track lookup.
+- Added `src/ui/track_menu.zig`: reusable popover menu for a track kind with an
+  icon button, Pearl `menuItem` rows, selected check glyph, localized
+  `No audio` / `No subtitles` / `Track {id}` fallbacks, and click dispatch by
+  track ID. Popovers attach to their button, appear above the control bar
+  without an unstyled arrow, autohide, and are closed on shutdown/control hide.
+- Wired audio and subtitle buttons into `ControlBar` (`src/ui/control_bar.zig`,
+  `pearl-audio-headphones-symbolic` / `media-view-subtitles-symbolic`,
+  `Audio track` / `Subtitles` tooltips); buttons are insensitive when the
+  current file has no tracks of that kind, and menus refresh on every
+  `track-list` update. App (`src/app.zig`) issues standard
+  `set aid <id>` / `set sid <id>` commands, including `aid no` / `sid no` for
+  the off choice, reports rejected commands through the existing failure path,
+  and holds the control bar/cursor visible while a menu is open.
+- Added check-icon color styling in `src/ui/overlay_style.zig`. All new strings
+  go through `i18n.tr`/`i18n.format`. No live GUI interaction was performed;
+  popover styling/position, track switching with a multi-track file, and
+  light/dark readability remain for live verification.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **55/55**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- Full `overlay_style.zig` stylesheet parsed with headless GTK `CssProvider`:
+  zero errors.
+- `git diff --check`: clean.
+
 ## Phase 4 playlist panel slide animation, December 18, 2026
 
 - `src/ui/playlist_panel.zig`: the panel stays mapped like the control bar and

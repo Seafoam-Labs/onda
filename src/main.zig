@@ -66,6 +66,7 @@ test {
     _ = @import("controller/playlist.zig");
     _ = @import("controller/seekbar.zig");
     _ = @import("controller/state.zig");
+    _ = @import("controller/tracks.zig");
     _ = @import("controller/window_bridge.zig");
     _ = @import("controller/window_sizing.zig");
     _ = @import("player/events.zig");
@@ -76,4 +77,5 @@ test {
     _ = @import("ui/overlay_style.zig");
     _ = @import("ui/playlist_panel.zig");
     _ = @import("ui/surface.zig");
+    _ = @import("ui/track_menu.zig");
 }

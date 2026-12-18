@@ -6,7 +6,9 @@ const gobject = @import("gobject2");
 const pearl = @import("pearl");
 const i18n = @import("../bootstrap/i18n.zig");
 const seekbar = @import("../controller/seekbar.zig");
+const tracks = @import("../controller/tracks.zig");
 const window_sizing = @import("../controller/window_sizing.zig");
+const track_menu = @import("track_menu.zig");
 
 pub const Handlers = struct {
     context: *anyopaque,
@@ -17,6 +19,7 @@ pub const Handlers = struct {
     mute: *const fn (context: *anyopaque) void,
     fullscreen: *const fn (context: *anyopaque) void,
     playlist_toggle: *const fn (context: *anyopaque) void,
+    track_selected: *const fn (context: *anyopaque, kind: tracks.Kind, id: ?i64) void,
     volume_changed: *const fn (context: *anyopaque, value: f64) void,
     seek_pressed: *const fn (context: *anyopaque, fraction: f64) bool,
     seek_dragged: *const fn (context: *anyopaque, fraction: f64) void,
@@ -39,6 +42,8 @@ pub const ControlBar = struct {
     fullscreen_icon: ?*gtk.Image = null,
     playlist_button: ?*gtk.ToggleButton = null,
     updating_playlist: bool = false,
+    audio_menu: track_menu.TrackMenu = .{},
+    subtitle_menu: track_menu.TrackMenu = .{},
     seek_view: seekbar.View = .{},
     seek_hover_fraction: ?f64 = null,
     seek_display_time: ?f64 = null,
@@ -165,6 +170,15 @@ pub const ControlBar = struct {
         volume_row.append(volume_widget);
         controls.append(volume_row_widget);
 
+        const track_menu_handlers = track_menu.Handlers{
+            .context = @ptrCast(self),
+            .select = onTrackSelected,
+        };
+        const audio_button = self.audio_menu.init(.audio, "pearl-audio-headphones-symbolic", i18n.tr("Audio track").ptr, track_menu_handlers);
+        controls.append(audio_button.as(gtk.Widget));
+        const subtitle_button = self.subtitle_menu.init(.sub, "media-view-subtitles-symbolic", i18n.tr("Subtitles").ptr, track_menu_handlers);
+        controls.append(subtitle_button.as(gtk.Widget));
+
         const playlist = gtk.ToggleButton.new();
         const playlist_button = playlist.as(gtk.Button);
         playlist_button.setChild(pearl.widgets.icon("view-list-symbolic").as(gtk.Widget));
@@ -259,7 +273,23 @@ pub const ControlBar = struct {
         pearl.widgets.name(button.as(gtk.Widget), tooltip.ptr);
     }
 
+    pub fn updateTracks(self: *ControlBar, list: *const tracks.TrackList) void {
+        self.audio_menu.update(list.slice(.audio));
+        self.subtitle_menu.update(list.slice(.sub));
+    }
+
+    pub fn menuOpen(self: *const ControlBar) bool {
+        return self.audio_menu.isOpen() or self.subtitle_menu.isOpen();
+    }
+
+    pub fn closeMenus(self: *ControlBar) void {
+        self.audio_menu.close();
+        self.subtitle_menu.close();
+    }
+
     pub fn shutdown(self: *ControlBar) void {
+        self.audio_menu.shutdown();
+        self.subtitle_menu.shutdown();
         self.shutting_down = true;
     }
 
@@ -449,6 +479,12 @@ pub const ControlBar = struct {
     fn onPlaylistToggled(_: *gtk.ToggleButton, self: *ControlBar) callconv(.c) void {
         if (self.shutting_down or self.updating_playlist) return;
         self.handlers.playlist_toggle(self.handlers.context);
+    }
+
+    fn onTrackSelected(context: *anyopaque, kind: tracks.Kind, id: ?i64) void {
+        const self: *ControlBar = @ptrCast(@alignCast(context));
+        if (self.shutting_down) return;
+        self.handlers.track_selected(self.handlers.context, kind, id);
     }
 
     fn onVolumeChanged(range: *gtk.Range, self: *ControlBar) callconv(.c) void {

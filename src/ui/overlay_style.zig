@@ -58,6 +58,9 @@ const stylesheet =
     \\  min-width: 24px;
     \\  font-variant-numeric: tabular-nums;
     \\}
+    \\.onda-track-menu .pearl-menu-item image {
+    \\  color: var(--pearl-primary);
+    \\}
 ;
 
 pub const OverlayStyle = struct {
