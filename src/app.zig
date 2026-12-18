@@ -30,7 +30,7 @@ const control_bar = @import("ui/control_bar.zig");
 const input = @import("ui/input.zig");
 const overlay_style = @import("ui/overlay_style.zig");
 const playlist_panel = @import("ui/playlist_panel.zig");
-const preferences_panel = @import("ui/preferences_panel.zig");
+const settings_screen = @import("ui/settings_screen.zig");
 const status_overlay = @import("ui/status_overlay.zig");
 const surface = @import("ui/surface.zig");
 const toast = @import("ui/toast.zig");
@@ -57,7 +57,6 @@ pub const App = struct {
     playlist_visible: bool = false,
     controls_hovered: bool = false,
     panel_hovered: bool = false,
-    preferences_hovered: bool = false,
     top_bar_hovered: bool = false,
     suppressed_press_fullscreen: bool = false,
     visibility: overlay_visibility.Visibility = .{},
@@ -74,8 +73,10 @@ pub const App = struct {
     preferences_reset: bool = false,
     option_issues: std.ArrayList(player.OptionIssue) = .empty,
     option_issues_reported: bool = false,
-    preferences_panel: preferences_panel.PreferencesPanel = .{},
-    preferences_visible: bool = false,
+    settings_screen: settings_screen.SettingsScreen = .{},
+    settings_visible: bool = false,
+    settings_resume_playback: bool = false,
+    suppress_pause_feedback_events: u8 = 0,
     context_failed: bool = false,
     awaiting_playback_restart: bool = false,
     seekbar: seekbar.Seekbar = .{},
@@ -206,7 +207,7 @@ pub const App = struct {
             self.gtk_settings = null;
         }
         if (self.ui_initialized) self.input.deinit();
-        self.preferences_panel.shutdown();
+        self.settings_screen.shutdown();
         if (self.window) |window| window.destroy();
         self.window = null;
         self.cache.deinit(self.allocator);
@@ -234,7 +235,7 @@ pub const App = struct {
             self.file_chooser = null;
         }
         if (self.ui_initialized) {
-            self.preferences_panel.shutdown();
+            self.settings_screen.shutdown();
             self.top_bar.shutdown();
             self.control_bar.shutdown();
             self.playlist_panel.shutdown();
@@ -410,11 +411,10 @@ pub const App = struct {
         panel_widget.addController(panel_motion.as(gtk.EventController));
         overlay.addOverlay(panel_widget);
         overlay.setMeasureOverlay(panel_widget, 0);
-        self.preferences_panel.init(self.allocator, self.preferencesPanelHandlers(), self.preferences.mpv_options.items);
-        if (self.preferences_panel.root) |preferences_widget| {
-            self.attachPreferencesHover(preferences_widget);
-            overlay.addOverlay(preferences_widget);
-            overlay.setMeasureOverlay(preferences_widget, 0);
+        self.settings_screen.init(self.allocator, self.settingsScreenHandlers(), self.preferences.mpv_options.items);
+        if (self.settings_screen.root) |settings_widget| {
+            overlay.addOverlay(settings_widget);
+            overlay.setMeasureOverlay(settings_widget, 0);
         }
         if (self.top_bar.overlay) |topbar_overlay| {
             const topbar_widget = topbar_overlay.as(gtk.Widget);
@@ -456,6 +456,7 @@ pub const App = struct {
         self.playlist_panel.setEntries(&self.cache.playlist);
         self.playlist_panel.setVisible(self.playlist_visible);
         self.top_bar.setPlaylistOpen(self.playlist_visible);
+        self.top_bar.setPreferencesOpen(self.settings_visible);
         self.control_bar.updateTracks(&self.cache.tracks);
         self.feedback.resetBaseline(self.feedbackSnapshot());
         self.seek_tick_source = glib.timeoutAdd(@intCast(seekbar.tick_poll_ms), onSeekTick, @ptrCast(self));
@@ -544,7 +545,6 @@ pub const App = struct {
     fn setPointerSuppressed(self: *App, suppressed: bool) void {
         self.control_bar.setPointerSuppressed(suppressed);
         self.playlist_panel.setPointerSuppressed(suppressed);
-        self.preferences_panel.setPointerSuppressed(suppressed);
     }
 
     fn onOverlayPointerPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *App) callconv(.c) void {
@@ -608,27 +608,6 @@ pub const App = struct {
         self.refreshPointerOverControls();
     }
 
-    fn attachPreferencesHover(self: *App, widget: *gtk.Widget) void {
-        const motion = gtk.EventControllerMotion.new();
-        motion.as(gtk.EventController).setPropagationPhase(.capture);
-        _ = gtk.EventControllerMotion.signals.enter.connect(motion, *App, onPreferencesEnter, self, .{});
-        _ = gtk.EventControllerMotion.signals.motion.connect(motion, *App, onPreferencesMotion, self, .{});
-        _ = gtk.EventControllerMotion.signals.leave.connect(motion, *App, onPreferencesLeave, self, .{});
-        widget.addController(motion.as(gtk.EventController));
-    }
-
-    fn onPreferencesEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
-        self.setPreferencesHovered(true);
-    }
-
-    fn onPreferencesMotion(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
-        self.setPreferencesHovered(true);
-    }
-
-    fn onPreferencesLeave(_: *gtk.EventControllerMotion, self: *App) callconv(.c) void {
-        self.setPreferencesHovered(false);
-    }
-
     fn setControlsHovered(self: *App, over: bool) void {
         self.controls_hovered = over;
         self.refreshPointerOverControls();
@@ -639,16 +618,11 @@ pub const App = struct {
         self.refreshPointerOverControls();
     }
 
-    fn setPreferencesHovered(self: *App, over: bool) void {
-        self.preferences_hovered = over;
-        self.refreshPointerOverControls();
-    }
-
     fn refreshPointerOverControls(self: *App) void {
         if (self.shutting_down) return;
         const now_ms = monotonicMs();
         self.cursor.pointerActivity(now_ms);
-        const over = self.controls_hovered or self.panel_hovered or self.preferences_hovered or self.top_bar_hovered;
+        const over = self.controls_hovered or self.panel_hovered or self.top_bar_hovered;
         if (self.visibility.setPointerOverControls(over, now_ms)) self.applyControlsVisibility();
         self.syncCursor(now_ms);
     }
@@ -669,7 +643,7 @@ pub const App = struct {
         if (self.shutting_down or self.window == null or !self.ui_initialized) return;
         const context: cursor_autohide.Context = .{
             .fullscreen = self.cache.fullscreen,
-            .hold_visible = self.visibility.pointer_over_controls or self.seekbar.dragging or self.control_bar.menuOpen(),
+            .hold_visible = self.visibility.pointer_over_controls or self.seekbar.dragging or self.control_bar.menuOpen() or self.settings_visible,
         };
         if (self.cursor.sync(now_ms, context)) self.applyCursorVisibility();
     }
@@ -686,7 +660,7 @@ pub const App = struct {
 
     fn applyControlsVisibility(self: *App) void {
         const root = self.control_bar.root orelse return;
-        const visible = self.visibility.visible;
+        const visible = self.visibility.visible and !self.settings_visible;
         self.top_bar.setControlsVisible(visible);
         if (visible) {
             root.removeCssClass("onda-controls-hidden");
@@ -697,8 +671,10 @@ pub const App = struct {
             root.addCssClass("onda-controls-hidden");
             root.setCanTarget(0);
             root.setCanFocus(0);
-            const area = self.surface.area.as(gtk.Widget);
-            if (area.hasFocus() == 0) _ = area.grabFocus();
+            if (!self.settings_visible) {
+                const area = self.surface.area.as(gtk.Widget);
+                if (area.hasFocus() == 0) _ = area.grabFocus();
+            }
         }
     }
 
@@ -773,7 +749,7 @@ pub const App = struct {
         switch (action) {
             .quit => self.runCommand(&.{"quit"}),
             .open => self.openFileChooser(),
-            .preferences => self.setPreferencesVisible(true),
+            .preferences => self.setSettingsVisible(true),
         }
     }
 
@@ -782,47 +758,75 @@ pub const App = struct {
             .context = @ptrCast(self),
             .open_file = onOpenFileAction,
             .playlist_toggle = onPlaylistToggleAction,
-            .preferences_toggle = onPreferencesToggle,
+            .preferences_toggle = onSettingsToggle,
         };
     }
 
-    fn preferencesPanelHandlers(self: *App) preferences_panel.Handlers {
+    fn settingsScreenHandlers(self: *App) settings_screen.Handlers {
         return .{
             .context = @ptrCast(self),
-            .close = onPreferencesClose,
-            .save = onPreferencesSave,
+            .close = onSettingsClose,
+            .save = onSettingsSave,
         };
     }
 
-    fn onPreferencesToggle(context: *anyopaque) void {
+    fn onSettingsToggle(context: *anyopaque) void {
         const self = actionApp(context) orelse return;
-        self.setPreferencesVisible(!self.preferences_visible);
+        self.setSettingsVisible(!self.settings_visible);
     }
 
-    fn onPreferencesClose(context: *anyopaque) void {
+    fn onSettingsClose(context: *anyopaque) void {
         const self = actionApp(context) orelse return;
-        self.setPreferencesVisible(false);
+        self.setSettingsVisible(false);
     }
 
-    fn setPreferencesVisible(self: *App, visible: bool) void {
+    fn setSettingsVisible(self: *App, visible: bool) void {
         if (self.shutting_down or !self.ui_initialized) return;
-        if (self.preferences_visible == visible) return;
-        self.preferences_visible = visible;
-        self.preferences_panel.setVisible(visible);
-        if (visible) self.showControlsActivity();
+        if (self.settings_visible == visible) return;
+        self.settings_visible = visible;
+        self.settings_screen.setVisible(visible);
+        self.top_bar.setPreferencesOpen(visible);
+        self.top_bar.setPinnedVisible(visible);
+        if (visible) {
+            self.controls_hovered = false;
+            self.panel_hovered = false;
+            self.suppress_pause_feedback_events = 0;
+            self.settings_resume_playback = !self.cache.pause and !self.cache.idle_active;
+            if (self.settings_resume_playback) {
+                self.suppress_pause_feedback_events +|= 1;
+                self.runCommand(&.{ "set", "pause", "yes" });
+            }
+            self.playlist_panel.setVisible(false);
+            self.control_bar.closeMenus();
+            self.applyControlsVisibility();
+            self.settings_screen.focusInitial();
+            self.syncCursor(monotonicMs());
+        } else {
+            if (self.settings_resume_playback) {
+                self.settings_resume_playback = false;
+                if (self.cache.pause) self.suppress_pause_feedback_events +|= 1;
+                self.runCommand(&.{ "set", "pause", "no" });
+            }
+            self.playlist_panel.setVisible(self.playlist_visible);
+            self.showControlsActivity();
+            self.applyControlsVisibility();
+            self.refreshPointerOverControls();
+            const area = self.surface.area.as(gtk.Widget);
+            _ = area.grabFocus();
+        }
     }
 
-    fn onPreferencesSave(context: *anyopaque, panel: *preferences_panel.PreferencesPanel) void {
+    fn onSettingsSave(context: *anyopaque, screen: *settings_screen.SettingsScreen) void {
         const self = actionApp(context) orelse return;
         if (self.shutting_down) return;
         var next: preferences.Preferences = .{};
         defer next.deinit(self.allocator);
-        panel.collectOptions(self.allocator, &next.mpv_options) catch {
-            panel.showError(i18n.tr("Unable to read preferences."));
+        screen.collectOptions(self.allocator, &next.mpv_options) catch {
+            screen.showError(i18n.tr("Unable to read preferences."));
             return;
         };
         preferences.validateOptions(next.mpv_options.items) catch |err| {
-            panel.showError(preferencesErrorText(err));
+            screen.showError(preferencesErrorText(err));
             return;
         };
         var restart_needed = false;
@@ -834,7 +838,7 @@ pub const App = struct {
                     "Option '{option}' is reserved and cannot be overridden.",
                     &.{.{ .name = "option", .value = option.name }},
                 ) catch i18n.tr("Reserved option.");
-                panel.showError(text);
+                screen.showError(text);
                 return;
             }
             switch (self.player.applyRuntimeOption(option.name, option.value)) {
@@ -847,13 +851,13 @@ pub const App = struct {
                         "Option '{option}' was rejected: {error}",
                         &.{ .{ .name = "option", .value = option.name }, .{ .name = "error", .value = @errorName(err) } },
                     ) catch i18n.tr("The operation failed.");
-                    panel.showError(text);
+                    screen.showError(text);
                     return;
                 },
             }
         }
         const paths = self.preferences_paths orelse {
-            panel.showError(i18n.tr("Preferences storage is unavailable."));
+            screen.showError(i18n.tr("Preferences storage is unavailable."));
             return;
         };
         preferences.save(self.allocator, paths, &next) catch |err| {
@@ -864,13 +868,13 @@ pub const App = struct {
                 "Unable to save preferences: {error}",
                 &.{.{ .name = "error", .value = @errorName(err) }},
             ) catch i18n.tr("The operation failed.");
-            panel.showError(text);
+            screen.showError(text);
             return;
         };
         self.preferences.deinit(self.allocator);
         self.preferences = next;
         next = .{};
-        self.setPreferencesVisible(false);
+        self.setSettingsVisible(false);
         self.toast.show(
             if (restart_needed)
                 i18n.tr("Preferences saved; some options apply after restart")
@@ -899,7 +903,9 @@ pub const App = struct {
     }
 
     fn openFileChooser(self: *App) void {
-        if (self.shutting_down or !self.ui_initialized or self.file_chooser != null) return;
+        if (self.shutting_down or !self.ui_initialized) return;
+        if (self.settings_visible) self.setSettingsVisible(false);
+        if (self.file_chooser != null) return;
         const window = self.window orelse return;
         const dialog = gtk.FileChooserNative.new(
             i18n.tr("Open File").ptr,
@@ -1046,6 +1052,11 @@ pub const App = struct {
 
     fn onPlaylistToggleAction(context: *anyopaque) void {
         const self = actionApp(context) orelse return;
+        if (self.settings_visible) {
+            self.setSettingsVisible(false);
+            self.setPlaylistVisible(true);
+            return;
+        }
         self.setPlaylistVisible(!self.playlist_visible);
     }
 
@@ -1066,14 +1077,14 @@ pub const App = struct {
         if (self.shutting_down or !self.ui_initialized) return;
         if (self.playlist_visible != visible) {
             self.playlist_visible = visible;
-            self.playlist_panel.setVisible(visible);
+            self.playlist_panel.setVisible(visible and !self.settings_visible);
             if (!visible) {
                 self.panel_hovered = false;
                 self.refreshPointerOverControls();
             }
         }
         self.top_bar.setPlaylistOpen(visible);
-        if (visible) {
+        if (visible and !self.settings_visible) {
             self.showControlsActivity();
             self.syncCursor(monotonicMs());
         }
@@ -1259,7 +1270,20 @@ pub const App = struct {
             }
             if (self.ui_initialized) {
                 if (self.feedback.observeProperty(prop.name, self.feedbackSnapshot())) |feedback_event| {
-                    self.showFeedback(feedback_event);
+                    var show_feedback = true;
+                    switch (feedback_event) {
+                        .pause => {
+                            if (self.settings_visible) {
+                                show_feedback = false;
+                                if (self.suppress_pause_feedback_events > 0) self.suppress_pause_feedback_events -= 1;
+                            } else if (self.suppress_pause_feedback_events > 0) {
+                                self.suppress_pause_feedback_events -= 1;
+                                show_feedback = false;
+                            }
+                        },
+                        else => {},
+                    }
+                    if (show_feedback) self.showFeedback(feedback_event);
                 }
             }
         }
@@ -1353,7 +1377,7 @@ pub const App = struct {
         if (fullscreen) window.fullscreen() else window.unfullscreen();
         self.syncFullscreenChrome();
         self.top_bar_hovered = false;
-        if (self.controls_hovered or self.panel_hovered or self.preferences_hovered) {
+        if (self.controls_hovered or self.panel_hovered) {
             self.setPointerSuppressed(true);
         }
         self.refreshPointerOverControls();
@@ -1364,7 +1388,7 @@ pub const App = struct {
         self.top_bar.setFullscreen(fullscreen);
         const fullscreen_inset = if (fullscreen) self.top_bar.height() else 0;
         self.playlist_panel.setTopMargin(16 + fullscreen_inset);
-        self.preferences_panel.setTopMargin(16 + fullscreen_inset);
+        self.settings_screen.setTopMargin(fullscreen_inset);
         self.toast.setTopMargin(24 + fullscreen_inset);
     }
 

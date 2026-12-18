@@ -5,6 +5,28 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 5 settings screen fixes (draft), December 18, 2026
+
+- `src/app.zig`: opening settings now pauses active playback via standard mpv
+  `set pause yes` and remembers whether playback was running; closing settings
+  resumes it with `set pause no` only if settings initiated the pause. Internal
+  pause/resume transitions suppress the corresponding pause feedback toast
+  while settings is open or immediately after resuming.
+- `src/app.zig`: closing settings always reapplies controls visibility after
+  restoring `settings_visible`, fixing the bottom control bar remaining hidden
+  when settings was closed through the gear toggle while the visibility timer
+  still considered controls visible.
+- No live GUI verification was performed for these fixes; static and unit
+  checks passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **75/75**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
 ## libpearl dependency resolution, December 18, 2026
 
 - `build.zig.zon`: added sibling path dependencies `.libpearl = .{ .path =

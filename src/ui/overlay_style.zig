@@ -130,28 +130,103 @@ const stylesheet =
     \\.onda-toast label {
     \\  color: var(--pearl-text);
     \\}
-    \\.onda-preferences-panel {
-    \\  background: alpha(var(--pearl-container), 0.94);
-    \\  border: 1px solid alpha(var(--pearl-outline), 0.32);
-    \\  border-radius: 18px;
-    \\  padding: 14px;
-    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-surface), 0.45);
-    \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
-    \\  transform: translateX(0px);
+    \\.onda-settings-screen {
+    \\  background: var(--pearl-container);
+    \\  color: var(--pearl-text);
+    \\  transition: transform 240ms cubic-bezier(0.25, 1, 0.5, 1), opacity 180ms ease;
+    \\  transform: translateY(0px);
     \\  opacity: 1;
     \\}
-    \\.onda-preferences-panel.onda-preferences-hidden {
-    \\  transition: transform 200ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in;
-    \\  transform: translateX(-360px);
+    \\.onda-settings-screen.onda-settings-hidden {
+    \\  transition: transform 180ms cubic-bezier(0.4, 0, 1, 1), opacity 140ms ease-in;
+    \\  transform: translateY(16px);
     \\  opacity: 0;
     \\}
-    \\.pearl-light .onda-preferences-panel {
-    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-outline), 0.45);
+    \\.onda-settings-sidebar {
+    \\  background: var(--pearl-low);
+    \\  border-right: 1px solid alpha(var(--pearl-outline), 0.18);
     \\}
-    \\.onda-preferences-panel .pearl-secondary {
+    \\.onda-settings-sidebar-header {
+    \\  padding: 20px 16px 10px;
+    \\}
+    \\.onda-settings-sidebar-title {
+    \\  font-size: 1.35em;
+    \\  font-weight: 600;
+    \\  letter-spacing: -0.2px;
+    \\}
+    \\.onda-settings-nav {
+    \\  padding: 0 10px 16px;
+    \\}
+    \\.onda-settings-nav-group {
+    \\  font-size: 0.78em;
+    \\  font-weight: 600;
+    \\  letter-spacing: 0.8px;
+    \\  padding: 14px 12px 6px;
+    \\}
+    \\.onda-settings-screen button.onda-settings-nav-item {
+    \\  background: transparent;
     \\  color: var(--pearl-text);
+    \\  border: 1px solid transparent;
+    \\  border-radius: 12px;
+    \\  padding: 8px 12px;
+    \\  min-height: 24px;
+    \\  box-shadow: none;
     \\}
-    \\.onda-preferences-error {
+    \\.onda-settings-screen button.onda-settings-nav-item:hover {
+    \\  background: var(--pearl-high);
+    \\}
+    \\.onda-settings-screen button.onda-settings-nav-item:checked {
+    \\  background: var(--pearl-primary-container);
+    \\  color: var(--pearl-primary);
+    \\}
+    \\.onda-settings-nav-item image {
+    \\  color: var(--pearl-primary);
+    \\}
+    \\.onda-settings-main {
+    \\  background: var(--pearl-container);
+    \\}
+    \\.onda-settings-header {
+    \\  padding: 24px 24px 16px;
+    \\}
+    \\.onda-settings-heading {
+    \\  font-size: 2em;
+    \\  font-weight: 500;
+    \\  letter-spacing: -0.6px;
+    \\}
+    \\.onda-settings-page {
+    \\  padding: 0 24px 24px;
+    \\}
+    \\.onda-settings-card {
+    \\  background: var(--pearl-high);
+    \\  border: 1px solid alpha(var(--pearl-outline), 0.15);
+    \\  border-radius: 16px;
+    \\  padding: 16px;
+    \\  box-shadow: none;
+    \\}
+    \\.onda-settings-placeholder {
+    \\  padding: 20px;
+    \\}
+    \\.onda-settings-card entry {
+    \\  background: var(--pearl-container);
+    \\  color: var(--pearl-text);
+    \\  border: 1px solid alpha(var(--pearl-outline), 0.28);
+    \\}
+    \\.onda-settings-card button.onda-settings-add-option,
+    \\.onda-settings-card button.onda-settings-option-remove {
+    \\  background: var(--pearl-container);
+    \\  border: 1px solid alpha(var(--pearl-outline), 0.18);
+    \\  box-shadow: none;
+    \\}
+    \\.onda-settings-card button.onda-settings-add-option:hover,
+    \\.onda-settings-card button.onda-settings-option-remove:hover {
+    \\  background: alpha(var(--pearl-primary), 0.16);
+    \\}
+    \\.onda-settings-footer {
+    \\  border-top: 1px solid alpha(var(--pearl-outline), 0.18);
+    \\  padding: 12px 24px;
+    \\  background: var(--pearl-container);
+    \\}
+    \\.onda-settings-error {
     \\  color: var(--pearl-error);
     \\}
 ;

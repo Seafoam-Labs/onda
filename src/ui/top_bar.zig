@@ -16,6 +16,7 @@ pub const Handlers = struct {
 const BuiltBar = struct {
     header: *gtk.HeaderBar,
     playlist_button: *gtk.ToggleButton,
+    preferences_button: *gtk.ToggleButton,
 };
 
 pub const TopBar = struct {
@@ -24,9 +25,13 @@ pub const TopBar = struct {
     overlay: ?*gtk.HeaderBar = null,
     titlebar_playlist: ?*gtk.ToggleButton = null,
     overlay_playlist: ?*gtk.ToggleButton = null,
+    titlebar_preferences: ?*gtk.ToggleButton = null,
+    overlay_preferences: ?*gtk.ToggleButton = null,
     updating_playlist: bool = false,
+    updating_preferences: bool = false,
     overlay_allowed: bool = false,
     controls_visible: bool = true,
+    pinned_visible: bool = false,
     shutting_down: bool = false,
 
     pub fn init(self: *TopBar, handlers: Handlers) void {
@@ -35,10 +40,12 @@ pub const TopBar = struct {
         const titlebar = self.buildBar(true);
         self.titlebar = titlebar.header;
         self.titlebar_playlist = titlebar.playlist_button;
+        self.titlebar_preferences = titlebar.preferences_button;
 
         const overlay = self.buildBar(false);
         self.overlay = overlay.header;
         self.overlay_playlist = overlay.playlist_button;
+        self.overlay_preferences = overlay.preferences_button;
         const overlay_widget = overlay.header.as(gtk.Widget);
         overlay_widget.addCssClass("onda-top-bar-overlay");
         overlay_widget.addCssClass("onda-topbar-hidden");
@@ -76,9 +83,16 @@ pub const TopBar = struct {
         header.packStart(brand_widget);
 
         // HeaderBar prepends each end-packed child, so pack in reverse order.
-        const preferences = pearl.widgets.iconButton("pearl-emblem-system-symbolic", i18n.tr("Preferences").ptr);
-        _ = gtk.Button.signals.clicked.connect(preferences, *TopBar, onPreferencesClicked, self, .{});
-        header.packEnd(preferences.as(gtk.Widget));
+        const preferences = gtk.ToggleButton.new();
+        const preferences_button = preferences.as(gtk.Button);
+        preferences_button.setChild(pearl.widgets.icon("pearl-emblem-system-symbolic").as(gtk.Widget));
+        const preferences_widget = preferences.as(gtk.Widget);
+        preferences_widget.addCssClass("pearl-icon");
+        const preferences_tooltip = i18n.tr("Preferences");
+        preferences_widget.setTooltipText(preferences_tooltip.ptr);
+        pearl.widgets.name(preferences_widget, preferences_tooltip.ptr);
+        _ = gtk.ToggleButton.signals.toggled.connect(preferences, *TopBar, onPreferencesToggled, self, .{});
+        header.packEnd(preferences_widget);
 
         const playlist = gtk.ToggleButton.new();
         const playlist_button = playlist.as(gtk.Button);
@@ -98,6 +112,7 @@ pub const TopBar = struct {
         return .{
             .header = header,
             .playlist_button = playlist,
+            .preferences_button = preferences,
         };
     }
 
@@ -142,8 +157,24 @@ pub const TopBar = struct {
         pearl.widgets.name(widget, tooltip.ptr);
     }
 
+    pub fn setPreferencesOpen(self: *TopBar, open: bool) void {
+        self.updating_preferences = true;
+        if (self.titlebar_preferences) |button| self.syncToggle(button, open);
+        if (self.overlay_preferences) |button| self.syncToggle(button, open);
+        self.updating_preferences = false;
+    }
+
+    fn syncToggle(_: *TopBar, button: *gtk.ToggleButton, active: bool) void {
+        if (button.getActive() != @intFromBool(active)) button.setActive(@intFromBool(active));
+    }
+
     pub fn setControlsVisible(self: *TopBar, visible: bool) void {
         self.controls_visible = visible;
+        self.updateOverlay();
+    }
+
+    pub fn setPinnedVisible(self: *TopBar, visible: bool) void {
+        self.pinned_visible = visible;
         self.updateOverlay();
     }
 
@@ -155,7 +186,7 @@ pub const TopBar = struct {
     fn updateOverlay(self: *TopBar) void {
         const overlay = self.overlay orelse return;
         const widget = overlay.as(gtk.Widget);
-        const show = self.overlay_allowed and self.controls_visible;
+        const show = self.overlay_allowed and (self.controls_visible or self.pinned_visible);
         if (show) {
             widget.removeCssClass("onda-topbar-hidden");
             widget.setCanTarget(1);
@@ -177,8 +208,8 @@ pub const TopBar = struct {
         self.handlers.playlist_toggle(self.handlers.context);
     }
 
-    fn onPreferencesClicked(_: *gtk.Button, self: *TopBar) callconv(.c) void {
-        if (self.shutting_down) return;
+    fn onPreferencesToggled(_: *gtk.ToggleButton, self: *TopBar) callconv(.c) void {
+        if (self.shutting_down or self.updating_preferences) return;
         self.handlers.preferences_toggle(self.handlers.context);
     }
 };
