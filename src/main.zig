@@ -35,6 +35,7 @@ test {
     _ = @import("bootstrap/cli.zig");
     _ = @import("bootstrap/i18n.zig");
     _ = @import("bootstrap/pending.zig");
+    _ = @import("controller/cursor_autohide.zig");
     _ = @import("controller/overlay_visibility.zig");
     _ = @import("controller/seekbar.zig");
     _ = @import("controller/state.zig");

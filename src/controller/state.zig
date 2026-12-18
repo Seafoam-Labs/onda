@@ -30,6 +30,8 @@ pub const property_specs = [_]PropertySpec{
     .{ .id = 15, .name = "window-minimized", .format = mpv.MPV_FORMAT_FLAG },
     .{ .id = 16, .name = "window-maximized", .format = mpv.MPV_FORMAT_FLAG },
     .{ .id = 17, .name = "video-params", .format = mpv.MPV_FORMAT_NODE },
+    .{ .id = 18, .name = "cursor-autohide", .format = mpv.MPV_FORMAT_STRING },
+    .{ .id = 19, .name = "cursor-autohide-fs-only", .format = mpv.MPV_FORMAT_FLAG },
 };
 
 pub fn observeAll(player_ref: *player.Player) player.MpvError!void {
@@ -59,11 +61,14 @@ pub const State = struct {
     filename: ?[:0]u8 = null,
     path: ?[:0]u8 = null,
     media_title: ?[:0]u8 = null,
+    cursor_autohide: ?[:0]u8 = null,
+    cursor_autohide_fs_only: bool = false,
 
     pub fn deinit(self: *State, allocator: std.mem.Allocator) void {
         if (self.filename) |value| allocator.free(value);
         if (self.path) |value| allocator.free(value);
         if (self.media_title) |value| allocator.free(value);
+        if (self.cursor_autohide) |value| allocator.free(value);
         self.* = .{};
     }
 
@@ -81,6 +86,7 @@ pub const State = struct {
         if (player_ref.getPropertyDouble("window-scale") catch null) |value| self.window_scale = value;
         if (player_ref.getPropertyFlag("window-minimized") catch null) |value| self.window_minimized = value;
         if (player_ref.getPropertyFlag("window-maximized") catch null) |value| self.window_maximized = value;
+        if (player_ref.getPropertyFlag("cursor-autohide-fs-only") catch null) |value| self.cursor_autohide_fs_only = value;
         if (player_ref.getPropertyNode("video-params") catch null) |value| {
             var parsed = value;
             defer parsed.deinit(allocator);
@@ -89,6 +95,7 @@ pub const State = struct {
         seedString(allocator, &self.filename, player_ref, "filename");
         seedString(allocator, &self.path, player_ref, "path");
         seedString(allocator, &self.media_title, player_ref, "media-title");
+        seedString(allocator, &self.cursor_autohide, player_ref, "cursor-autohide");
     }
 
     fn isNone(change: events.PropertyChange) bool {
@@ -177,6 +184,10 @@ pub const State = struct {
             applyFlag(&self.window_minimized, change, mpv.MPV_FORMAT_FLAG);
         } else if (std.mem.eql(u8, change.name, "window-maximized")) {
             applyFlag(&self.window_maximized, change, mpv.MPV_FORMAT_FLAG);
+        } else if (std.mem.eql(u8, change.name, "cursor-autohide")) {
+            try applyString(allocator, &self.cursor_autohide, change, mpv.MPV_FORMAT_STRING);
+        } else if (std.mem.eql(u8, change.name, "cursor-autohide-fs-only")) {
+            applyFlag(&self.cursor_autohide_fs_only, change, mpv.MPV_FORMAT_FLAG);
         } else if (std.mem.eql(u8, change.name, "video-params")) {
             if (isNone(change)) {
                 self.video_display_width = null;
@@ -270,8 +281,8 @@ fn testChange(name: []const u8, format: c_int, data: ?*const anyopaque) events.P
     return .{ .name = name, .format = @intCast(format), .data = data };
 }
 
-test "property observer descriptors cover phase 2 properties" {
-    try std.testing.expectEqual(@as(usize, 17), property_specs.len);
+test "property observer descriptors cover cached properties" {
+    try std.testing.expectEqual(@as(usize, 19), property_specs.len);
     try std.testing.expectEqualStrings("time-pos", property_specs[1].name);
     try std.testing.expectEqual(mpv.MPV_FORMAT_DOUBLE, property_specs[1].format);
     try std.testing.expectEqualStrings("media-title", property_specs[12].name);
@@ -280,6 +291,10 @@ test "property observer descriptors cover phase 2 properties" {
     try std.testing.expectEqual(mpv.MPV_FORMAT_DOUBLE, property_specs[13].format);
     try std.testing.expectEqualStrings("video-params", property_specs[16].name);
     try std.testing.expectEqual(mpv.MPV_FORMAT_NODE, property_specs[16].format);
+    try std.testing.expectEqualStrings("cursor-autohide", property_specs[17].name);
+    try std.testing.expectEqual(mpv.MPV_FORMAT_STRING, property_specs[17].format);
+    try std.testing.expectEqualStrings("cursor-autohide-fs-only", property_specs[18].name);
+    try std.testing.expectEqual(mpv.MPV_FORMAT_FLAG, property_specs[18].format);
 }
 
 test "property reducers update cache and clear unavailable values" {
@@ -327,6 +342,16 @@ test "property reducers update cache and clear unavailable values" {
     try std.testing.expect(state.window_maximized);
     try state.applyProperty(allocator, testChange("window-scale", mpv.MPV_FORMAT_NONE, null));
     try std.testing.expect(state.window_scale == null);
+
+    var cursor_buf = [_:0]u8{ '1', '0', '0', '0' };
+    string_ptr = &cursor_buf;
+    try state.applyProperty(allocator, testChange("cursor-autohide", mpv.MPV_FORMAT_STRING, @ptrCast(&string_ptr)));
+    try std.testing.expectEqualStrings("1000", state.cursor_autohide.?);
+    try state.applyProperty(allocator, testChange("cursor-autohide", mpv.MPV_FORMAT_NONE, null));
+    try std.testing.expect(state.cursor_autohide == null);
+    var fs_only: c_int = 1;
+    try state.applyProperty(allocator, testChange("cursor-autohide-fs-only", mpv.MPV_FORMAT_FLAG, &fs_only));
+    try std.testing.expect(state.cursor_autohide_fs_only);
 
     var key_dw: [2:0]u8 = "dw".*;
     var key_dh: [2:0]u8 = "dh".*;

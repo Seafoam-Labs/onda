@@ -11,6 +11,7 @@ const pearl = @import("pearl");
 const cli = @import("bootstrap/cli.zig");
 const i18n = @import("bootstrap/i18n.zig");
 const pending = @import("bootstrap/pending.zig");
+const cursor_autohide = @import("controller/cursor_autohide.zig");
 const overlay_visibility = @import("controller/overlay_visibility.zig");
 const state = @import("controller/state.zig");
 const seekbar = @import("controller/seekbar.zig");
@@ -33,6 +34,7 @@ pub const App = struct {
     input: input.Input = undefined,
     control_bar: control_bar.ControlBar = .{},
     visibility: overlay_visibility.Visibility = .{},
+    cursor: cursor_autohide.CursorAutohide = .{},
     window: ?*gtk.Window = null,
     overlay: ?*gtk.Overlay = null,
     status_widget: ?*gtk.Widget = null,
@@ -193,6 +195,7 @@ pub const App = struct {
         const area = self.surface.init(&self.player, .{ .context = self, .callback = onSurfaceContext });
         self.input.init(self.allocator, &self.player, window, area);
         self.input.setActivityHandler(.{ .context = @ptrCast(self), .callback = onInputActivity });
+        self.input.setPointerActivityHandler(.{ .context = @ptrCast(self), .callback = onInputPointerActivity });
         overlay.setChild(area.as(gtk.Widget));
         const bar_widget = self.control_bar.init(self.controlBarHandlers());
         const bar_motion = gtk.EventControllerMotion.new();
@@ -207,6 +210,11 @@ pub const App = struct {
         self.window = window;
         self.overlay = overlay;
         self.visibility = overlay_visibility.Visibility.init(monotonicMs(), overlay_visibility.default_idle_timeout_ms);
+        self.cursor = cursor_autohide.CursorAutohide.init(
+            monotonicMs(),
+            cursor_autohide.parsePolicy(self.cache.cursor_autohide),
+            self.cache.cursor_autohide_fs_only,
+        );
         self.applyControlsVisibility();
         self.ui_initialized = true;
         self.seek_tick_source = glib.timeoutAdd(@intCast(seekbar.tick_poll_ms), onSeekTick, @ptrCast(self));
@@ -216,6 +224,7 @@ pub const App = struct {
         self.updateMinimumWindowSize();
         self.applyVideoSizing();
         self.updateControls();
+        self.syncCursor(monotonicMs());
         if (self.cache.fullscreen) window.fullscreen();
         if (self.cache.window_maximized) window.maximize();
         if (self.cache.window_minimized) window.minimize();
@@ -233,12 +242,18 @@ pub const App = struct {
             self.control_bar.updateSeekView(self.seekbar.view());
         }
         if (self.visibility.tick(now_ms, self.seekbar.dragging)) self.applyControlsVisibility();
+        self.syncCursor(now_ms);
         return @intFromBool(glib.SOURCE_CONTINUE);
     }
 
     fn onInputActivity(context: ?*anyopaque) void {
         const self: *App = @ptrCast(@alignCast(context orelse return));
         self.showControlsActivity();
+    }
+
+    fn onInputPointerActivity(context: ?*anyopaque) void {
+        const self: *App = @ptrCast(@alignCast(context orelse return));
+        self.showPointerActivity();
     }
 
     fn onControlsEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
@@ -258,9 +273,38 @@ pub const App = struct {
         if (self.visibility.activity(monotonicMs())) self.applyControlsVisibility();
     }
 
+    fn showPointerActivity(self: *App) void {
+        if (self.shutting_down) return;
+        const now_ms = monotonicMs();
+        self.cursor.pointerActivity(now_ms);
+        self.syncCursor(now_ms);
+    }
+
     fn setPointerOverControls(self: *App, over: bool) void {
         if (self.shutting_down) return;
-        if (self.visibility.setPointerOverControls(over, monotonicMs())) self.applyControlsVisibility();
+        const now_ms = monotonicMs();
+        self.cursor.pointerActivity(now_ms);
+        if (self.visibility.setPointerOverControls(over, now_ms)) self.applyControlsVisibility();
+        self.syncCursor(now_ms);
+    }
+
+    fn syncCursor(self: *App, now_ms: i64) void {
+        if (self.shutting_down or self.window == null or !self.ui_initialized) return;
+        const context: cursor_autohide.Context = .{
+            .fullscreen = self.cache.fullscreen,
+            .hold_visible = self.visibility.pointer_over_controls or self.seekbar.dragging,
+        };
+        if (self.cursor.sync(now_ms, context)) self.applyCursorVisibility();
+    }
+
+    fn applyCursorVisibility(self: *App) void {
+        if (self.shutting_down or self.window == null or !self.ui_initialized) return;
+        const area = self.surface.area.as(gtk.Widget);
+        if (self.cursor.visible) {
+            area.setCursorFromName(null);
+        } else {
+            area.setCursorFromName("none");
+        }
     }
 
     fn applyControlsVisibility(self: *App) void {
@@ -476,6 +520,13 @@ pub const App = struct {
         if (change) |prop| {
             if (std.mem.eql(u8, prop.name, "fullscreen")) {
                 self.applyFullscreen(self.cache.fullscreen);
+                self.syncCursor(monotonicMs());
+            } else if (std.mem.eql(u8, prop.name, "cursor-autohide")) {
+                self.cursor.setPolicy(cursor_autohide.parsePolicy(self.cache.cursor_autohide));
+                self.syncCursor(monotonicMs());
+            } else if (std.mem.eql(u8, prop.name, "cursor-autohide-fs-only")) {
+                self.cursor.setFsOnly(self.cache.cursor_autohide_fs_only);
+                self.syncCursor(monotonicMs());
             } else if (std.mem.eql(u8, prop.name, "window-scale")) {
                 self.applyWindowScale();
             } else if (std.mem.eql(u8, prop.name, "window-minimized")) {

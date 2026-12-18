@@ -166,6 +166,7 @@ pub const Input = struct {
     player: *player.Player,
     area: *gtk.GLArea,
     activity: ?ActivityHandler = null,
+    pointer_activity: ?ActivityHandler = null,
     shutting_down: bool = false,
     held: std.ArrayList(HeldKey) = .empty,
     active_buttons: [button_count]ActiveButton = @splat(.{}),
@@ -192,6 +193,7 @@ pub const Input = struct {
         area_widget.addController(focus.as(gtk.EventController));
 
         const motion = gtk.EventControllerMotion.new();
+        _ = gtk.EventControllerMotion.signals.enter.connect(motion, *Input, onPointerEnter, self, .{});
         _ = gtk.EventControllerMotion.signals.motion.connect(motion, *Input, onPointerMotion, self, .{});
         area_widget.addController(motion.as(gtk.EventController));
 
@@ -212,8 +214,17 @@ pub const Input = struct {
         self.activity = handler;
     }
 
+    pub fn setPointerActivityHandler(self: *Input, handler: ActivityHandler) void {
+        self.pointer_activity = handler;
+    }
+
     fn notifyActivity(self: *Input) void {
         if (self.activity) |handler| handler.callback(handler.context);
+    }
+
+    fn notifyPointerActivity(self: *Input) void {
+        if (self.pointer_activity) |handler| handler.callback(handler.context);
+        self.notifyActivity();
     }
 
     pub fn shutdown(self: *Input) void {
@@ -227,14 +238,19 @@ pub const Input = struct {
         self.held.deinit(self.allocator);
     }
 
+    fn onPointerEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *Input) callconv(.c) void {
+        if (self.shutting_down) return;
+        self.notifyPointerActivity();
+    }
+
     fn onPointerMotion(_: *gtk.EventControllerMotion, x: f64, y: f64, self: *Input) callconv(.c) void {
         if (self.shutting_down) return;
-        if (self.sendMousePosition(x, y)) self.notifyActivity();
+        if (self.sendMousePosition(x, y)) self.notifyPointerActivity();
     }
 
     fn onPointerPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *Input) callconv(.c) void {
         if (self.shutting_down) return;
-        self.notifyActivity();
+        self.notifyPointerActivity();
         _ = self.area.as(gtk.Widget).grabFocus();
         const gdk_button = gesture.as(gtk.GestureSingle).getCurrentButton();
         const mpv_button = buttonIndex(gdk_button) orelse return;
@@ -251,7 +267,7 @@ pub const Input = struct {
 
     fn onPointerReleased(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *Input) callconv(.c) void {
         if (self.shutting_down) return;
-        self.notifyActivity();
+        self.notifyPointerActivity();
         const gdk_button = gesture.as(gtk.GestureSingle).getCurrentButton();
         const mpv_button = buttonIndex(gdk_button) orelse return;
         var active = &self.active_buttons[mpv_button];
@@ -270,7 +286,7 @@ pub const Input = struct {
 
     fn onScroll(controller: *gtk.EventControllerScroll, dx: f64, dy: f64, self: *Input) callconv(.c) c_int {
         if (self.shutting_down) return 0;
-        self.notifyActivity();
+        self.notifyPointerActivity();
         const unit = controller.getUnit();
         const state = controller.as(gtk.EventController).getCurrentEventState();
         var handled = false;

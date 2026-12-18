@@ -5,6 +5,35 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 3 batch 4: Cursor autohide, December 17, 2026
+
+- Added `src/controller/cursor_autohide.zig`: pure cursor-autohide state
+  machine implementing mpv's `cursor-autohide` policy (`no`, `always`, or a
+  delay in milliseconds) plus `cursor-autohide-fs-only`, with pointer-activity
+  resets, control-region hold, backward-clock safety, and unit tests.
+- Extended `State`/`property_specs` to seed and observe `cursor-autohide`
+  (`MPV_FORMAT_STRING`) and `cursor-autohide-fs-only` (`MPV_FORMAT_FLAG`).
+  Verified with mpv 0.42/libmpv that `cursor-autohide` reports `"1000"`,
+  `"no"`, `"always"`, or a numeric millisecond string and that fs-only is a
+  flag.
+- `Input` now reports pointer-specific activity (video enter, coordinate-
+  changing motion, button press/release, scroll) separately from keyboard
+  activity. App syncs the cursor state on the existing 16 ms poll and on
+  pointer/fullscreen/option changes, setting the video surface's cursor to
+  `"none"` while hidden and clearing it when visible. Because the hidden cursor
+  is applied only to the video widget, the control bar keeps its normal cursor;
+  cursor state is also held visible while the pointer is over controls or the
+  seekbar is dragging.
+- No runtime GUI visual check performed (desktop interaction avoided);
+  fullscreen/windowed autohide and the controls exemption remain for the user
+  to verify live.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **45/45**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+
 ## Seekbar visual responsiveness, December 17, 2026
 
 - Lowered `seekbar.throttle_ms` from 100 ms to 50 ms (~20 Hz) and added
