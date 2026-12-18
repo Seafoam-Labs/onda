@@ -1,7 +1,7 @@
 flowchart TB
     subgraph PROC["onda process (org.aqueous.Onda)"]
         subgraph MAIN["Main thread: every GTK, libpearl and libmpv call"]
-            BOOT["Bootstrap<br/>GApplication (single instance, CLI forwarding),<br/>window, libpearl init + Style"]
+            BOOT["Bootstrap<br/>GApplication (single instance, CLI forwarding + --config-dir override),<br/>window, libpearl init + Style"]
             IN["Input handling<br/>mpv owns bindings + mouse; keyboard forwarded<br/>regardless of control focus except Tab;<br/>reserved GUI keys Ctrl+O / Ctrl+Q / Ctrl+,"]
             UI["Interface modules<br/>controls (custom GtkScale seekbar + fullscreen button),<br/>playlist (custom model/factory), track menus,<br/>dialogs, settings, error/loading, input forwarding"]
             L["libpearl<br/>styles + tokens; no overlay tokens in 0.1.1;<br/>fallback: onda-local CSS (provider priority >601)"]

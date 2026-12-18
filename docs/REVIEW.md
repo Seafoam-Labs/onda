@@ -135,6 +135,18 @@ override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 - Sections updated: §3 item 7, §9.2
 - Diagram: unchanged
 
+## CLI --config-dir test override amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: add `--config-dir=DIR`, parsed before GTK initialization and exported
+  as `XDG_CONFIG_HOME` for the current process only (resolved against the
+  process cwd), so appearance and config-dependent tests can use a temporary
+  config directory without touching user configuration. Empty or unresolvable
+  values fail with an error and nonzero exit; `--` ends option parsing and the
+  recognized option is not reported as unknown.
+- Sections updated: §10.2
+- Diagram: updated Bootstrap node (`--config-dir` override)
+
 ## Adding entries
 
 Record each deliberate specification or architecture change with the reviewer,

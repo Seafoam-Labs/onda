@@ -664,6 +664,12 @@ The binding stays mpv's; the window action is onda's projection.
   `HANDLES_COMMAND_LINE` and no registered main options, GApplication disables
   built-in help and forwards it). Unknown options → error printed to the
   caller's stderr, still start.
+- `--config-dir=DIR` test override: parsed before `gtk.init` and exported as
+  `XDG_CONFIG_HOME` for this process only (resolved against the process `cwd`)
+  so GTK settings/theme and mpv user config are read from `DIR` without touching
+  the user's config. Empty `DIR` or resolution/export failure prints an error
+  and exits nonzero. `--` ends option parsing; recognized option is not reported
+  as unknown.
 
 ### 10.3 Pending queue (load gate)
 
