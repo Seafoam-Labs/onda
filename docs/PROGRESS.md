@@ -5,6 +5,37 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Code review fixes Batch 4: playlist drag/animation and input repeats, December 18, 2026
+
+- `src/ui/playlist_panel.zig`:
+  - playlist move handler now returns success/failure; row drops set
+    `pending_move`/`drag_handled` only after the command is accepted, and a
+    timeout clears stale pending animation state if no playlist update arrives;
+  - drag payloads use a private prefixed token containing the stable mpv
+    playlist entry id (falling back to generation-tagged index when ids are
+    absent), so rebuilds during a drag resolve the current source entry instead
+    of applying a stale index; external plain-text drops are rejected;
+  - pending move timeout source is cancelled on shutdown/rebuild/new drag;
+  - row tracking records mpv entry ids, logs allocation failures, clears stale
+    index labels, and removes drag CSS class on unbind;
+  - added a unit test for drag payload id/generation resolution.
+- `src/app.zig`: playlist move handler reports command failure and returns
+  false instead of leaving stale panel animation state.
+- `src/ui/input.zig`:
+  - reserved shortcuts are tracked in the held-key set so auto-repeat keydown
+    events do not repeatedly toggle settings or re-fire open/quit;
+  - released reserved shortcuts never emit mpv `keyup`; forwarding release only
+    emits keyup when a forwarded key or mouse button was held;
+  - key release still removes reserved tracking while settings-screen key
+    forwarding is paused.
+- Checks actually run:
+  - `zig build`: pass.
+  - `zig build test`: pass, **112/112**.
+  - `zig build test -Doptimize=ReleaseSafe`: pass.
+  - `zig fmt --check src`: clean.
+  - `git diff --check`: clean.
+- No live GUI verification was performed for these fixes.
+
 ## Code review fixes Batch 3: theme, top bar, and controls visibility, December 18, 2026
 
 - `src/controller/theme_observer.zig`:

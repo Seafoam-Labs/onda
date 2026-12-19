@@ -145,8 +145,9 @@ pub fn keyName(out: []u8, keyval: c_uint, state: gdk.ModifierType) ?[]const u8 {
 const HeldKey = struct {
     keyval: c_uint,
     keycode: c_uint,
-    name_buf: [64]u8,
+    name_buf: [64]u8 = undefined,
     name_len: usize,
+    forwarded: bool = true,
 };
 
 const ActiveButton = struct {
@@ -340,9 +341,13 @@ pub const Input = struct {
             if (button.name_len != 0) any_button = true;
             button.name_len = 0;
         }
+        var any_forwarded = false;
+        for (self.held.items) |held| {
+            if (held.forwarded) any_forwarded = true;
+        }
         if (self.held.items.len == 0 and !any_button) return;
         self.held.clearRetainingCapacity();
-        self.sendKeyCommand("keyup", "");
+        if (any_forwarded or any_button) self.sendKeyCommand("keyup", "");
     }
 
     fn matchesKey(held: HeldKey, keyval: c_uint, keycode: c_uint) bool {
@@ -354,6 +359,17 @@ pub const Input = struct {
         if (self.shutting_down) return 0;
         self.notifyActivity();
         if (reservedAction(keyval, state)) |action| {
+            for (self.held.items) |held| {
+                if (matchesKey(held, keyval, keycode)) return 1;
+            }
+            if (self.held.items.len < 16) {
+                self.held.append(self.allocator, .{
+                    .keyval = keyval,
+                    .keycode = keycode,
+                    .name_len = 0,
+                    .forwarded = false,
+                }) catch {};
+            }
             self.handleReserved(action);
             return 1;
         }
@@ -366,10 +382,12 @@ pub const Input = struct {
         var name_buf: [64]u8 = undefined;
         const name = keyName(&name_buf, keyval, state) orelse return 1;
         if (self.held.items.len >= 16) return 1;
-        var held: HeldKey = undefined;
-        held.keyval = keyval;
-        held.keycode = keycode;
-        held.name_len = name.len;
+        var held: HeldKey = .{
+            .keyval = keyval,
+            .keycode = keycode,
+            .name_len = name.len,
+            .forwarded = true,
+        };
         @memcpy(held.name_buf[0..name.len], name);
         self.held.append(self.allocator, held) catch return 1;
         self.sendKeyCommand("keydown", name);
@@ -377,7 +395,7 @@ pub const Input = struct {
     }
 
     fn onKeyReleased(_: *gtk.EventControllerKey, keyval: c_uint, keycode: c_uint, _: gdk.ModifierType, self: *Input) callconv(.c) void {
-        if (self.shutting_down or !self.key_forwarding_enabled) return;
+        if (self.shutting_down) return;
         var index: ?usize = null;
         for (self.held.items, 0..) |held, i| {
             if (matchesKey(held, keyval, keycode)) {
@@ -387,7 +405,9 @@ pub const Input = struct {
         }
         const found = index orelse return;
         const held = self.held.orderedRemove(found);
-        self.sendKeyCommand("keyup", held.name_buf[0..held.name_len]);
+        if (held.forwarded and self.key_forwarding_enabled) {
+            self.sendKeyCommand("keyup", held.name_buf[0..held.name_len]);
+        }
     }
 
     fn handleReserved(self: *Input, action: ReservedAction) void {

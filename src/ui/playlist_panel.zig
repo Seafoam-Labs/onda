@@ -12,12 +12,14 @@ const playlist = @import("../controller/playlist.zig");
 
 const row_index_key: [:0]const u8 = "onda-playlist-row-index";
 const remove_index_key: [:0]const u8 = "onda-playlist-remove-index";
+const drag_payload_prefix: []const u8 = "onda-playlist:";
 const animation_ms: c_uint = 240;
+const pending_move_timeout_ms: c_uint = 1500;
 
 pub const Handlers = struct {
     context: *anyopaque,
     play_index: *const fn (context: *anyopaque, index: u32) void,
-    move: *const fn (context: *anyopaque, from: u32, to: u32) void,
+    move: *const fn (context: *anyopaque, from: u32, to: u32) bool,
     remove: *const fn (context: *anyopaque, index: u32) void,
     add_files: *const fn (context: *anyopaque) void,
     close: *const fn (context: *anyopaque) void,
@@ -42,7 +44,10 @@ pub const PlaylistPanel = struct {
     pointer_suppressed: bool = false,
     shutting_down: bool = false,
     row_widgets: std.AutoHashMapUnmanaged(usize, *gtk.Widget) = .empty,
+    entry_ids: std.ArrayList(?i64) = .empty,
+    entries_generation: u64 = 0,
     pending_move: ?PendingMove = null,
+    pending_move_clear_source: c_uint = 0,
     animation_from: usize = 0,
     animation_to: usize = 0,
     animation_wait_frames: u8 = 0,
@@ -151,6 +156,11 @@ pub const PlaylistPanel = struct {
             _ = glib.Source.remove(self.animation_clear_source);
             self.animation_clear_source = 0;
         }
+        if (self.pending_move_clear_source != 0) {
+            _ = glib.Source.remove(self.pending_move_clear_source);
+            self.pending_move_clear_source = 0;
+        }
+        self.pending_move = null;
         if (self.animation_provider) |provider| {
             if (self.animation_display) |display| {
                 gtk.StyleContext.removeProviderForDisplay(display, provider.as(gtk.StyleProvider));
@@ -161,6 +171,8 @@ pub const PlaylistPanel = struct {
         }
         self.row_widgets.deinit(self.allocator);
         self.row_widgets = .empty;
+        self.entry_ids.deinit(self.allocator);
+        self.entry_ids = .empty;
     }
 
     pub fn setPointerSuppressed(self: *PlaylistPanel, suppressed: bool) void {
@@ -205,18 +217,27 @@ pub const PlaylistPanel = struct {
 
         self.syncing = true;
         store.removeAll();
+        self.entry_ids.clearRetainingCapacity();
         for (mirror.entries.items) |*entry| {
             const object = gtk.StringObject.new(entry.displayLabel().ptr);
             store.append(object.as(gobject.Object));
             object.unref();
+            self.entry_ids.append(self.allocator, entry.id) catch |err| {
+                std.log.warn("failed to track playlist entry id: {s}", .{@errorName(err)});
+            };
         }
         self.entry_count = @intCast(mirror.entries.items.len);
+        self.entries_generation +%= 1;
         self.syncing = false;
 
         self.updateTitle();
         self.updateContentVisibility();
         self.setCurrent(mirror.pos);
 
+        if (self.pending_move_clear_source != 0) {
+            _ = glib.Source.remove(self.pending_move_clear_source);
+            self.pending_move_clear_source = 0;
+        }
         if (self.pending_move) |move_info| {
             self.pending_move = null;
             if (move_info.from < self.entry_count and move_info.to < self.entry_count and self.entry_count > 1) {
@@ -389,7 +410,9 @@ pub const PlaylistPanel = struct {
         row_object.setData(row_index_key.ptr, encoded);
         remove_widget.as(gobject.Object).setData(remove_index_key.ptr, encoded);
         if (position != gtk.INVALID_LIST_POSITION) {
-            self.row_widgets.put(self.allocator, position, row) catch {};
+            self.row_widgets.put(self.allocator, position, row) catch |err| {
+                std.log.warn("failed to track playlist row widget: {s}", .{@errorName(err)});
+            };
         }
 
         var buffer: [24]u8 = undefined;
@@ -397,6 +420,8 @@ pub const PlaylistPanel = struct {
             if (formatZ(&buffer, "{d}", .{@as(u64, position) + 1})) |index_text| {
                 index_label.setText(index_text.ptr);
             }
+        } else {
+            index_label.setText("");
         }
         title_label.setText(text);
         title_label.as(gtk.Widget).setTooltipText(text);
@@ -413,6 +438,7 @@ pub const PlaylistPanel = struct {
             }
         }
         clearDropClasses(row);
+        row.as(gtk.Widget).removeCssClass("onda-playlist-dragging");
         row.as(gtk.Widget).setName("");
         row_object.setData(row_index_key.ptr, null);
         if (rowRemoveButton(row)) |remove| remove.as(gobject.Object).setData(remove_index_key.ptr, null);
@@ -423,8 +449,12 @@ pub const PlaylistPanel = struct {
         const widget = source.as(gtk.EventController).getWidget() orelse return null;
         const index = decodeIndex(widget.as(gobject.Object).getData(row_index_key.ptr)) orelse return null;
         if (index >= self.entry_count) return null;
-        var buffer: [24]u8 = undefined;
-        const text = formatZ(&buffer, "{d}", .{index}) orelse return null;
+        var buffer: [80]u8 = undefined;
+        const entry_id = if (index < self.entry_ids.items.len) self.entry_ids.items[index] else null;
+        const text = (if (entry_id) |id|
+            formatZ(&buffer, "onda-playlist:i:{d}", .{id})
+        else
+            formatZ(&buffer, "onda-playlist:n:{d}:{d}", .{ index, self.entries_generation })) orelse return null;
         var value = gobject.ext.Value.newFrom(text);
         defer value.unset();
         return gdk.ContentProvider.newForValue(&value);
@@ -433,6 +463,7 @@ pub const PlaylistPanel = struct {
     fn onRowDragBegin(source: *gtk.DragSource, _: *gdk.Drag, self: *PlaylistPanel) callconv(.c) void {
         if (self.shutting_down) return;
         self.drag_handled = false;
+        self.cancelPendingMove();
         const widget = source.as(gtk.EventController).getWidget() orelse return;
         widget.addCssClass("onda-playlist-dragging");
     }
@@ -473,13 +504,59 @@ pub const PlaylistPanel = struct {
         clearDropClasses(widget);
         if (self.shutting_down or self.syncing) return 0;
         const source_text = value.getString() orelse return 0;
-        const source_index = std.fmt.parseInt(usize, std.mem.span(source_text), 10) catch return 0;
+        const source_index = self.resolveDragSource(std.mem.span(source_text)) orelse return 0;
         const target_index = decodeIndex(widget.as(gobject.Object).getData(row_index_key.ptr)) orelse return 0;
         const destination = playlist.dropIndex(source_index, target_index, rowDropAfter(widget, y), self.entry_count) orelse return 0;
+        if (!self.handlers.move(self.handlers.context, @intCast(source_index), @intCast(destination))) return 0;
         self.drag_handled = true;
         self.pending_move = .{ .from = source_index, .to = destination };
-        self.handlers.move(self.handlers.context, @intCast(source_index), @intCast(destination));
+        if (self.pending_move_clear_source != 0) {
+            _ = glib.Source.remove(self.pending_move_clear_source);
+        }
+        self.pending_move_clear_source = glib.timeoutAdd(
+            pending_move_timeout_ms,
+            onPendingMoveTimeout,
+            @ptrCast(self),
+        );
         return 1;
+    }
+
+    fn resolveDragSource(self: *const PlaylistPanel, text: []const u8) ?usize {
+        if (!std.mem.startsWith(u8, text, drag_payload_prefix)) return null;
+        const rest = text[drag_payload_prefix.len..];
+        if (std.mem.startsWith(u8, rest, "i:")) {
+            const id = std.fmt.parseInt(i64, rest[2..], 10) catch return null;
+            for (self.entry_ids.items, 0..) |entry_id, index| {
+                if (entry_id) |current| {
+                    if (current == id and index < self.entry_count) return index;
+                }
+            }
+            return null;
+        }
+        if (std.mem.startsWith(u8, rest, "n:")) {
+            const body = rest[2..];
+            const colon = std.mem.indexOfScalar(u8, body, ':') orelse return null;
+            const index = std.fmt.parseInt(usize, body[0..colon], 10) catch return null;
+            const generation = std.fmt.parseInt(u64, body[colon + 1 ..], 10) catch return null;
+            if (generation != self.entries_generation or index >= self.entry_count) return null;
+            return index;
+        }
+        return null;
+    }
+
+    fn cancelPendingMove(self: *PlaylistPanel) void {
+        self.pending_move = null;
+        if (self.pending_move_clear_source != 0) {
+            _ = glib.Source.remove(self.pending_move_clear_source);
+            self.pending_move_clear_source = 0;
+        }
+    }
+
+    fn onPendingMoveTimeout(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *PlaylistPanel = @ptrCast(@alignCast(data orelse return 0));
+        self.pending_move_clear_source = 0;
+        if (!self.shutting_down) self.pending_move = null;
+        return 0;
     }
 
     fn onRemoveClicked(button: *gtk.Button, self: *PlaylistPanel) callconv(.c) void {
@@ -630,6 +707,24 @@ fn formatZ(buffer: []u8, comptime fmt: []const u8, args: anytype) ?[:0]const u8 
     const written = std.fmt.bufPrint(writable, fmt, args) catch return null;
     writable[written.len] = 0;
     return writable[0..written.len :0];
+}
+
+test "playlist drag payload resolves stable ids and generations" {
+    var panel: PlaylistPanel = .{};
+    defer {
+        panel.entry_ids.deinit(std.testing.allocator);
+        panel.entry_ids = .empty;
+    }
+    try panel.entry_ids.append(std.testing.allocator, 42);
+    try panel.entry_ids.append(std.testing.allocator, null);
+    panel.entry_count = 2;
+    panel.entries_generation = 7;
+
+    try std.testing.expectEqual(@as(?usize, 0), panel.resolveDragSource("onda-playlist:i:42"));
+    try std.testing.expect(panel.resolveDragSource("onda-playlist:i:99") == null);
+    try std.testing.expectEqual(@as(?usize, 1), panel.resolveDragSource("onda-playlist:n:1:7"));
+    try std.testing.expect(panel.resolveDragSource("onda-playlist:n:1:6") == null);
+    try std.testing.expect(panel.resolveDragSource("2") == null);
 }
 
 test "playlist panel declarations compile" {

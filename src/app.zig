@@ -1515,16 +1515,20 @@ pub const App = struct {
         self.showControlsActivity();
     }
 
-    fn onPlaylistMove(context: *anyopaque, from: u32, to: u32) void {
-        const self = actionApp(context) orelse return;
+    fn onPlaylistMove(context: *anyopaque, from: u32, to: u32) bool {
+        const self = actionApp(context) orelse return false;
         const count = self.cache.playlist.entries.items.len;
-        const target = playlist.moveTarget(from, to, count) orelse return;
+        const target = playlist.moveTarget(from, to, count) orelse return false;
         var from_buffer: [24]u8 = undefined;
         var target_buffer: [24]u8 = undefined;
-        const from_text = formatZ(&from_buffer, "{d}", .{from}) orelse return;
-        const target_text = formatZ(&target_buffer, "{d}", .{target}) orelse return;
-        self.runCommand(&.{ "playlist-move", from_text, target_text });
+        const from_text = formatZ(&from_buffer, "{d}", .{from}) orelse return false;
+        const target_text = formatZ(&target_buffer, "{d}", .{target}) orelse return false;
+        self.player.command(&.{ "playlist-move", from_text, target_text }) catch |err| {
+            self.reportCommandFailure(err);
+            return false;
+        };
         self.showControlsActivity();
+        return true;
     }
 
     fn onPlaylistRemove(context: *anyopaque, index: u32) void {
