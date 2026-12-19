@@ -583,7 +583,7 @@ pub const App = struct {
                 &buffer,
                 template,
                 &.{ .{ .name = "option", .value = issue.name }, .{ .name = "error", .value = issue.detail } },
-            ) catch i18n.tr("An mpv option was rejected.");
+            ) catch i18n.tr("An option was rejected.");
             self.toast.show(text, monotonicMs());
             return;
         }
@@ -1047,7 +1047,7 @@ pub const App = struct {
     fn showConflictingOptionError(screen: *settings_screen.SettingsScreen, name: []const u8) void {
         showOptionError(
             screen,
-            "Option '{option}' is managed by Settings and cannot also appear in extra mpv options.",
+            "Option '{option}' is managed by Settings and cannot also appear in custom options.",
             name,
         );
     }
@@ -1154,7 +1154,7 @@ pub const App = struct {
             return;
         };
         screen.collectOptions(self.allocator, &next.mpv_options) catch |err| {
-            screen.showError(collectSettingsError(err, i18n.tr("Unable to read extra mpv options.")));
+            screen.showError(collectSettingsError(err, i18n.tr("Unable to read custom options.")));
             return;
         };
         preferences.validatePreferences(&next) catch |err| {
@@ -1310,13 +1310,13 @@ pub const App = struct {
             error.FileTooLarge => i18n.tr("Preferences are too large."),
             error.InvalidJson => i18n.tr("Invalid preferences file."),
             error.UnsupportedVersion => i18n.tr("Unsupported preferences version."),
-            error.TooManyOptions => i18n.tr("Too many extra mpv options."),
+            error.TooManyOptions => i18n.tr("Too many custom options."),
             error.InvalidOptionName => i18n.tr("Option names must be 1 to 64 bytes using only letters, digits, '.', '_' or '-'."),
             error.InvalidOptionValue => i18n.tr("Option values must be non-empty single-line text up to 512 bytes."),
-            error.DuplicateOption => i18n.tr("Each mpv option may only be listed once."),
-            error.ReservedOption => i18n.tr("Reserved mpv options cannot be overridden."),
+            error.DuplicateOption => i18n.tr("Each option may only be listed once."),
+            error.ReservedOption => i18n.tr("Reserved options cannot be overridden."),
             error.InvalidSettingValue => i18n.tr("A setting value is invalid."),
-            error.ConflictingOption => i18n.tr("An option managed by Settings cannot also appear in extra mpv options."),
+            error.ConflictingOption => i18n.tr("An option managed by Settings cannot also appear in custom options."),
         };
     }
 

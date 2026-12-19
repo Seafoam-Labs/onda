@@ -5,6 +5,30 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Settings copy clarification, December 19, 2026
+
+- Clarified the settings screens without changing their data models or adding
+  new option-editing behavior:
+  - removed engine-specific language from regular playback/video/audio setting
+    descriptions and the Playback card intro so they describe onda behavior
+    instead of naming mpv;
+  - reworked the Advanced screen copy: page subtitle "Power-user options for
+    the player", card title "Custom options", description explaining that
+    options are passed to the player engine using mpv.conf-style names/values,
+    are saved only in onda's preferences, managed options belong on their own
+    pages, and restart-only/removed options apply after restart;
+  - kept the concrete `speed` / `1.25` example and visible Option name / Option
+    value column headings above the existing row editor;
+  - aligned user-facing validation, recovery, and reload messages with "custom
+    options" terminology.
+- Checks actually run:
+  - `zig build`: pass.
+  - `zig build test`: pass, **113/113**.
+  - `zig build test -Doptimize=ReleaseSafe`: pass.
+  - `zig fmt --check src`: clean.
+  - `git diff --check`: clean.
+- No live GUI verification was performed for this copy/layout change.
+
 ## Code review fixes Batch 5: final robustness cleanup, December 18, 2026
 
 - `src/controller/preferences.zig`:

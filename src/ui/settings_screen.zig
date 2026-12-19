@@ -68,7 +68,7 @@ fn pageSubtitle(page: Page) [:0]const u8 {
         .audio => i18n.tr("Audio output and track defaults."),
         .subtitles => i18n.tr("Subtitle display and track defaults."),
         .interface => i18n.tr("Window and interface preferences."),
-        .advanced => i18n.tr("Extra mpv options applied to the player."),
+        .advanced => i18n.tr("Power-user options for the player."),
     };
 }
 
@@ -126,15 +126,15 @@ fn settingTitle(id: settings.SettingId) [:0]const u8 {
 
 fn settingDescription(id: settings.SettingId) [:0]const u8 {
     return switch (id) {
-        .playback_keep_open => i18n.tr("Choose what mpv does when the current file ends."),
+        .playback_keep_open => i18n.tr("Choose what happens when the current file ends."),
         .playback_keep_open_pause => i18n.tr("Pause at end-of-file when Keep open is active."),
         .playback_start_paused => i18n.tr("Open new files paused instead of starting playback immediately."),
-        .playback_shuffle => i18n.tr("Shuffle files and loaded playlists using mpv's shuffle option."),
-        .playback_hr_seek => i18n.tr("Control when mpv uses precise seeks beyond keyframes."),
-        .video_hwdec => i18n.tr("Use hardware video decoding when available; mpv falls back to software if needed."),
+        .playback_shuffle => i18n.tr("Shuffle files and loaded playlists."),
+        .playback_hr_seek => i18n.tr("Control when the player uses precise seeks beyond keyframes."),
+        .video_hwdec => i18n.tr("Use hardware video decoding when available; falls back to software if needed."),
         .video_deinterlace => i18n.tr("Deinterlace interlaced video content."),
         .video_rotate => i18n.tr("Rotate the video output."),
-        .video_interpolation => i18n.tr("Enable mpv frame interpolation for smoother motion."),
+        .video_interpolation => i18n.tr("Enable frame interpolation for smoother motion."),
         .video_brightness => i18n.tr("Adjust video brightness (-100 to 100)."),
         .video_contrast => i18n.tr("Adjust video contrast (-100 to 100)."),
         .video_gamma => i18n.tr("Adjust video gamma (-100 to 100)."),
@@ -144,7 +144,7 @@ fn settingDescription(id: settings.SettingId) [:0]const u8 {
         .audio_pitch_correction => i18n.tr("Keep audio pitch unchanged when playback speed changes."),
         .audio_normalize_downmix => i18n.tr("Normalize volume when downmixing multi-channel audio."),
         .audio_delay => i18n.tr("Shift audio timing relative to video, in seconds."),
-        .audio_channels => i18n.tr("Force an output channel layout; mpv falls back automatically when needed."),
+        .audio_channels => i18n.tr("Force an output channel layout; falls back automatically when needed."),
         .audio_volume_max => i18n.tr("Upper limit for volume in percent (100 to 1000)."),
         .subtitles_auto_load => i18n.tr("Automatically load external subtitle files."),
         .subtitles_languages => i18n.tr("Language preference list for automatic subtitle selection (comma-separated, for example eng,spa; up to 256 bytes)."),
@@ -475,7 +475,7 @@ pub const SettingsScreen = struct {
         card.append(title.as(gtk.Widget));
 
         const description = pearl.widgets.label(
-            i18n.tr("These controls configure standard mpv options. Untouched controls keep your mpv configuration.").ptr,
+            i18n.tr("These controls configure playback behavior. Untouched controls keep their current values.").ptr,
             "pearl-secondary",
         );
         description.setWrap(1);
@@ -821,18 +821,42 @@ pub const SettingsScreen = struct {
         card_widget.addCssClass("onda-settings-card");
         card.setSpacing(12);
 
-        const title = pearl.widgets.label(i18n.tr("Extra mpv options").ptr, "pearl-card-title");
+        const title = pearl.widgets.label(i18n.tr("Custom options").ptr, "pearl-card-title");
         title.setWrap(0);
         title.as(gtk.Widget).setHexpand(1);
         card.append(title.as(gtk.Widget));
 
         const description = pearl.widgets.label(
-            i18n.tr("Extra mpv options are applied to the player. Options that cannot change at runtime, and removed options, apply after restart.").ptr,
+            i18n.tr("These options are passed directly to the player engine using the same option names and values as an mpv.conf line. They are saved in onda's preferences and apply only to onda; options managed by the pages above should be changed there. Options that cannot change while playing, and removed options, apply after restart.").ptr,
             "pearl-secondary",
         );
         description.setWrap(1);
         description.setMaxWidthChars(96);
         card.append(description.as(gtk.Widget));
+
+        const example = pearl.widgets.label(
+            i18n.tr("Example: option name \"speed\" with value \"1.25\".").ptr,
+            "pearl-secondary",
+        );
+        example.setWrap(1);
+        example.setMaxWidthChars(96);
+        card.append(example.as(gtk.Widget));
+
+        const headings = gtk.Box.new(.horizontal, 8);
+        const headings_widget = headings.as(gtk.Widget);
+        headings_widget.setHexpand(1);
+        const name_heading = pearl.widgets.label(i18n.tr("Option name").ptr, "pearl-secondary");
+        name_heading.setXalign(0);
+        name_heading.as(gtk.Widget).setHexpand(1);
+        const value_heading = pearl.widgets.label(i18n.tr("Option value").ptr, "pearl-secondary");
+        value_heading.setXalign(0);
+        value_heading.as(gtk.Widget).setHexpand(1);
+        const remove_spacer = gtk.Label.new("");
+        remove_spacer.as(gtk.Widget).setSizeRequest(34, -1);
+        headings.append(name_heading.as(gtk.Widget));
+        headings.append(value_heading.as(gtk.Widget));
+        headings.append(remove_spacer.as(gtk.Widget));
+        card.append(headings_widget);
 
         const entries_box = gtk.Box.new(.vertical, 8);
         const entries_widget = entries_box.as(gtk.Widget);
@@ -866,8 +890,8 @@ pub const SettingsScreen = struct {
             dropdown.setSelected(@intCast(controlsHideIndex(prefs.interface.controls_hide)));
         }
         self.reloadAdvancedRows(prefs.mpv_options.items) catch |err| {
-            std.log.err("failed to reload extra mpv options: {s}", .{@errorName(err)});
-            self.showError(i18n.tr("Unable to load extra mpv options."));
+            std.log.err("failed to reload custom options: {s}", .{@errorName(err)});
+            self.showError(i18n.tr("Unable to load custom options."));
         };
     }
 
@@ -1172,7 +1196,7 @@ pub const SettingsScreen = struct {
     fn onAddClicked(_: *gtk.Button, self: *SettingsScreen) callconv(.c) void {
         if (self.shutting_down) return;
         if (self.rows.items.len >= preferences.max_options) {
-            self.showError(i18n.tr("Too many extra mpv options."));
+            self.showError(i18n.tr("Too many custom options."));
             self.updateAddOptionButton();
             return;
         }
