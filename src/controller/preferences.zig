@@ -3,6 +3,7 @@
 const std = @import("std");
 const glib = @import("glib2");
 const appearance = @import("appearance.zig");
+const player = @import("../player/player.zig");
 const settings = @import("settings.zig");
 
 pub const schema_version: u32 = 2;
@@ -48,6 +49,7 @@ pub const ParseError = error{
     InvalidOptionName,
     InvalidOptionValue,
     DuplicateOption,
+    ReservedOption,
     InvalidSettingValue,
     ConflictingOption,
 };
@@ -78,10 +80,18 @@ pub fn validateOptions(options: []const Option) ParseError!void {
     if (options.len > max_options) return error.TooManyOptions;
     for (options, 0..) |option, index| {
         try validateOption(option.name, option.value);
+        if (player.isReservedOption(option.name)) return error.ReservedOption;
         for (options[0..index]) |previous| {
             if (std.mem.eql(u8, previous.name, option.name)) return error.DuplicateOption;
         }
     }
+}
+
+pub fn reservedOptionName(options: []const Option) ?[]const u8 {
+    for (options) |option| {
+        if (player.isReservedOption(option.name)) return option.name;
+    }
+    return null;
 }
 
 pub fn validatePreferences(prefs: *const Preferences) ParseError!void {
@@ -519,6 +529,8 @@ test "preferences reject malformed, unknown, duplicate and invalid options" {
     try std.testing.expectError(error.InvalidOptionName, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"bad name\",\"value\":\"1\"}]}"));
     try std.testing.expectError(error.InvalidOptionValue, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"speed\",\"value\":\"\"}]}"));
     try std.testing.expectError(error.DuplicateOption, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"speed\",\"value\":\"1\"},{\"name\":\"speed\",\"value\":\"2\"}]}"));
+    try std.testing.expectError(error.ReservedOption, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"vo\",\"value\":\"gpu\"}]}"));
+    try std.testing.expectError(error.ReservedOption, parse(allocator, "{\"version\":2,\"mpv_options\":[{\"name\":\"fullscreen\",\"value\":\"yes\"},{\"name\":\"config\",\"value\":\"no\"}]}"));
 }
 
 test "preferences migrate v1 and round-trip typed playback overrides" {

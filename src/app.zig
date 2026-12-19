@@ -41,6 +41,11 @@ const top_bar = @import("ui/top_bar.zig");
 
 const FileChooserMode = enum { open, append };
 
+const AppliedOption = struct {
+    name: [:0]const u8,
+    previous: ?[:0]u8,
+};
+
 pub const App = struct {
     allocator: std.mem.Allocator,
     gtk_app: *gtk.Application,
@@ -560,25 +565,33 @@ pub const App = struct {
 
     fn reportPreferencesNotices(self: *App) void {
         if (!self.ui_initialized) return;
+        const reset = self.preferences_reset;
+        const recovered = self.preferences_recovered;
+        self.preferences_reset = false;
+        self.preferences_recovered = false;
         if (self.option_issues.items.len > 0 and !self.option_issues_reported) {
             self.option_issues_reported = true;
             const issue = self.option_issues.items[0];
-            var buffer: [512]u8 = undefined;
+            var buffer: [768]u8 = undefined;
+            const template: [:0]const u8 = if (reset)
+                "Preferences reset; option '{option}' rejected: {error}"
+            else if (recovered)
+                "Preferences recovered; option '{option}' rejected: {error}"
+            else
+                "Option '{option}' rejected: {error}";
             const text = i18n.format(
                 &buffer,
-                "Option '{option}' rejected: {error}",
+                template,
                 &.{ .{ .name = "option", .value = issue.name }, .{ .name = "error", .value = issue.detail } },
             ) catch i18n.tr("An mpv option was rejected.");
             self.toast.show(text, monotonicMs());
             return;
         }
-        if (self.preferences_reset) {
-            self.preferences_reset = false;
+        if (reset) {
             self.toast.show(i18n.tr("Preferences reset to defaults due to invalid configuration"), monotonicMs());
             return;
         }
-        if (self.preferences_recovered) {
-            self.preferences_recovered = false;
+        if (recovered) {
             self.toast.show(i18n.tr("Preferences recovered from last saved copy"), monotonicMs());
         }
     }
@@ -1032,20 +1045,59 @@ pub const App = struct {
         showOptionError(screen, "Option '{option}' is listed more than once.", name);
     }
 
+    fn rollbackAppliedOptions(self: *App, applied: *std.ArrayList(AppliedOption)) void {
+        var index = applied.items.len;
+        while (index > 0) {
+            index -= 1;
+            const entry = applied.items[index];
+            if (entry.previous) |previous| {
+                switch (self.player.applyRuntimeOption(entry.name, previous)) {
+                    .applied, .requires_restart => {},
+                    .rejected => |err| std.log.warn(
+                        "failed to roll back option '{s}': {s}",
+                        .{ entry.name, @errorName(err) },
+                    ),
+                }
+            }
+        }
+    }
+
+    fn freeAppliedOptions(self: *App, applied: *std.ArrayList(AppliedOption)) void {
+        for (applied.items) |entry| {
+            if (entry.previous) |previous| self.allocator.free(previous);
+        }
+        applied.deinit(self.allocator);
+        applied.* = .empty;
+    }
+
     fn applySettingsOption(
         self: *App,
         screen: *settings_screen.SettingsScreen,
         name: [:0]const u8,
         value: [:0]const u8,
         restart_needed: *bool,
+        applied: *std.ArrayList(AppliedOption),
     ) bool {
+        const previous = self.player.getPropertyString(name) catch null;
         switch (self.player.applyRuntimeOption(name, value)) {
-            .applied => return true,
+            .applied => {
+                applied.append(self.allocator, .{ .name = name, .previous = previous }) catch {
+                    if (previous) |old| {
+                        _ = self.player.applyRuntimeOption(name, old);
+                        self.allocator.free(old);
+                    }
+                    screen.showError(i18n.tr("Out of memory."));
+                    return false;
+                };
+                return true;
+            },
             .requires_restart => {
+                if (previous) |old| self.allocator.free(old);
                 restart_needed.* = true;
                 return true;
             },
             .rejected => |err| {
+                if (previous) |old| self.allocator.free(old);
                 var buffer: [512]u8 = undefined;
                 const text = i18n.format(
                     &buffer,
@@ -1058,33 +1110,40 @@ pub const App = struct {
         }
     }
 
+    fn collectSettingsError(err: settings_model.SetError, invalid_message: [:0]const u8) [:0]const u8 {
+        return switch (err) {
+            error.OutOfMemory => i18n.tr("Out of memory."),
+            error.InvalidValue => invalid_message,
+        };
+    }
+
     fn onSettingsSave(context: *anyopaque, screen: *settings_screen.SettingsScreen) void {
         const self = actionApp(context) orelse return;
         if (self.shutting_down) return;
         var next: preferences.Preferences = .{};
         defer next.deinit(self.allocator);
-        screen.collectPlayback(&next.playback) catch {
-            screen.showError(i18n.tr("Unable to read preferences."));
+        screen.collectPlayback(&next.playback) catch |err| {
+            screen.showError(collectSettingsError(err, i18n.tr("Playback settings contain an invalid value.")));
             return;
         };
-        screen.collectVideo(&next.video) catch {
-            screen.showError(i18n.tr("Unable to read preferences."));
+        screen.collectVideo(&next.video) catch |err| {
+            screen.showError(collectSettingsError(err, i18n.tr("Video settings contain an invalid value.")));
             return;
         };
-        screen.collectAudio(&next.audio) catch {
-            screen.showError(i18n.tr("Unable to read preferences."));
+        screen.collectAudio(&next.audio) catch |err| {
+            screen.showError(collectSettingsError(err, i18n.tr("Audio settings contain an invalid value; language lists are limited to 256 bytes.")));
             return;
         };
-        screen.collectSubtitles(&next.subtitles) catch {
-            screen.showError(i18n.tr("Unable to read preferences."));
+        screen.collectSubtitles(&next.subtitles) catch |err| {
+            screen.showError(collectSettingsError(err, i18n.tr("Subtitle settings contain an invalid value; language lists are limited to 256 bytes.")));
             return;
         };
-        screen.collectInterface(&next.interface) catch {
-            screen.showError(i18n.tr("Unable to read preferences."));
+        screen.collectInterface(&next.interface) catch |err| {
+            screen.showError(collectSettingsError(err, i18n.tr("Interface settings contain an invalid value.")));
             return;
         };
-        screen.collectOptions(self.allocator, &next.mpv_options) catch {
-            screen.showError(i18n.tr("Unable to read preferences."));
+        screen.collectOptions(self.allocator, &next.mpv_options) catch |err| {
+            screen.showError(collectSettingsError(err, i18n.tr("Unable to read extra mpv options.")));
             return;
         };
         preferences.validatePreferences(&next) catch |err| {
@@ -1099,6 +1158,13 @@ pub const App = struct {
                 error.DuplicateOption => {
                     if (preferences.duplicateOptionName(next.mpv_options.items)) |name| {
                         showDuplicateOptionError(screen, name);
+                    } else {
+                        screen.showError(preferencesErrorText(err));
+                    }
+                },
+                error.ReservedOption => {
+                    if (preferences.reservedOptionName(next.mpv_options.items)) |name| {
+                        showReservedOptionError(screen, name);
                     } else {
                         screen.showError(preferencesErrorText(err));
                     }
@@ -1159,21 +1225,30 @@ pub const App = struct {
             return;
         };
 
+        var applied_options: std.ArrayList(AppliedOption) = .empty;
+        defer self.freeAppliedOptions(&applied_options);
         var restart_needed = false;
         for (new_typed_options.items) |option| {
             if (typedOptionUnchanged(old_typed_options.items, option)) continue;
-            if (!self.applySettingsOption(screen, option.name, option.value, &restart_needed)) return;
+            if (!self.applySettingsOption(screen, option.name, option.value, &restart_needed, &applied_options)) {
+                self.rollbackAppliedOptions(&applied_options);
+                return;
+            }
         }
         for (old_typed_options.items) |option| {
             if (typedOptionPresent(new_typed_options.items, option.name)) continue;
             const default_value = settings_model.defaultValueForOption(option.name) orelse continue;
             const formatted = settings_model.formatValue(self.allocator, default_value) catch {
                 screen.showError(i18n.tr("Out of memory."));
+                self.rollbackAppliedOptions(&applied_options);
                 return;
             };
-            const applied = self.applySettingsOption(screen, option.name, formatted, &restart_needed);
+            const applied = self.applySettingsOption(screen, option.name, formatted, &restart_needed, &applied_options);
             self.allocator.free(formatted);
-            if (!applied) return;
+            if (!applied) {
+                self.rollbackAppliedOptions(&applied_options);
+                return;
+            }
         }
         for (self.preferences.mpv_options.items) |option| {
             if (optionPresent(next.mpv_options.items, option.name)) continue;
@@ -1181,11 +1256,15 @@ pub const App = struct {
         }
         for (next.mpv_options.items) |option| {
             if (preferencesOptionUnchanged(self.preferences.mpv_options.items, option)) continue;
-            if (!self.applySettingsOption(screen, option.name, option.value, &restart_needed)) return;
+            if (!self.applySettingsOption(screen, option.name, option.value, &restart_needed, &applied_options)) {
+                self.rollbackAppliedOptions(&applied_options);
+                return;
+            }
         }
 
         const paths = self.preferences_paths orelse {
             screen.showError(i18n.tr("Preferences storage is unavailable."));
+            self.rollbackAppliedOptions(&applied_options);
             return;
         };
         preferences.save(self.allocator, paths, &next) catch |err| {
@@ -1197,6 +1276,7 @@ pub const App = struct {
                 &.{.{ .name = "error", .value = @errorName(err) }},
             ) catch i18n.tr("The operation failed.");
             screen.showError(text);
+            self.rollbackAppliedOptions(&applied_options);
             return;
         };
         self.preferences.deinit(self.allocator);
@@ -1220,9 +1300,10 @@ pub const App = struct {
             error.InvalidJson => i18n.tr("Invalid preferences file."),
             error.UnsupportedVersion => i18n.tr("Unsupported preferences version."),
             error.TooManyOptions => i18n.tr("Too many extra mpv options."),
-            error.InvalidOptionName => i18n.tr("Option names must use only letters, digits, '.', '_' or '-'."),
-            error.InvalidOptionValue => i18n.tr("Option values must be non-empty single-line text."),
+            error.InvalidOptionName => i18n.tr("Option names must be 1 to 64 bytes using only letters, digits, '.', '_' or '-'."),
+            error.InvalidOptionValue => i18n.tr("Option values must be non-empty single-line text up to 512 bytes."),
             error.DuplicateOption => i18n.tr("Each mpv option may only be listed once."),
+            error.ReservedOption => i18n.tr("Reserved mpv options cannot be overridden."),
             error.InvalidSettingValue => i18n.tr("A setting value is invalid."),
             error.ConflictingOption => i18n.tr("An option managed by Settings cannot also appear in extra mpv options."),
         };

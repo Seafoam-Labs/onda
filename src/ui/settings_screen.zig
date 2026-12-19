@@ -140,14 +140,14 @@ fn settingDescription(id: settings.SettingId) [:0]const u8 {
         .video_gamma => i18n.tr("Adjust video gamma (-100 to 100)."),
         .video_saturation => i18n.tr("Adjust video saturation (-100 to 100)."),
         .video_hue => i18n.tr("Adjust video hue (-100 to 100)."),
-        .audio_languages => i18n.tr("Language preference list for automatic audio track selection (comma-separated, for example eng,jpn)."),
+        .audio_languages => i18n.tr("Language preference list for automatic audio track selection (comma-separated, for example eng,jpn; up to 256 bytes)."),
         .audio_pitch_correction => i18n.tr("Keep audio pitch unchanged when playback speed changes."),
         .audio_normalize_downmix => i18n.tr("Normalize volume when downmixing multi-channel audio."),
         .audio_delay => i18n.tr("Shift audio timing relative to video, in seconds."),
         .audio_channels => i18n.tr("Force an output channel layout; mpv falls back automatically when needed."),
         .audio_volume_max => i18n.tr("Upper limit for volume in percent (100 to 1000)."),
         .subtitles_auto_load => i18n.tr("Automatically load external subtitle files."),
-        .subtitles_languages => i18n.tr("Language preference list for automatic subtitle selection (comma-separated, for example eng,spa)."),
+        .subtitles_languages => i18n.tr("Language preference list for automatic subtitle selection (comma-separated, for example eng,spa; up to 256 bytes)."),
         .subtitles_embedded_fonts => i18n.tr("Use fonts embedded in subtitle files."),
         .subtitles_font_size => i18n.tr("Subtitle font size (1 to 9000)."),
         .subtitles_position => i18n.tr("Subtitle vertical position (0 is top, 100 is bottom, up to 150)."),
@@ -805,7 +805,7 @@ pub const SettingsScreen = struct {
     }
 
     fn appendClearButton(self: *SettingsScreen, control_row: *gtk.Box) *gtk.Button {
-        const clear = pearl.widgets.iconButton("view-refresh-symbolic", i18n.tr("Clear override and use mpv default").ptr);
+        const clear = pearl.widgets.iconButton("view-refresh-symbolic", i18n.tr("Clear override and restore default value").ptr);
         const clear_widget = clear.as(gtk.Widget);
         clear_widget.addCssClass("flat");
         clear_widget.setValign(.center);
@@ -854,11 +854,11 @@ pub const SettingsScreen = struct {
 
     pub fn reload(self: *SettingsScreen, prefs: *const preferences.Preferences, effective: *const settings.Effective) void {
         if (self.shutting_down) return;
-        self.reloadRows(self.playback_rows.items, &prefs.playback, &effective.playback, effective);
-        self.reloadRows(self.video_rows.items, &prefs.video, &effective.video, effective);
-        self.reloadRows(self.audio_rows.items, &prefs.audio, &effective.audio, effective);
-        self.reloadRows(self.subtitles_rows.items, &prefs.subtitles, &effective.subtitles, effective);
-        self.reloadRows(self.interface_rows.items, &prefs.interface, &effective.interface, effective);
+        self.reloadRows(self.playback_rows.items, &prefs.playback, &effective.playback, effective) catch return self.showError(i18n.tr("Out of memory."));
+        self.reloadRows(self.video_rows.items, &prefs.video, &effective.video, effective) catch return self.showError(i18n.tr("Out of memory."));
+        self.reloadRows(self.audio_rows.items, &prefs.audio, &effective.audio, effective) catch return self.showError(i18n.tr("Out of memory."));
+        self.reloadRows(self.subtitles_rows.items, &prefs.subtitles, &effective.subtitles, effective) catch return self.showError(i18n.tr("Out of memory."));
+        self.reloadRows(self.interface_rows.items, &prefs.interface, &effective.interface, effective) catch return self.showError(i18n.tr("Out of memory."));
         if (self.theme_dropdown) |dropdown| {
             dropdown.setSelected(@intCast(themeModeIndex(prefs.interface.theme)));
         }
@@ -877,9 +877,10 @@ pub const SettingsScreen = struct {
         prefs_section: anytype,
         effective_section: anytype,
         effective: *const settings.Effective,
-    ) void {
+    ) settings.SetError!void {
         for (rows) |*row| {
             self.clearRowLoadedText(row);
+            row.effective = row.spec.default;
             const override = prefs_section.getValue(row.spec.id);
             var effective_value = effective_section.getValue(row.spec.id);
             if (effective_value == null) {
@@ -903,10 +904,9 @@ pub const SettingsScreen = struct {
             var final_effective = settings.normalizeValue(row.spec, effective_value orelse row.spec.default);
             if (row.spec.kind == .text) {
                 if (final_effective == .text) {
-                    if (self.allocator.dupeSentinel(u8, final_effective.text, 0) catch null) |owned| {
-                        row.effective_text = owned;
-                        final_effective = .{ .text = owned };
-                    }
+                    const owned = try self.allocator.dupeSentinel(u8, final_effective.text, 0);
+                    row.effective_text = owned;
+                    final_effective = .{ .text = owned };
                 }
             }
             const display = override orelse final_effective;
@@ -1220,6 +1220,9 @@ pub const SettingsScreen = struct {
         for (self.subtitles_rows.items) |*row| {
             if (updateNumberLabel(row, scale)) return;
         }
+        for (self.interface_rows.items) |*row| {
+            if (updateNumberLabel(row, scale)) return;
+        }
     }
 };
 
@@ -1237,7 +1240,6 @@ fn resetSettingRow(rows: []SettingsScreen.SettingRow, reset: *gtk.Button) bool {
         if (row_reset != reset) continue;
         setSettingRowValue(row, row.spec.default) catch return true;
         row.reset_pending = true;
-        reset.as(gtk.Widget).setVisible(0);
         return true;
     }
     return false;

@@ -5,6 +5,53 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Code review fixes Batch 1: settings and preferences, December 18, 2026
+
+- `src/app.zig`:
+  - settings Save is now transactional for runtime option changes: each
+    runtime-applied option records its previous value via
+    `Player.getPropertyString`, and any later rejection, allocation failure,
+    or `preferences.save` failure rolls back previously applied options in
+    reverse order; previous-value strings are freed on all paths;
+  - validation errors for reserved options now name the offending option;
+  - collection failures report section-specific invalid-value messages
+    (including the 256-byte language-list limit) instead of generic
+    "Unable to read preferences." errors, and OutOfMemory errors are reported
+    distinctly;
+  - startup option-issue notices combine with recovery/reset notices and always
+    consume the recovery/reset flags so neither warning is silently dropped.
+- `src/controller/preferences.zig`:
+  - `validateOptions`/`validatePreferences` now reject reserved §5.1 option
+    names during parsing/serialization (`error.ReservedOption`), so invalid
+    preference files fall back through `last-good.json`/defaults instead of
+    loading a reserved Advanced row that blocks every later Save;
+  - added `reservedOptionName` helper and parser tests for reserved v1/v2
+    files.
+- `src/controller/settings.zig`:
+  - `loadEffectiveSpec` no longer reads transient `pause`/`fullscreen`
+    properties as effective values for the `playback_start_paused` and
+    `interface_start_fullscreen` startup preferences; untouched controls use
+    the catalog default baseline instead of mirroring current playback/window
+    state;
+  - text `valueEql` compares trimmed language-list text so whitespace-only edits
+    do not create explicit overrides or defeat Reset; added assertions.
+- `src/ui/settings_screen.zig`:
+  - `reloadRows` now propagates OOM for effective-text copies instead of
+    retaining a dangling pointer into the temporary `Effective`, and resets
+    each row's effective baseline before reloading;
+  - Reset keeps its clear button available for repeated edits instead of
+    hiding it permanently, and its tooltip now accurately says it restores the
+    default value;
+  - language descriptions document the 256-byte limit;
+  - numeric label updates include Interface rows for future sliders/spins.
+- Checks actually run:
+  - `zig build`: pass.
+  - `zig build test`: pass, **107/107**.
+  - `zig build test -Doptimize=ReleaseSafe`: pass.
+  - `zig fmt --check src`: clean.
+  - `git diff --check`: clean.
+- No live GUI verification was performed for these fixes.
+
 ## Phase 5 settings Batch 6: Advanced integration, polish, and wrap-up, December 18, 2026
 
 - `src/controller/preferences.zig`: added `duplicateOptionName` and

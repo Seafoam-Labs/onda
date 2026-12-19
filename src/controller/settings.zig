@@ -1141,7 +1141,11 @@ pub fn valueEql(a: Value, b: Value) bool {
             .flag, .choice, .text => false,
         },
         .text => |left| switch (b) {
-            .text => |right| std.mem.eql(u8, left, right),
+            .text => |right| std.mem.eql(
+                u8,
+                std.mem.trim(u8, left, " \t\r\n"),
+                std.mem.trim(u8, right, " \t\r\n"),
+            ),
             .flag, .choice, .number => false,
         },
     };
@@ -1271,9 +1275,13 @@ fn loadEffectiveSpec(
         .flag => {
             const enabled = player_ref.getPropertyFlag(spec.mpv_name) catch null orelse return;
             switch (spec.id) {
-                .playback_keep_open_pause, .playback_start_paused, .playback_shuffle => {
+                .playback_keep_open_pause, .playback_shuffle => {
                     result.playback.setValue(allocator, spec.id, .{ .flag = enabled }) catch {};
                 },
+                // Start paused/fullscreen are startup preferences. Their mpv
+                // properties mirror transient playback/window state, so use
+                // the catalog default as the effective baseline instead.
+                .playback_start_paused, .interface_start_fullscreen => {},
                 .video_interpolation => {
                     result.video.setValue(allocator, spec.id, .{ .flag = enabled }) catch {};
                 },
@@ -1283,7 +1291,7 @@ fn loadEffectiveSpec(
                 .subtitles_embedded_fonts => {
                     result.subtitles.setValue(allocator, spec.id, .{ .flag = enabled }) catch {};
                 },
-                .interface_cursor_autohide_fs_only, .interface_start_fullscreen => {
+                .interface_cursor_autohide_fs_only => {
                     result.interface.setValue(allocator, spec.id, .{ .flag = enabled }) catch {};
                 },
                 else => {},
@@ -1624,6 +1632,8 @@ test "playback effective values parse flags and choices" {
     try std.testing.expect(valueEql(.{ .number = 1.5 }, .{ .number = 1.5 }));
     try std.testing.expect(!valueEql(.{ .number = 1.5 }, .{ .number = -1.5 }));
     try std.testing.expect(!valueEql(.{ .number = 1.0 }, .{ .flag = true }));
+    try std.testing.expect(valueEql(.{ .text = "eng " }, .{ .text = "eng" }));
+    try std.testing.expect(valueEql(.{ .text = " " }, .{ .text = "" }));
 }
 
 test "numeric slider values snap to their catalog step and range" {
