@@ -5,6 +5,40 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Code review fixes Batch 3: theme, top bar, and controls visibility, December 18, 2026
+
+- `src/controller/theme_observer.zig`:
+  - palette monitoring now watches `$XDG_RUNTIME_DIR/pearl` when it exists and
+    falls back to watching `$XDG_RUNTIME_DIR` until `pearl` is created, then
+    re-arms the directory monitor; if `pearl` is removed it reverts to the
+    parent watch and refreshes;
+  - directory events now inspect both `file` and `other_file` so Pearl's atomic
+    `appearance.json.tmp` → `appearance.json` renames trigger palette reloads;
+  - transient parse/read errors retain the last valid published palette while a
+    genuinely missing/deleted file clears it;
+  - portal startup is asynchronous: `gio.busGet` plus async `Read` calls for
+    `color-scheme`/`reduced-motion` with a `GCancellable` instead of blocking
+    `App.init` on synchronous portal calls; results notify through the normal
+    theme callback path.
+- `src/ui/overlay_style.zig`: added `pearl-reduced-motion` overrides disabling
+  transitions/animations on the top-bar overlay, control bar, playlist panel,
+  and settings screen at the app-sheet priority.
+- `src/app.zig`:
+  - entering fullscreen refreshes controls activity so `fullscreen_only`
+    visibility does not start hidden;
+  - opening settings syncs the top-bar Playlist toggle to hidden and closing
+    restores it; playlist visibility changes while settings is open keep the
+    top-bar toggle consistent.
+- Headless private-bus smoke re-run with isolated runtime dir and no `pearl`
+  directory: startup/MRPIS succeeded with no GLib criticals.
+- Checks actually run:
+  - `zig build`: pass.
+  - `zig build test`: pass, **111/111**.
+  - `zig build test -Doptimize=ReleaseSafe`: pass.
+  - `zig fmt --check src`: clean.
+  - `git diff --check`: clean.
+- No live GUI verification was performed for these fixes.
+
 ## Code review fixes Batch 2: MPRIS and player options, December 18, 2026
 
 - `src/player/player.zig`:

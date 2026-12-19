@@ -987,6 +987,7 @@ pub const App = struct {
         self.settings_screen.setVisible(visible);
         self.input.setKeyForwardingEnabled(!visible);
         self.top_bar.setPreferencesOpen(visible);
+        self.top_bar.setPlaylistOpen(self.playlist_visible and !visible);
         self.top_bar.setPinnedVisible(visible);
         if (visible) {
             self.reloadSettingsScreen();
@@ -1545,7 +1546,7 @@ pub const App = struct {
                 self.refreshPointerOverControls();
             }
         }
-        self.top_bar.setPlaylistOpen(visible);
+        self.top_bar.setPlaylistOpen(visible and !self.settings_visible);
         if (visible and !self.settings_visible) {
             self.showControlsActivity();
             self.syncCursor(monotonicMs());
@@ -1859,6 +1860,7 @@ pub const App = struct {
         if (self.controls_hovered or self.panel_hovered) {
             self.setPointerSuppressed(true);
         }
+        if (fullscreen) self.showControlsActivity();
         self.refreshPointerOverControls();
         self.applyControlsVisibility();
     }

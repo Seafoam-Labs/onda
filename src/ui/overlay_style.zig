@@ -243,6 +243,13 @@ const stylesheet =
     \\.onda-settings-error {
     \\  color: var(--pearl-error);
     \\}
+    \\.pearl-reduced-motion .onda-top-bar-overlay,
+    \\.pearl-reduced-motion .onda-control-bar,
+    \\.pearl-reduced-motion .onda-playlist-panel,
+    \\.pearl-reduced-motion .onda-settings-screen {
+    \\  transition: none;
+    \\  animation: none;
+    \\}
 ;
 
 pub const OverlayStyle = struct {
