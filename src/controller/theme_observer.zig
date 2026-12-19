@@ -186,25 +186,33 @@ pub const ThemeObserver = struct {
 
     fn refreshPublished(self: *ThemeObserver) bool {
         const path = self.appearance_path orelse return false;
+        const file = gio.File.newForPath(path.ptr);
+        defer file.unref();
         var next = self.palette;
-        var contents: [*]u8 = undefined;
-        var length: usize = 0;
-        var err: ?*glib.Error = null;
-        if (glib.fileGetContents(path.ptr, &contents, &length, &err) != 0) {
-            defer glib.free(@ptrCast(contents));
-            if (length <= appearance.max_published_bytes) {
-                if (appearance.parsePublished(self.allocator, contents[0..length])) |palette| {
-                    next = palette;
-                } else |_| {}
-            }
-        } else {
-            var missing = false;
-            if (err) |e| {
-                missing = e.matches(glib.fileErrorQuark(), @backingInt(glib.FileError.noent)) != 0;
-                e.free();
-            }
-            if (!missing) return false;
+        if (file.queryExists(null) == 0) {
             next = null;
+        } else {
+            var err: ?*glib.Error = null;
+            const info = file.queryInfo("standard::size", .{}, null, &err) orelse {
+                if (err) |e| e.free();
+                return false;
+            };
+            defer info.unref();
+            if (err) |e| e.free();
+            const size = info.getSize();
+            if (size < 0 or size > appearance.max_published_bytes) return false;
+
+            var contents: [*]u8 = undefined;
+            var length: usize = 0;
+            if (glib.fileGetContents(path.ptr, &contents, &length, &err) == 0) {
+                if (err) |e| e.free();
+                return false;
+            }
+            defer glib.free(@ptrCast(contents));
+            if (length > appearance.max_published_bytes) return false;
+            if (appearance.parsePublished(self.allocator, contents[0..length])) |palette| {
+                next = palette;
+            } else |_| {}
         }
         const changed = !appearance.paletteEql(self.palette, next);
         self.palette = next;

@@ -1126,6 +1126,32 @@ fn appendOption(allocator: Allocator, out: *std.ArrayList(MpvOption), name: [:0]
     try out.append(allocator, .{ .name = name, .value = formatted });
 }
 
+pub fn validValue(spec: *const OptionSpec, value: Value) bool {
+    return switch (spec.kind) {
+        .flag => switch (value) {
+            .flag => true,
+            .choice, .number, .text => false,
+        },
+        .choice => switch (value) {
+            .choice => |text| blk: {
+                for (spec.choices) |choice| {
+                    if (std.mem.eql(u8, choice.value, text)) break :blk true;
+                }
+                break :blk false;
+            },
+            .flag, .number, .text => false,
+        },
+        .number => switch (value) {
+            .number => |number| numberInRange(spec, number),
+            .flag, .choice, .text => false,
+        },
+        .text => switch (value) {
+            .text => |text| text.len == 0 or validLanguageList(text),
+            .flag, .choice, .number => false,
+        },
+    };
+}
+
 pub fn valueEql(a: Value, b: Value) bool {
     return switch (a) {
         .flag => |left| switch (b) {

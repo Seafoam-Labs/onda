@@ -5,6 +5,33 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Code review fixes Batch 5: final robustness cleanup, December 18, 2026
+
+- `src/controller/preferences.zig`:
+  - `readFileBounded` queries `standard::size` before reading and rejects
+    oversized files before allocating their contents; missing main files now
+    resolve directly to defaults instead of silently reviving
+    `last-good.json`;
+  - `validatePreferences` now revalidates typed section values (numeric
+    ranges/finiteness, language-list text, choice values and rotation) during
+    serialization as well as parsing;
+  - added tests for missing-main defaults and invalid typed serialization.
+- `src/controller/settings.zig`: added `validValue` catalog validation helper
+  used by preference validation.
+- `src/controller/theme_observer.zig`: `refreshPublished` queries file size
+  before reading so oversized `appearance.json` files are ignored without
+  unbounded allocation, while retaining the last valid palette.
+- `src/mpris.zig`: MPRIS `LoopStatus` now reports `Track`/`Playlist` only for
+  unbounded loops (`inf`/`always`), rather than finite loop counts; tests
+  updated.
+- Checks actually run:
+  - `zig build`: pass.
+  - `zig build test`: pass, **113/113**.
+  - `zig build test -Doptimize=ReleaseSafe`: pass.
+  - `zig fmt --check src`: clean.
+  - `git diff --check`: clean.
+- No live GUI verification was performed for these fixes.
+
 ## Code review fixes Batch 4: playlist drag/animation and input repeats, December 18, 2026
 
 - `src/ui/playlist_panel.zig`:

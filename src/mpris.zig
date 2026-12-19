@@ -137,14 +137,13 @@ fn loopStatusFromText(text: []const u8) ?LoopStatus {
     return null;
 }
 
-fn loopValueActive(value: ?[]const u8) bool {
+fn loopValueInfinite(value: ?[]const u8) bool {
     const raw = value orelse return false;
     const text = std.mem.trim(u8, raw, " \t\r\n");
     if (text.len == 0) return false;
-    if (std.mem.eql(u8, text, "0")) return false;
-    if (std.ascii.eqlIgnoreCase(text, "no")) return false;
-    if (std.ascii.eqlIgnoreCase(text, "false")) return false;
-    return true;
+    return std.ascii.eqlIgnoreCase(text, "inf") or
+        std.ascii.eqlIgnoreCase(text, "always") or
+        std.ascii.eqlIgnoreCase(text, "yes");
 }
 
 pub fn propertyAffectsSnapshot(name: []const u8) bool {
@@ -180,8 +179,8 @@ pub fn playbackStatus(st: *const state.State) PlaybackStatus {
 }
 
 pub fn loopStatus(st: *const state.State) LoopStatus {
-    if (loopValueActive(st.loop_file)) return .track;
-    if (loopValueActive(st.loop_playlist)) return .playlist;
+    if (loopValueInfinite(st.loop_file)) return .track;
+    if (loopValueInfinite(st.loop_playlist)) return .playlist;
     return .none;
 }
 
@@ -1176,9 +1175,11 @@ test "mpris maps mpv state into playback and loop enums" {
     try std.testing.expectEqual(LoopStatus.none, loopStatus(&st));
     st.loop_file = try allocator.dupeSentinel(u8, "inf", 0);
     try std.testing.expectEqual(LoopStatus.track, loopStatus(&st));
-    try std.testing.expect(loopValueActive("3"));
-    try std.testing.expect(!loopValueActive("no"));
-    try std.testing.expect(!loopValueActive("0"));
+    try std.testing.expect(loopValueInfinite("inf"));
+    try std.testing.expect(loopValueInfinite("always"));
+    try std.testing.expect(!loopValueInfinite("3"));
+    try std.testing.expect(!loopValueInfinite("no"));
+    try std.testing.expect(!loopValueInfinite("0"));
     allocator.free(st.loop_file.?);
     st.loop_file = null;
     st.loop_playlist = try allocator.dupeSentinel(u8, "inf", 0);

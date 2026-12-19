@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 const std = @import("std");
+const gio = @import("gio2");
 const glib = @import("glib2");
 const appearance = @import("appearance.zig");
 const player = @import("../player/player.zig");
@@ -94,8 +95,24 @@ pub fn reservedOptionName(options: []const Option) ?[]const u8 {
     return null;
 }
 
+fn validateSettingSection(section: anytype, specs: []const settings.OptionSpec) ParseError!void {
+    for (specs) |*spec| {
+        if (section.getValue(spec.id)) |value| {
+            if (!settings.validValue(spec, value)) return error.InvalidSettingValue;
+        }
+    }
+}
+
 pub fn validatePreferences(prefs: *const Preferences) ParseError!void {
     try validateOptions(prefs.mpv_options.items);
+    if (prefs.video.rotate) |degrees| {
+        if (!settings.validVideoRotate(degrees)) return error.InvalidSettingValue;
+    }
+    try validateSettingSection(&prefs.playback, &settings.playback_specs);
+    try validateSettingSection(&prefs.video, &settings.video_specs);
+    try validateSettingSection(&prefs.audio, &settings.audio_specs);
+    try validateSettingSection(&prefs.subtitles, &settings.subtitles_specs);
+    try validateSettingSection(&prefs.interface, &settings.interface_specs);
     if (conflictingOptionName(prefs) != null) return error.ConflictingOption;
 }
 
@@ -400,15 +417,25 @@ pub const LoadResult = struct {
 };
 
 fn readFileBounded(allocator: std.mem.Allocator, path: [:0]const u8) !?[]u8 {
+    const file = gio.File.newForPath(path.ptr);
+    defer file.unref();
+    if (file.queryExists(null) == 0) return null;
+
+    var err: ?*glib.Error = null;
+    const info = file.queryInfo("standard::size", .{}, null, &err) orelse {
+        if (err) |e| e.free();
+        return error.ReadFailed;
+    };
+    defer info.unref();
+    if (err) |e| e.free();
+    const size = info.getSize();
+    if (size < 0) return error.ReadFailed;
+    if (size > max_file_bytes) return error.FileTooLarge;
+
     var contents: [*]u8 = undefined;
     var length: usize = 0;
-    var err: ?*glib.Error = null;
     if (glib.fileGetContents(path.ptr, &contents, &length, &err) == 0) {
-        if (err) |e| {
-            const missing = e.matches(glib.fileErrorQuark(), @backingInt(glib.FileError.noent)) != 0;
-            e.free();
-            if (missing) return null;
-        }
+        if (err) |e| e.free();
         return error.ReadFailed;
     }
     defer glib.free(@ptrCast(contents));
@@ -443,6 +470,8 @@ pub fn load(allocator: std.mem.Allocator, paths: Paths) LoadResult {
             } else |_| {
                 replaced_invalid = true;
             }
+        } else {
+            return .{ .preferences = .{}, .source = .defaults };
         }
     } else |_| {
         replaced_invalid = true;
@@ -730,6 +759,32 @@ test "preferences round-trip interface preferences and reject invalid values" {
     try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"interface\":{\"theme\":\"dark\"}}"));
 }
 
+test "preferences validate typed ranges when serializing" {
+    const allocator = std.testing.allocator;
+    var prefs: Preferences = .{};
+    defer prefs.deinit(allocator);
+
+    prefs.video.rotate = 45;
+    try std.testing.expectError(error.InvalidSettingValue, serialize(allocator, &prefs));
+    prefs.video.rotate = 90;
+
+    prefs.video.brightness = 101;
+    try std.testing.expectError(error.InvalidSettingValue, serialize(allocator, &prefs));
+    prefs.video.brightness = 0;
+
+    prefs.audio.volume_max = 2000;
+    try std.testing.expectError(error.InvalidSettingValue, serialize(allocator, &prefs));
+    prefs.audio.volume_max = 130;
+
+    prefs.subtitles.languages = try allocator.dupeSentinel(u8, "eng\nspa", 0);
+    try std.testing.expectError(error.InvalidSettingValue, serialize(allocator, &prefs));
+    allocator.free(prefs.subtitles.languages.?);
+    prefs.subtitles.languages = null;
+
+    const bytes = try serialize(allocator, &prefs);
+    defer allocator.free(bytes);
+}
+
 test "preferences storage persists, recovers last-good, and falls back to defaults" {
     const allocator = std.testing.allocator;
     const dir_ptr = glib.Dir.makeTmp(null, null) orelse return error.SkipZigTest;
@@ -763,6 +818,13 @@ test "preferences storage persists, recovers last-good, and falls back to defaul
     defer loaded.preferences.deinit(allocator);
     try std.testing.expectEqual(LoadSource.main, loaded.source);
     try std.testing.expectEqualStrings("1.25", loaded.preferences.mpv_options.items[0].value);
+
+    _ = glib.remove(paths.main.ptr);
+    var missing_main = load(allocator, paths);
+    defer missing_main.preferences.deinit(allocator);
+    try std.testing.expectEqual(LoadSource.defaults, missing_main.source);
+    try std.testing.expect(!missing_main.replaced_invalid);
+    try save(allocator, paths, &prefs);
 
     try writeAtomic(paths.main, "{bad json");
     var recovered = load(allocator, paths);
