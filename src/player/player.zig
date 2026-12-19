@@ -77,6 +77,31 @@ pub fn isReservedOption(name: []const u8) bool {
     return false;
 }
 
+/// Options mpv accepts as property updates even when the setting only applies
+/// on the next mpv initialization. Updated as mpv exposes no update-flag query.
+fn isRestartOnlyOption(name: []const u8) bool {
+    const restart_only = [_][]const u8{
+        "ao",
+        "audio-client-name",
+        "gpu-api",
+        "gpu-context",
+        "gpu-dumb-mode",
+        "gpu-hwdec-interop",
+        "gpu-sw",
+        "input-builtin-bindings",
+        "input-default-bindings",
+        "input-vo-keyboard",
+        "load-scripts",
+        "script",
+        "scripts",
+        "vo",
+    };
+    for (restart_only) |candidate| {
+        if (std.mem.eql(u8, candidate, name)) return true;
+    }
+    return false;
+}
+
 pub fn errorFromCode(code: c_int) ?MpvError {
     if (code >= 0) return null;
     return switch (code) {
@@ -316,16 +341,16 @@ pub const Player = struct {
         if (errorFromCode(code)) |err| {
             if (self.optionExists(name)) {
                 switch (err) {
-                    error.PropertyFormat,
-                    error.OptionFormat,
-                    error.OptionError,
-                    error.InvalidParameter,
-                    => return .{ .rejected = err },
-                    else => return .requires_restart,
+                    error.PropertyUnavailable,
+                    error.Unsupported,
+                    error.NotImplemented,
+                    => return .requires_restart,
+                    else => return .{ .rejected = err },
                 }
             }
             return .{ .rejected = err };
         }
+        if (isRestartOnlyOption(name)) return .requires_restart;
         return .applied;
     }
 
@@ -406,6 +431,15 @@ fn appendIssue(allocator: std.mem.Allocator, issues: ?*std.ArrayList(OptionIssue
         allocator.free(owned_name);
         allocator.free(owned_detail);
     };
+}
+
+test "restart-only option classification covers known startup options" {
+    try std.testing.expect(isRestartOnlyOption("gpu-api"));
+    try std.testing.expect(isRestartOnlyOption("load-scripts"));
+    try std.testing.expect(isRestartOnlyOption("audio-client-name"));
+    try std.testing.expect(!isRestartOnlyOption("volume-max"));
+    try std.testing.expect(!isRestartOnlyOption("hwdec"));
+    try std.testing.expect(!isRestartOnlyOption("cursor-autohide"));
 }
 
 test "option overrides are exactly the spec §5.1 set" {

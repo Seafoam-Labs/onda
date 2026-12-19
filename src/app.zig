@@ -874,7 +874,11 @@ pub const App = struct {
             .play_pause => self.runCommand(&.{ "cycle", "pause" }),
             .stop => self.runCommand(&.{"stop"}),
             .play => {
-                if (!self.cache.idle_active and self.cache.pause) {
+                if (self.cache.idle_active) {
+                    if (self.cache.playlist.entries.items.len > 0) {
+                        self.runCommand(&.{ "playlist-play-index", "0" });
+                    }
+                } else if (self.cache.pause) {
                     self.runCommand(&.{ "set", "pause", "no" });
                 }
             },
@@ -896,13 +900,20 @@ pub const App = struct {
                 if (uri.len == 0) return;
                 const file = self.allocator.dupeSentinel(u8, uri, 0) catch return;
                 defer self.allocator.free(file);
-                self.loadFile(file, .replace);
+                var files = [_][:0]const u8{file};
+                self.pending.accept(self.allocator, &files, self.pendingLoader()) catch |err| {
+                    std.log.err("failed to queue MPRIS URI: {s}", .{@errorName(err)});
+                    self.showToastFormatted("Open failed: {error}", @errorName(err));
+                };
             },
             .set_volume => |volume| {
                 if (!std.math.isFinite(volume)) return;
                 const percent = @max(0, volume * 100.0);
                 var buffer: [64]u8 = undefined;
                 const text = formatZ(&buffer, "{d:.2}", .{percent}) orelse return;
+                if (self.cache.mute and percent > 0) {
+                    self.runCommand(&.{ "set", "mute", "no" });
+                }
                 self.runCommand(&.{ "set", "volume", text });
             },
             .set_rate => |rate| {
@@ -935,8 +946,7 @@ pub const App = struct {
                 }
             },
             .set_fullscreen => |fullscreen| {
-                if (self.cache.fullscreen == fullscreen) return;
-                self.runCommand(&.{ "cycle", "fullscreen" });
+                self.runCommand(&.{ "set", "fullscreen", if (fullscreen) "yes" else "no" });
             },
             .raise => self.showWindow(),
             .quit => self.gtk_app.as(gio.Application).quit(),

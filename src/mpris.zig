@@ -17,6 +17,20 @@ pub const MAX_RATE: f64 = 100.0;
 
 const uri_schemes = [_][:0]const u8{ "file", "http", "https" };
 
+fn validUtf8(text: []const u8) bool {
+    return std.unicode.utf8ValidateSlice(text);
+}
+
+fn uriSupported(uri: []const u8) bool {
+    const colon = std.mem.indexOfScalar(u8, uri, ':') orelse return false;
+    if (colon == 0) return false;
+    const scheme = uri[0..colon];
+    for (uri_schemes) |supported| {
+        if (std.ascii.eqlIgnoreCase(scheme, supported)) return true;
+    }
+    return false;
+}
+
 const introspection_xml: [:0]const u8 =
     \\<node>
     \\  <interface name="org.mpris.MediaPlayer2">
@@ -139,6 +153,7 @@ pub fn propertyAffectsSnapshot(name: []const u8) bool {
         "idle-active",
         "speed",
         "volume",
+        "mute",
         "fullscreen",
         "seekable",
         "loop-file",
@@ -171,7 +186,7 @@ pub fn loopStatus(st: *const state.State) LoopStatus {
 }
 
 pub fn canPlay(st: *const state.State) bool {
-    return !st.idle_active;
+    return !st.idle_active or st.playlist.entries.items.len > 0;
 }
 
 pub fn canPause(st: *const state.State) bool {
@@ -209,7 +224,8 @@ pub fn clampRate(value: f64) ?f64 {
     return @max(MIN_RATE, @min(MAX_RATE, value));
 }
 
-pub fn volumeFromState(volume: ?f64) f64 {
+pub fn volumeFromState(volume: ?f64, mute: bool) f64 {
+    if (mute) return 0.0;
     const value = volume orelse return 1.0;
     if (!std.math.isFinite(value) or value < 0) return 0;
     return value / 100.0;
@@ -285,7 +301,7 @@ pub const Snapshot = struct {
         snapshot.loop_status = loopStatus(st);
         snapshot.rate = rateFromState(st.speed);
         snapshot.shuffle = st.shuffle;
-        snapshot.volume = volumeFromState(st.volume);
+        snapshot.volume = volumeFromState(st.volume, st.mute);
         snapshot.can_go_next = canGoNext(st, snapshot.loop_status);
         snapshot.can_go_previous = canGoPrevious(st, snapshot.loop_status);
         snapshot.can_play = canPlay(st);
@@ -299,12 +315,14 @@ pub const Snapshot = struct {
             if (formatTrackId(&id_buffer, current, active_index.?)) |path| {
                 snapshot.track_id = try allocator.dupeSentinel(u8, path, 0);
             }
-            snapshot.title = try titleFromState(allocator, st, current);
-            if (st.metadata.artist) |artist| {
-                try appendArtists(allocator, &snapshot.artists, artist);
-            }
-            if (st.metadata.album) |album| {
-                if (album.len > 0) snapshot.album = try allocator.dupeSentinel(u8, album, 0);
+        }
+        snapshot.title = try titleFromState(allocator, st, entry);
+        if (st.metadata.artist) |artist| {
+            try appendArtists(allocator, &snapshot.artists, artist);
+        }
+        if (st.metadata.album) |album| {
+            if (album.len > 0 and validUtf8(album)) {
+                snapshot.album = try allocator.dupeSentinel(u8, album, 0);
             }
         }
 
@@ -312,20 +330,29 @@ pub const Snapshot = struct {
     }
 };
 
-fn titleFromState(allocator: std.mem.Allocator, st: *const state.State, entry: *const playlist.Entry) std.mem.Allocator.Error!?[:0]u8 {
+fn copyValidText(allocator: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error!?[:0]u8 {
+    if (text.len == 0 or !validUtf8(text)) return null;
+    return try allocator.dupeSentinel(u8, text, 0);
+}
+
+fn titleFromState(allocator: std.mem.Allocator, st: *const state.State, entry: ?*const playlist.Entry) std.mem.Allocator.Error!?[:0]u8 {
     if (st.metadata.title) |text| {
-        if (text.len > 0) return try allocator.dupeSentinel(u8, text, 0);
+        if (try copyValidText(allocator, text)) |title| return title;
     }
-    if (entry.title) |text| {
-        if (text.len > 0) return try allocator.dupeSentinel(u8, text, 0);
+    if (entry) |current| {
+        if (current.title) |text| {
+            if (try copyValidText(allocator, text)) |title| return title;
+        }
     }
     if (st.media_title) |text| {
-        if (text.len > 0) return try allocator.dupeSentinel(u8, text, 0);
+        if (try copyValidText(allocator, text)) |title| return title;
     }
-    const label = entry.displayLabel();
-    if (label.len > 0) return try allocator.dupeSentinel(u8, label, 0);
+    if (entry) |current| {
+        const label = current.displayLabel();
+        if (try copyValidText(allocator, label)) |title| return title;
+    }
     if (st.filename) |text| {
-        if (text.len > 0) return try allocator.dupeSentinel(u8, text, 0);
+        if (try copyValidText(allocator, text)) |title| return title;
     }
     return null;
 }
@@ -334,7 +361,7 @@ fn appendArtists(allocator: std.mem.Allocator, artists: *std.ArrayList([:0]u8), 
     var iterator = std.mem.splitScalar(u8, raw, ';');
     while (iterator.next()) |part| {
         const trimmed = std.mem.trim(u8, part, " \t\r\n");
-        if (trimmed.len == 0) continue;
+        if (trimmed.len == 0 or !validUtf8(trimmed)) continue;
         const owned = try allocator.dupeSentinel(u8, trimmed, 0);
         errdefer allocator.free(owned);
         try artists.append(allocator, owned);
@@ -388,15 +415,24 @@ const DictBuilder = struct {
 };
 
 fn newStringArray(items: anytype) *glib.Variant {
-    var children: [16]*glib.Variant = undefined;
-    const count = @min(items.len, children.len);
-    for (items[0..count], 0..) |item, index| {
-        children[index] = glib.Variant.newString(item.ptr);
+    var valid_count: usize = 0;
+    for (items) |item| {
+        if (validUtf8(item)) valid_count += 1;
     }
     const child_type = glib.VariantType.new("s");
     defer glib.VariantType.free(child_type);
-    const pointer: ?[*]const *glib.Variant = if (count == 0) null else children[0..count].ptr;
-    return glib.Variant.newArray(child_type, pointer, count);
+    if (valid_count == 0) return glib.Variant.newArray(child_type, null, 0);
+    const children = std.heap.c_allocator.alloc(*glib.Variant, valid_count) catch {
+        return glib.Variant.newArray(child_type, null, 0);
+    };
+    defer std.heap.c_allocator.free(children);
+    var index: usize = 0;
+    for (items) |item| {
+        if (!validUtf8(item)) continue;
+        children[index] = glib.Variant.newString(item.ptr);
+        index += 1;
+    }
+    return glib.Variant.newArray(child_type, children.ptr, valid_count);
 }
 
 fn newBool(value: bool) *glib.Variant {
@@ -405,14 +441,19 @@ fn newBool(value: bool) *glib.Variant {
 
 fn buildMetadata(snapshot: *const Snapshot) *glib.Variant {
     var dict = DictBuilder{};
-    const track_id = snapshot.track_id orelse return dict.finish();
-    dict.add("mpris:trackid", glib.Variant.newObjectPath(track_id.ptr));
+    if (snapshot.track_id) |track_id| {
+        if (validUtf8(track_id)) dict.add("mpris:trackid", glib.Variant.newObjectPath(track_id.ptr));
+    }
     if (snapshot.length_us) |length| {
         if (length >= 0) dict.add("mpris:length", glib.Variant.newInt64(length));
     }
-    if (snapshot.title) |title| dict.add("xesam:title", glib.Variant.newString(title.ptr));
+    if (snapshot.title) |title| {
+        if (validUtf8(title)) dict.add("xesam:title", glib.Variant.newString(title.ptr));
+    }
     if (snapshot.artists.items.len > 0) dict.add("xesam:artist", newStringArray(snapshot.artists.items));
-    if (snapshot.album) |album| dict.add("xesam:album", glib.Variant.newString(album.ptr));
+    if (snapshot.album) |album| {
+        if (validUtf8(album)) dict.add("xesam:album", glib.Variant.newString(album.ptr));
+    }
     return dict.finish();
 }
 
@@ -742,10 +783,14 @@ pub const Mpris = struct {
                     return false;
                 }
                 const target = actual.getBoolean() != 0;
-                if (self.snapshot.fullscreen != target) self.dispatch(.{ .set_fullscreen = target });
+                self.dispatch(.{ .set_fullscreen = target });
                 return true;
             }
-            setDbusError(dbus_error, "org.freedesktop.DBus.Error.PropertyReadOnly", "Property is read-only");
+            if (isRootReadOnlyProperty(property_name)) {
+                setDbusError(dbus_error, "org.freedesktop.DBus.Error.PropertyReadOnly", "Property is read-only");
+            } else {
+                setDbusError(dbus_error, "org.freedesktop.DBus.Error.UnknownProperty", "Unknown property");
+            }
             return false;
         }
 
@@ -806,7 +851,11 @@ pub const Mpris = struct {
             return true;
         }
 
-        setDbusError(dbus_error, "org.freedesktop.DBus.Error.PropertyReadOnly", "Property is read-only");
+        if (isPlayerReadOnlyProperty(property_name)) {
+            setDbusError(dbus_error, "org.freedesktop.DBus.Error.PropertyReadOnly", "Property is read-only");
+        } else {
+            setDbusError(dbus_error, "org.freedesktop.DBus.Error.UnknownProperty", "Unknown property");
+        }
         return false;
     }
 
@@ -875,10 +924,11 @@ pub const Mpris = struct {
             return;
         }
         if (std.mem.eql(u8, method_name, "SetPosition")) {
-            const track_id = methodStringArg(parameters, 0, "o") orelse {
+            const track_id = methodStringArgCopy(self.allocator, parameters, 0, "o") orelse {
                 returnInvalidArgs(invocation);
                 return;
             };
+            defer self.allocator.free(track_id);
             const position = methodInt64Arg(parameters, 1, "x") orelse {
                 returnInvalidArgs(invocation);
                 return;
@@ -894,16 +944,25 @@ pub const Mpris = struct {
             return;
         }
         if (std.mem.eql(u8, method_name, "OpenUri")) {
-            const uri = methodStringArg(parameters, 0, "s") orelse {
+            const uri = methodStringArgCopy(self.allocator, parameters, 0, "s") orelse {
                 returnInvalidArgs(invocation);
                 return;
             };
+            defer self.allocator.free(uri);
             if (uri.len == 0) {
                 returnInvalidArgs(invocation);
                 return;
             }
-            gio.DBusMethodInvocation.returnValue(invocation, null);
+            if (!uriSupported(uri)) {
+                gio.DBusMethodInvocation.returnDbusError(
+                    invocation,
+                    "org.freedesktop.DBus.Error.NotSupported",
+                    "Unsupported URI scheme",
+                );
+                return;
+            }
             self.dispatch(.{ .open_uri = uri });
+            gio.DBusMethodInvocation.returnValue(invocation, null);
             return;
         }
         returnUnknownMethod(invocation);
@@ -1008,12 +1067,54 @@ fn unwrapVariant(value: *glib.Variant) ?*glib.Variant {
     return glib.Variant.ref(value);
 }
 
-fn methodStringArg(parameters: *glib.Variant, index: usize, signature: []const u8) ?[]const u8 {
+fn methodStringArgCopy(
+    allocator: std.mem.Allocator,
+    parameters: *glib.Variant,
+    index: usize,
+    signature: []const u8,
+) ?[:0]u8 {
     if (parameters.nChildren() <= index) return null;
     const child = parameters.getChildValue(index);
     defer glib.Variant.unref(child);
     if (!variantIsType(child, signature)) return null;
-    return std.mem.span(child.getString(null));
+    return allocator.dupeSentinel(u8, std.mem.span(child.getString(null)), 0) catch null;
+}
+
+fn isRootReadOnlyProperty(name: []const u8) bool {
+    const properties = [_][]const u8{
+        "CanQuit",
+        "CanSetFullscreen",
+        "CanRaise",
+        "HasTrackList",
+        "Identity",
+        "DesktopEntry",
+        "SupportedUriSchemes",
+        "SupportedMimeTypes",
+    };
+    for (properties) |candidate| {
+        if (std.mem.eql(u8, candidate, name)) return true;
+    }
+    return false;
+}
+
+fn isPlayerReadOnlyProperty(name: []const u8) bool {
+    const properties = [_][]const u8{
+        "PlaybackStatus",
+        "Metadata",
+        "Position",
+        "MinimumRate",
+        "MaximumRate",
+        "CanGoNext",
+        "CanGoPrevious",
+        "CanPlay",
+        "CanPause",
+        "CanSeek",
+        "CanControl",
+    };
+    for (properties) |candidate| {
+        if (std.mem.eql(u8, candidate, name)) return true;
+    }
+    return false;
 }
 
 fn methodInt64Arg(parameters: *glib.Variant, index: usize, signature: []const u8) ?i64 {
@@ -1045,6 +1146,7 @@ fn formatZ(buffer: []u8, comptime fmt: []const u8, args: anytype) ?[:0]const u8 
 test "mpris only projects properties that affect its snapshot" {
     try std.testing.expect(propertyAffectsSnapshot("volume"));
     try std.testing.expect(propertyAffectsSnapshot("metadata"));
+    try std.testing.expect(propertyAffectsSnapshot("mute"));
     try std.testing.expect(propertyAffectsSnapshot("playlist-pos"));
     try std.testing.expect(propertyAffectsSnapshot("loop-file"));
     try std.testing.expect(!propertyAffectsSnapshot("time-pos"));
@@ -1093,9 +1195,10 @@ test "mpris converts rates, volumes and microsecond times" {
     try std.testing.expect(clampRate(0) == null);
     try std.testing.expect(clampRate(std.math.nan(f64)) == null);
 
-    try std.testing.expectEqual(@as(f64, 1.0), volumeFromState(100));
-    try std.testing.expectEqual(@as(f64, 0.5), volumeFromState(50));
-    try std.testing.expectEqual(@as(f64, 0.0), volumeFromState(-5));
+    try std.testing.expectEqual(@as(f64, 1.0), volumeFromState(100, false));
+    try std.testing.expectEqual(@as(f64, 0.5), volumeFromState(50, false));
+    try std.testing.expectEqual(@as(f64, 0.0), volumeFromState(-5, false));
+    try std.testing.expectEqual(@as(f64, 0.0), volumeFromState(100, true));
     try std.testing.expectEqual(@as(?f64, 0.0), clampVolume(-1));
     try std.testing.expect(clampVolume(std.math.inf(f64)) == null);
 
@@ -1105,6 +1208,56 @@ test "mpris converts rates, volumes and microsecond times" {
     try std.testing.expectEqual(@as(i64, 0), positionMicros(null));
     try std.testing.expectEqual(@as(i64, 0), positionMicros(-1));
     try std.testing.expectEqual(@as(i64, 2_500_000), positionMicros(2.5));
+}
+
+test "mpris validates supported URI schemes and player errors" {
+    try std.testing.expect(uriSupported("file:///tmp/song.mp3"));
+    try std.testing.expect(uriSupported("https://example.com/video.mp4"));
+    try std.testing.expect(uriSupported("HTTP://example.com/stream"));
+    try std.testing.expect(!uriSupported("ftp://example.com/song.mp3"));
+    try std.testing.expect(!uriSupported("not-a-uri"));
+    try std.testing.expect(!uriSupported(":empty-scheme"));
+    try std.testing.expect(isPlayerReadOnlyProperty("Position"));
+    try std.testing.expect(!isPlayerReadOnlyProperty("Volume"));
+    try std.testing.expect(isRootReadOnlyProperty("Identity"));
+    try std.testing.expect(!isRootReadOnlyProperty("Fullscreen"));
+}
+
+test "mpris allows replaying a retained playlist while idle" {
+    const allocator = std.testing.allocator;
+    var st: state.State = .{};
+    defer st.deinit(allocator);
+    st.idle_active = true;
+    try std.testing.expect(!canPlay(&st));
+    try st.playlist.entries.append(allocator, .{
+        .filename = try allocator.dupeSentinel(u8, "/music/song.flac", 0),
+        .id = 3,
+    });
+    try std.testing.expect(canPlay(&st));
+    try std.testing.expect(!canPause(&st));
+}
+
+test "mpris snapshot skips non-UTF-8 metadata strings" {
+    const allocator = std.testing.allocator;
+    var st: state.State = .{};
+    defer st.deinit(allocator);
+    try st.playlist.entries.append(allocator, .{
+        .filename = try allocator.dupeSentinel(u8, "/music/song.flac", 0),
+        .id = 4,
+    });
+    st.playlist.pos = 0;
+    st.metadata.title = try allocator.dupeSentinel(u8, "\xff\xfe", 0);
+    st.metadata.artist = try allocator.dupeSentinel(u8, "bad\xff;good", 0);
+    st.metadata.album = try allocator.dupeSentinel(u8, "\xff", 0);
+
+    var snapshot = try Snapshot.fromState(allocator, &st);
+    defer snapshot.deinit(allocator);
+    try std.testing.expectEqualStrings("song.flac", snapshot.title.?);
+    try std.testing.expectEqual(@as(usize, 1), snapshot.artists.items.len);
+    try std.testing.expectEqualStrings("good", snapshot.artists.items[0]);
+    try std.testing.expect(snapshot.album == null);
+    const metadata = buildMetadata(&snapshot);
+    defer glib.Variant.unref(metadata);
 }
 
 test "mpris snapshot projects track metadata and playlist navigation" {

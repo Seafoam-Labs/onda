@@ -5,6 +5,56 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Code review fixes Batch 2: MPRIS and player options, December 18, 2026
+
+- `src/player/player.zig`:
+  - classify known startup-only options (`gpu-api`, `load-scripts`,
+    `audio-client-name`, etc.) as `.requires_restart` even when mpv accepts the
+    property write, so Save shows the restart notice instead of claiming live
+    application;
+  - restrict `.requires_restart` fallback to
+    `PropertyUnavailable`/`Unsupported`/`NotImplemented`; other errors
+    (`OutOfMemory`, `PropertyError`, etc.) are reported as rejections;
+  - added a unit test for restart-only option classification.
+- `src/mpris.zig`:
+  - snapshot construction now skips non-UTF-8 metadata strings (title, artists,
+    album, filename fallback) before creating GVariant strings;
+    `buildMetadata`/`newStringArray` defensively filter invalid strings, and
+    string arrays no longer truncate at 16 entries;
+  - metadata projection no longer requires an active playlist index; title,
+    artist, album and duration are projected whenever state has them, while
+    `mpris:trackid` is added only when an active entry exists;
+  - `CanPlay` is true for idle players retaining playlist entries, and app
+    `Play` restarts the retained playlist from index 0;
+  - `mute` is observed and folded into MPRIS `Volume` (muted reports `0.0`);
+  - `Fullscreen` property sets dispatch unconditionally; app handler uses
+    absolute `set fullscreen yes/no` rather than `cycle fullscreen`;
+  - `OpenUri` validates URI schemes against `SupportedUriSchemes`, returns
+    `org.freedesktop.DBus.Error.NotSupported` for unsupported schemes, and
+    dispatches before replying success; app handler routes the URI through the
+    pending load queue instead of calling `loadFile` directly;
+  - `methodStringArgCopy` duplicates D-Bus string arguments before child
+    variant unref; `SetPosition`/`OpenUri` free the copies;
+  - unknown Player/root properties return `UnknownProperty` instead of
+    `PropertyReadOnly`;
+  - added tests for URI schemes, read-only property classification, retained
+    idle playlist playability, muted volume projection, and non-UTF-8 metadata
+    filtering.
+- `src/app.zig`: MPRIS `Play` restarts retained idle playlists, MPRIS volume
+  changes unmute when setting a positive volume, MPRIS fullscreen uses absolute
+  `set fullscreen`, and `OpenUri` uses `Pending` (preserving replace/readiness
+  ordering).
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **111/111**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+No live GUI verification was performed for these fixes.
+
 ## Code review fixes Batch 1: settings and preferences, December 18, 2026
 
 - `src/app.zig`:
