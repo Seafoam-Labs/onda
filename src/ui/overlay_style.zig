@@ -220,9 +220,6 @@ const stylesheet =
     \\  padding: 16px;
     \\  box-shadow: none;
     \\}
-    \\.onda-settings-placeholder {
-    \\  padding: 20px;
-    \\}
     \\.onda-settings-card entry {
     \\  background: var(--pearl-container);
     \\  color: var(--pearl-text);

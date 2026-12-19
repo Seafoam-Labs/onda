@@ -3,6 +3,87 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Phase 5 top bar and dedicated settings screen amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: supersede the floating top-left Preferences entry point and overlay
+  panel with a solid `GtkHeaderBar` top bar in windowed mode (native titlebar
+  carrying the `onda` brand plus Open, Playlist, and Preferences actions) and a
+  matching in-window overlay `GtkHeaderBar` in fullscreen without window
+  controls that follows controls visibility. Settings becomes a dedicated
+  full-content screen below the top bar with a `Player` (Playback, Video,
+  Audio, Subtitles) / `Application` (Interface, Advanced) sidebar, page header,
+  scrollable content, and persistent error/Cancel/Save footer.
+- Settings opens from the top-bar toggle or `Ctrl+,` (toggles closed), reloads
+  saved overrides over mpv effective values, pauses active playback with
+  `set pause yes` and resumes only if settings paused it, discards edits on
+  Cancel, hides controls and playlist, pins the fullscreen top bar, holds the
+  cursor visible, and returns focus to the video on close. While settings is
+  open keyboard events stay with GTK widgets for text entry and focus
+  navigation; opening releases held forwarded keys, Escape closes the screen,
+  and reserved `Ctrl+O`/`Ctrl+Q` still apply. Bottom-bar and fullscreen top-bar
+  visibility follow the Interface `controls_hide` preference
+  (`always`/`fullscreen_only`/`never`).
+- Sections updated: §1.2, §3 item 8, §7.2, §7.3, §7.4, §9.1, §12 Phase 5
+- Diagram: updated Interface, Input and Bootstrap nodes plus settings/user
+  action edges
+
+## Phase 5 settings schema v2 and six-page options amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: extend `preferences.json` to strict schema v2 with optional typed
+  `playback`, `video`, `audio`, `subtitles`, and `interface` sections alongside
+  raw `mpv_options`; v1 files migrate automatically preserving `mpv_options`;
+  validation rejects invalid values, duplicates, reserved options and
+  typed-vs-Advanced conflicts (UI errors name the conflicting/duplicate option);
+  defaults are omitted, saves are atomic, and `last-good.json`/defaults recovery
+  is preserved.
+- Player settings are explicit overrides over mpv's effective values and
+  `mpv.conf`: untouched controls are not persisted, non-toggle controls
+  (dropdowns, sliders, spin buttons, text) have reset/clear-override actions
+  restoring catalog defaults, unrecognized effective choices display as
+  `Current mpv value (...)` and are preserved unless changed, and empty
+  language-list text is an explicit override distinct from Reset. Save applies
+  changed runtime-capable options, restores cleared typed defaults, skips
+  unchanged Advanced options, reports restart-required/removed options via the
+  save toast, and reports rejected options in the footer error line. Advanced
+  rows reload on open and support add/remove up to the schema limit.
+- Six pages are implemented with standard mpv options: Playback (`keep-open`,
+  `keep-open-pause`, `pause`, `shuffle`, `hr-seek`), Video (`hwdec`,
+  `deinterlace`, `video-rotate`, `interpolation`, brightness/contrast/gamma/
+  saturation/hue), Audio (`alang`, `audio-pitch-correction`,
+  `audio-normalize-downmix`, `audio-delay`, `audio-channels`, `volume-max`),
+  Subtitles (`sub-auto`, `slang`, `embeddedfonts`, `sub-font-size`, `sub-pos`,
+  `sub-delay`), Interface (theme modes, bottom-bar visibility, Start fullscreen,
+  cursor auto-hide), and Advanced (extra `mpv_options`).
+- Align the §5.3 property observer table with the implemented observer set:
+  add `metadata`, `loop-file`, `loop-playlist`, `shuffle`, `cursor-autohide`,
+  and `cursor-autohide-fs-only`; remove stale unobserved entries
+  (`chapter-list`, `chapter`, `hwdec-current`, `width`/`height`,
+  `demuxer-cache-state`).
+- Sections updated: §3 item 16, §5.3, §9.1, §12 Phase 5, §12.4
+- Diagram: updated Controller node (effective settings/preferences schema v2)
+  and UI/controller settings edges
+
+## Phase 5 interface preferences and theme modes amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: add Interface app preferences `theme` (`follow_pearl` default,
+  `light`, `dark`, `native_gtk`) and `controls_hide` (`always` default,
+  `fullscreen_only`, `never`), plus mpv-backed overrides `cursor-autohide`
+  (`no`/1s/2s/3s/5s), `cursor-autohide-fs-only`, and `fullscreen` (Start
+  fullscreen). Theme modes match Phyto/Dome: Follow Pearl uses the published
+  palette/portal with GTK prefer-dark fallback; Light/Dark force stock Pearl
+  palettes and ignore published/portal color-scheme; System GTK theme
+  (`native_gtk`) selects the GTK variant for onda-local overlay CSS variables
+  and calls `Style.setWidgets(false)` so stock GTK controls follow the desktop
+  theme. Reduced motion continues to follow the portal in every mode, and
+  theme/interface changes apply live after Save.
+- Sections updated: §2 (libpearl 0.1.3), §9.1, §9.5, §12 Phase 5, §15
+  (`Style.setWidgets`)
+- Diagram: updated libpearl node (0.1.3 provider priorities), Controller theme
+  modes/effective settings, and Interface settings description
+
 ## libpearl 0.1.3 provider priority amendment — accepted December 18, 2026
 
 - Reviewer: project maintainer

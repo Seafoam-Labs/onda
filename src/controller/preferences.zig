@@ -86,6 +86,19 @@ pub fn validateOptions(options: []const Option) ParseError!void {
 
 pub fn validatePreferences(prefs: *const Preferences) ParseError!void {
     try validateOptions(prefs.mpv_options.items);
+    if (conflictingOptionName(prefs) != null) return error.ConflictingOption;
+}
+
+pub fn duplicateOptionName(options: []const Option) ?[]const u8 {
+    for (options, 0..) |option, index| {
+        for (options[0..index]) |previous| {
+            if (std.mem.eql(u8, previous.name, option.name)) return option.name;
+        }
+    }
+    return null;
+}
+
+pub fn conflictingOptionName(prefs: *const Preferences) ?[]const u8 {
     for (prefs.mpv_options.items) |option| {
         if (prefs.playback.definesOption(option.name) or
             prefs.video.definesOption(option.name) or
@@ -93,9 +106,10 @@ pub fn validatePreferences(prefs: *const Preferences) ParseError!void {
             prefs.subtitles.definesOption(option.name) or
             prefs.interface.definesOption(option.name))
         {
-            return error.ConflictingOption;
+            return option.name;
         }
     }
+    return null;
 }
 
 const FileOption = struct {
@@ -468,6 +482,32 @@ test "preferences validate and round-trip mpv options" {
     try std.testing.expectEqual(@as(usize, 1), parsed.mpv_options.items.len);
     try std.testing.expectEqualStrings("hwdec", parsed.mpv_options.items[0].name);
     try std.testing.expectEqualStrings("auto-safe", parsed.mpv_options.items[0].value);
+}
+
+test "preferences report duplicate and managed-conflict option names" {
+    const allocator = std.testing.allocator;
+    var duplicates = [_]Option{
+        .{ .name = try allocator.dupeSentinel(u8, "speed", 0), .value = try allocator.dupeSentinel(u8, "1", 0) },
+        .{ .name = try allocator.dupeSentinel(u8, "volume", 0), .value = try allocator.dupeSentinel(u8, "50", 0) },
+        .{ .name = try allocator.dupeSentinel(u8, "speed", 0), .value = try allocator.dupeSentinel(u8, "2", 0) },
+    };
+    defer for (&duplicates) |*option| option.deinit(allocator);
+    try std.testing.expectEqualStrings("speed", duplicateOptionName(&duplicates).?);
+    try std.testing.expect(duplicateOptionName(duplicates[0..2]) == null);
+
+    var prefs: Preferences = .{};
+    defer prefs.deinit(allocator);
+    try prefs.video.setValue(allocator, .video_hwdec, .{ .choice = "auto" });
+    try prefs.mpv_options.append(allocator, .{
+        .name = try allocator.dupeSentinel(u8, "speed", 0),
+        .value = try allocator.dupeSentinel(u8, "1", 0),
+    });
+    try std.testing.expect(conflictingOptionName(&prefs) == null);
+    try prefs.mpv_options.append(allocator, .{
+        .name = try allocator.dupeSentinel(u8, "hwdec", 0),
+        .value = try allocator.dupeSentinel(u8, "no", 0),
+    });
+    try std.testing.expectEqualStrings("hwdec", conflictingOptionName(&prefs).?);
 }
 
 test "preferences reject malformed, unknown, duplicate and invalid options" {

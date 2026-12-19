@@ -840,7 +840,7 @@ pub const App = struct {
         switch (action) {
             .quit => self.runCommand(&.{"quit"}),
             .open => self.openFileChooser(.open),
-            .preferences => self.setSettingsVisible(true),
+            .preferences => self.setSettingsVisible(!self.settings_visible),
         }
     }
 
@@ -962,6 +962,7 @@ pub const App = struct {
         if (self.settings_visible == visible) return;
         self.settings_visible = visible;
         self.settings_screen.setVisible(visible);
+        self.input.setKeyForwardingEnabled(!visible);
         self.top_bar.setPreferencesOpen(visible);
         self.top_bar.setPinnedVisible(visible);
         if (visible) {
@@ -1001,14 +1002,34 @@ pub const App = struct {
         self.settings_screen.reload(&self.preferences, &effective);
     }
 
-    fn showReservedOptionError(screen: *settings_screen.SettingsScreen, name: []const u8) void {
-        var buffer: [256]u8 = undefined;
+    fn showOptionError(
+        screen: *settings_screen.SettingsScreen,
+        template: [:0]const u8,
+        name: []const u8,
+    ) void {
+        var buffer: [512]u8 = undefined;
         const text = i18n.format(
             &buffer,
-            "Option '{option}' is reserved and cannot be overridden.",
+            template,
             &.{.{ .name = "option", .value = name }},
-        ) catch i18n.tr("Reserved option.");
+        ) catch i18n.tr("The operation failed.");
         screen.showError(text);
+    }
+
+    fn showReservedOptionError(screen: *settings_screen.SettingsScreen, name: []const u8) void {
+        showOptionError(screen, "Option '{option}' is reserved and cannot be overridden.", name);
+    }
+
+    fn showConflictingOptionError(screen: *settings_screen.SettingsScreen, name: []const u8) void {
+        showOptionError(
+            screen,
+            "Option '{option}' is managed by Settings and cannot also appear in extra mpv options.",
+            name,
+        );
+    }
+
+    fn showDuplicateOptionError(screen: *settings_screen.SettingsScreen, name: []const u8) void {
+        showOptionError(screen, "Option '{option}' is listed more than once.", name);
     }
 
     fn applySettingsOption(
@@ -1067,7 +1088,23 @@ pub const App = struct {
             return;
         };
         preferences.validatePreferences(&next) catch |err| {
-            screen.showError(preferencesErrorText(err));
+            switch (err) {
+                error.ConflictingOption => {
+                    if (preferences.conflictingOptionName(&next)) |name| {
+                        showConflictingOptionError(screen, name);
+                    } else {
+                        screen.showError(preferencesErrorText(err));
+                    }
+                },
+                error.DuplicateOption => {
+                    if (preferences.duplicateOptionName(next.mpv_options.items)) |name| {
+                        showDuplicateOptionError(screen, name);
+                    } else {
+                        screen.showError(preferencesErrorText(err));
+                    }
+                },
+                else => screen.showError(preferencesErrorText(err)),
+            }
             return;
         };
         for (next.mpv_options.items) |option| {
@@ -1138,7 +1175,12 @@ pub const App = struct {
             self.allocator.free(formatted);
             if (!applied) return;
         }
+        for (self.preferences.mpv_options.items) |option| {
+            if (optionPresent(next.mpv_options.items, option.name)) continue;
+            restart_needed = true;
+        }
         for (next.mpv_options.items) |option| {
+            if (preferencesOptionUnchanged(self.preferences.mpv_options.items, option)) continue;
             if (!self.applySettingsOption(screen, option.name, option.value, &restart_needed)) return;
         }
 
@@ -1934,6 +1976,22 @@ fn typedOptionPresent(options: []const settings_model.MpvOption, name: []const u
 }
 
 fn typedOptionUnchanged(old_options: []const settings_model.MpvOption, new_option: settings_model.MpvOption) bool {
+    for (old_options) |old_option| {
+        if (std.mem.eql(u8, old_option.name, new_option.name)) {
+            return std.mem.eql(u8, old_option.value, new_option.value);
+        }
+    }
+    return false;
+}
+
+fn optionPresent(options: []const preferences.Option, name: []const u8) bool {
+    for (options) |option| {
+        if (std.mem.eql(u8, option.name, name)) return true;
+    }
+    return false;
+}
+
+fn preferencesOptionUnchanged(old_options: []const preferences.Option, new_option: preferences.Option) bool {
     for (old_options) |old_option| {
         if (std.mem.eql(u8, old_option.name, new_option.name)) {
             return std.mem.eql(u8, old_option.value, new_option.value);

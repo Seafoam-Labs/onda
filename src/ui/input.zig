@@ -178,6 +178,7 @@ pub const Input = struct {
     active_buttons: [button_count]ActiveButton = @splat(.{}),
     last_mouse_x: ?c_int = null,
     last_mouse_y: ?c_int = null,
+    key_forwarding_enabled: bool = true,
 
     pub fn init(self: *Input, allocator: std.mem.Allocator, owner: *player.Player, window: *gtk.Window, area: *gtk.GLArea) void {
         self.* = .{
@@ -226,6 +227,15 @@ pub const Input = struct {
 
     pub fn setReservedHandler(self: *Input, handler: ReservedHandler) void {
         self.reserved = handler;
+    }
+
+    /// While a text-entry UI such as the settings screen is open, keyboard
+    /// events belong to GTK widgets instead of mpv. Held forwarded keys are
+    /// released so mpv does not keep a key stuck down across the transition.
+    pub fn setKeyForwardingEnabled(self: *Input, enabled: bool) void {
+        if (self.key_forwarding_enabled == enabled) return;
+        self.key_forwarding_enabled = enabled;
+        if (!enabled) self.releaseHeld();
     }
 
     fn notifyActivity(self: *Input) void {
@@ -347,6 +357,7 @@ pub const Input = struct {
             self.handleReserved(action);
             return 1;
         }
+        if (!self.key_forwarding_enabled) return 0;
         if (focusTraversalKey(keyval, state)) return 0;
         if (isModifierKey(keyval)) return 1;
         for (self.held.items) |held| {
@@ -366,7 +377,7 @@ pub const Input = struct {
     }
 
     fn onKeyReleased(_: *gtk.EventControllerKey, keyval: c_uint, keycode: c_uint, _: gdk.ModifierType, self: *Input) callconv(.c) void {
-        if (self.shutting_down) return;
+        if (self.shutting_down or !self.key_forwarding_enabled) return;
         var index: ?usize = null;
         for (self.held.items, 0..) |held, i| {
             if (matchesKey(held, keyval, keycode)) {
@@ -535,6 +546,21 @@ test "reserved keys are matched before forwarding" {
     try std.testing.expectEqual(ReservedAction.open, reservedAction(gdk.KEY_o, ctrl).?);
     try std.testing.expectEqual(ReservedAction.preferences, reservedAction(gdk.KEY_comma, ctrl).?);
     try std.testing.expect(reservedAction(gdk.KEY_q, .{}) == null);
+}
+
+test "key forwarding can be disabled and re-enabled" {
+    var input: Input = .{
+        .allocator = std.testing.allocator,
+        .player = undefined,
+        .area = undefined,
+    };
+    try std.testing.expect(input.key_forwarding_enabled);
+    input.setKeyForwardingEnabled(false);
+    try std.testing.expect(!input.key_forwarding_enabled);
+    input.setKeyForwardingEnabled(false);
+    try std.testing.expect(!input.key_forwarding_enabled);
+    input.setKeyForwardingEnabled(true);
+    try std.testing.expect(input.key_forwarding_enabled);
 }
 
 test "only Tab focus traversal is deferred to GTK" {

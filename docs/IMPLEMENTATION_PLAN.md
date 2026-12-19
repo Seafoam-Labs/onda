@@ -48,8 +48,8 @@ would otherwise hide upstream behavior.)
 
 | Surface | Drawn by | Styled by | Input |
 | --- | --- | --- | --- |
-| Transport bar, seekbar, volume, play/pause, track menus, playlist panel, dialogs, error/loading, feedback toasts | **GTK (libpearl widgets)** | **libpearl** | GTK for pointer activation; playback keys still forwarded to mpv except Tab traversal |
-| Video frame | mpv render API | mpv | mpv bindings (keyboard forwarded regardless of focused widget except Tab; mouse over video) |
+| Top bar, bottom transport bar, seekbar, volume, play/pause, track menus, playlist panel, settings screen, dialogs, error/loading, feedback toasts | **GTK (libpearl widgets)** | **libpearl** | GTK for pointer activation; playback keys still forwarded to mpv except Tab traversal (and while the settings screen is open) |
+| Video frame | mpv render API | mpv | mpv bindings (keyboard forwarded except Tab and while settings is open; mouse over video) |
 | Subtitles | mpv (into video) | mpv / user sub options | — (content; never restyled) |
 | mpv console (`), stats (i), select (g-…), their OSD | **mpv (kept loaded)** | **mpv** | mpv (passthrough) |
 
@@ -75,10 +75,12 @@ persistent chrome and common feedback are Pearl.
   `config=yes` and `input-default-bindings=yes` (§5.1) so config files, scripts
   and default bindings load as upstream expects; default key bindings remain
   inert without `input-default-bindings=yes`.
-- libpearl **0.1.1-1** installed (seafoam-labs repo):
+- libpearl **0.1.3** installed (seafoam-labs repo):
   - core: `/usr/lib/libpearl-1.so.0.1.0` (soname `libpearl-1.so.0`)
   - data: `/usr/share/libpearl/1/{style.css,icons}`
   - **facade source tree (installed): `/usr/share/zig/libpearl/`**
+  - provider priorities: components at `GTK_STYLE_PROVIDER_PRIORITY_USER + 1`
+    (801), app sheet at `USER + 2` (802), layers at `USER + 3` (803)
 - libpearl pins (its `build.zig.zon`, reuse **exactly**):
   - gobject: `https://github.com/ghostty-org/zig-gobject/releases/download/0.11.0-zig-0.17.0-2026-10-02-38-1/ghostty-gobject-0.11.0-zig-0.17.0-2026-10-02-38-1.tar.gz`
     hash `gobject-0.3.2-Skun7LuIogBbEh-6WrLeEzMaRCnOMB3eOf__RaPYSMCZ`
@@ -116,10 +118,13 @@ persistent chrome and common feedback are Pearl.
    `log-message` observer for diagnostics.
 7. **Seekbar**: drag latch, seek on release, ~20 Hz `time-pos` throttle, disabled
    when duration unknown.
-8. **Input**: mpv owns all playback bindings + mouse; keyboard is forwarded
-   regardless of which control widget has focus, reserving only Tab/Shift+Tab
-   for GTK focus traversal; pointer input is bounded by overlay/widget hit areas;
-   tiny reserved GUI key set (§7). (Supersedes locked onda-owned shortcuts.)
+8. **Input**: mpv owns all playback bindings + mouse; while the settings screen
+   is closed keyboard is forwarded regardless of which control widget has focus,
+   reserving only Tab/Shift+Tab for GTK focus traversal; while the settings
+   screen is open keyboard events stay with GTK widgets for text entry and focus
+   navigation, while reserved GUI combos (§7.4) and Escape still work; pointer
+   input is bounded by overlay/widget hit areas; tiny reserved GUI key set (§7).
+   (Supersedes locked onda-owned shortcuts.)
 9. **Playlist**: mpv is truth via NODE observers; open replaces, drop and the playlist Add chooser append (the first added item uses `append+play` so an idle player starts);
    custom GListModel + own row factory.
 10. **File chooser**: `GtkFileChooserNative` (portal; avoids the known GVFS abort).
@@ -133,7 +138,10 @@ persistent chrome and common feedback are Pearl.
     availability — not onda's concern, not overridden.
 15. **i18n**: route user-facing strings through libpearl-i18n catalogs from day one;
     ship English only initially. (Proposed default; cheap now, expensive to retrofit.)
-16. **Settings storage**: Phase 5; discover Pearl's convention then **[PROBE]**.
+16. **Settings storage**: `$XDG_CONFIG_HOME/onda/preferences.json` and
+    `last-good.json`; strict schema v2 with typed optional player overrides plus
+    raw `mpv_options`, v1 migration preserving `mpv_options`, validation,
+    atomic save, and last-known-good/defaults recovery (probe 10 resolved).
 
 ---
 
@@ -249,17 +257,16 @@ Register with `mpv_observe_property(ctx, reply_userdata, name, format)` after
 | `playlist-pos` | INT64 | current highlight |
 | `playlist-count` | INT64 | playlist size |
 | `track-list` | NODE | audio/sub/video menus |
-| `chapter-list` | NODE | chapter menu (projection; no auto-skip) |
-| `chapter` | INT64 | current chapter |
 | `fullscreen` | FLAG | GTK fullscreen bridge (§7.5) |
 | `window-scale` | DOUBLE | GTK resize bridge |
 | `window-minimized` / `window-maximized` | FLAG | GTK bridges |
-| `hwdec-current` | STRING | diagnostics / Phase 1 criterion |
 | `video-params` | NODE | initial window sizing (w/h/dw/dh) |
-| `width` / `height` | INT64 | video dimensions |
+| `cursor-autohide` | STRING | cursor auto-hide policy (onda timer, §7.3) |
+| `cursor-autohide-fs-only` | FLAG | cursor auto-hide fullscreen restriction |
 | `filename` / `path` / `media-title` | STRING | title, playlist labels |
-| `metadata` | NODE | title/artist (MPRIS Phase 5) |
-| `demuxer-cache-state` | NODE | buffering feedback (optional) |
+| `metadata` | NODE | title/artist/album (MPRIS Phase 5) |
+| `loop-file` / `loop-playlist` | STRING | MPRIS loop status and playback state |
+| `shuffle` | FLAG | MPRIS shuffle state and playback state |
 
 NODE properties arrive as `mpv_node` trees (§5.4). `MPV_EVENT_PROPERTY_CHANGE`
 carries `mpv_event_property{name, format, data}`; `data` is `mpv_node*` for NODE,
@@ -459,32 +466,44 @@ buttons that issue standard mpv commands.
 - Pointer events go to **mpv only when the pointer is over the video surface**;
   overlay/widget hit-testing: the control bar captures pointer input only on its
   widget bounds; empty/transparent areas pass through to the video (§9.1).
-- Keyboard events are forwarded to mpv **regardless of which GTK control widget
-  has focus**, so transport/navigation bindings (`LEFT`/`RIGHT`, `SPACE`, `f`,
-  `q`, etc.) keep working after clicking or activating a control.
-- `Tab` and `Shift+Tab` (without Ctrl/Alt/Meta) are the only keys reserved for
-  GTK focus traversal and are not forwarded to mpv. GUI-only reserved combos
-  (§7.4) are checked before forwarding.
-- Keyboard activation of focused GTK buttons does not apply; buttons are
-  activated via pointer, while keyboard playback bindings always reach mpv.
+- While the settings screen is closed, keyboard events are forwarded to mpv
+  **regardless of which GTK control widget has focus**, so
+  transport/navigation bindings (`LEFT`/`RIGHT`, `SPACE`, `f`, `q`, etc.) keep
+  working after clicking or activating a control.
+- While the settings screen is open, keyboard events are **not** forwarded to
+  mpv: GTK widgets receive them for text entry, dropdowns, switches, keyboard
+  activation and focus traversal. Opening settings releases any held forwarded
+  keys so mpv does not keep a key stuck down. Reserved combos (§7.4) still run
+  first; `Ctrl+,` toggles settings closed, `Ctrl+O` closes settings and opens the
+  chooser, `Ctrl+Q` quits, and Escape cancels/closes the settings screen.
+- `Tab` and `Shift+Tab` (without Ctrl/Alt/Meta) are reserved for GTK focus
+  traversal and are not forwarded to mpv. GUI-only reserved combos (§7.4) are
+  checked before forwarding.
+- When the settings screen is closed, keyboard activation of focused GTK
+  controls does not apply; overlay buttons are activated via pointer while
+  keyboard playback bindings always reach mpv. Settings-screen controls are
+  keyboard accessible because forwarding is paused there.
 
 ### 7.3 Cursor autohide
 
 - mpv's `cursor-autohide` policy is VO-side; under libmpv **onda implements** the
   hide timer using mpv's policy value, **exempting the control region** (cursor
-  stays visible over Pearl controls). Read the option value; do not hard-code.
+  stays visible over Pearl controls) and holding the cursor visible while the
+  settings screen is open. Read the observed `cursor-autohide` /
+  `cursor-autohide-fs-only` values; do not hard-code them.
 
 ### 7.4 Reserved GUI key set (the only key-level deviation)
 
 GUI-only actions mpv does not bind. Checked **first** for keyboard events;
-everything else forwards to mpv except `Tab`/`Shift+Tab` focus traversal (§7.2).
-Combos verified unbound in mpv defaults:
+everything else follows §7.2 (forwarded to mpv except `Tab`/`Shift+Tab` focus
+traversal and while the settings screen is open). Combos verified unbound in mpv
+defaults:
 
 | Key | GUI action |
 | --- | --- |
 | `Ctrl+O` | open file (`GtkFileChooserNative`) |
 | `Ctrl+Q` | quit (`quit`) |
-| `Ctrl+,` | preferences (Phase 5) |
+| `Ctrl+,` | toggle settings screen (Phase 5) |
 
 - Documented collision risk: a user `input.conf` binding these combos loses them
   to the GUI. Acceptable, minimal. Keep the set tiny; do not add playback shortcuts.
@@ -567,26 +586,65 @@ The binding stays mpv's; the window action is onda's projection.
 ### 9.1 Layout
 
 - Window: `GtkApplicationWindow` (libpearl `Style.apply`). Central `GtkOverlay`:
-  main child = `GtkGLArea` (video); overlay = Pearl control bar (bottom) + optional
-  playlist panel (side). Overlay children capture input only on their bounds;
-  the rest passes to the video (§7.2).
-- Control bar: Pearl `iconButton`s (play/pause, next, prev, volume/mute,
+  main child = `GtkGLArea` (video); overlay = top bar, Pearl control bar
+  (bottom), optional playlist panel (side), status/toast, and the dedicated
+  settings screen. Overlay children capture input only on their bounds; the rest
+  passes to the video (§7.2).
+- Top bar: solid `GtkHeaderBar` titlebar with the `onda` brand and Open,
+  Playlist toggle, and Preferences toggle (`pearl-emblem-system-symbolic`,
+  localized tooltip). Windowed it is the native window titlebar; in fullscreen
+  GTK hides the titlebar, so a matching in-window overlay `GtkHeaderBar` without
+  window controls follows pointer-idle visibility with the same slide/fade
+  treatment as the controls. The fullscreen top bar remains tied to controls
+  visibility (pinned while settings is open). Open/Playlist actions close the
+  settings screen first. This top-bar toggle replaces the earlier floating
+  top-left Preferences button.
+- Control bar: Pearl `iconButton`s (play/pause, stop, next, prev, volume/mute,
   fullscreen), a **custom `GtkScale` seekbar** (NOT `widgets.slider`, which is
   fixed 0–100 step 1 with a title label — unsuitable for a seekbar), time
-  labels, track menus (`menuItem`/popover), playlist toggle, open button. The
-  fullscreen button toggles `cycle fullscreen`, follows the cached `fullscreen`
-  property, and uses standard `view-fullscreen-symbolic`/`view-restore-symbolic`
-  glyphs (libpearl 0.1.1 ships no fullscreen icon).
-- Preferences: a floating circular settings button sits at the top left, outside
-  the control bar, follows the controls’ idle-hide/show-on-activity behavior,
-  and toggles an overlay preferences panel with the same slide/fade animation
-  idiom as the playlist panel.
+  labels, and track menus (`menuItem`/popover). The fullscreen button toggles
+  `cycle fullscreen`, follows the cached `fullscreen` property, and uses
+  standard `view-fullscreen-symbolic`/`view-restore-symbolic` glyphs (libpearl
+  ships no fullscreen icon). Bottom-bar visibility follows
+  `interface.controls_hide`: `always` (default auto-hide),
+  `fullscreen_only` (auto-hide only in fullscreen), or `never` (always
+  visible).
+- Preferences: opened from the top-bar Preferences toggle or `Ctrl+,` (toggles
+  closed). A dedicated full-content `settings_screen.zig` overlay renders below
+  the top bar: sidebar with `Player` (Playback, Video, Audio, Subtitles) and
+  `Application` (Interface, Advanced) navigation groups, page header, scrollable
+  page area, and a persistent footer with the error line plus Cancel/Save.
+  Opening settings pauses active playback with standard mpv `set pause yes` and
+  resumes with `set pause no` on close only if settings paused it; while open,
+  controls and playlist are hidden, the fullscreen top bar is pinned, the cursor
+  stays visible, and keyboard input goes to GTK widgets (§7.2). Opening reloads
+  every page from saved preferences plus mpv's effective values; Cancel
+  discards edits on the next open. Save validates first (including duplicate,
+  reserved, and typed-vs-Advanced conflicts with localized named errors),
+  applies changed mpv options at runtime when possible, reports restart-required
+  and rejected options via error line/toast, saves schema v2 atomically, applies
+  theme/interface preferences live, and closes.
+- Settings pages: Playback (`keep-open`, `keep-open-pause`, `pause`, `shuffle`,
+  `hr-seek`), Video (`hwdec`, `deinterlace`, `video-rotate`, `interpolation`,
+  brightness/contrast/gamma/saturation/hue), Audio (`alang`,
+  `audio-pitch-correction`, `audio-normalize-downmix`, `audio-delay`,
+  `audio-channels`, `volume-max`), Subtitles (`sub-auto`, `slang`,
+  `embeddedfonts`, `sub-font-size`, `sub-pos`, `sub-delay`), Interface (theme
+  modes, bottom-bar visibility, Start fullscreen, cursor auto-hide) and
+  Advanced (extra `mpv_options` editor). Player settings are explicit overrides
+  over mpv effective values/`mpv.conf`; untouched controls are not persisted;
+  non-toggle controls (dropdowns, sliders, spin buttons, text) have a
+  reset/clear-override action restoring catalog defaults; unrecognized effective
+  choice values from `mpv.conf` display as `Current mpv value (...)` and are
+  preserved unless changed; empty language-list text is a valid explicit
+  override distinct from Reset.
 - libpearl has no overlay style tokens (`theme/style.zig` Tokens covers
   component radii/borders/padding/shadow/motion only). Fallback: onda-local CSS
   provider at `GTK_STYLE_PROVIDER_PRIORITY_USER + 2` (802), above libpearl
   0.1.3's component provider at `USER + 1` (801) and below its layers at
-  `USER + 3` (803), styling the floating control bar and settings screen for
-  readability over video. Adopt libpearl overlay tokens when shipped.
+  `USER + 3` (803), styling the top bar, floating control bar, playlist panel,
+  toasts and settings screen for readability over video. Adopt libpearl overlay
+  tokens when shipped.
 
 ### 9.2 Seekbar state machine
 
@@ -629,21 +687,34 @@ The binding stays mpv's; the window action is onda's projection.
 - Failed playlist item → mpv auto-advances (upstream); onda reports the failure
   (toast/status) without inventing retry logic.
 
-### 9.5 Appearance (dark/light and custom Pearl palette)
+### 9.5 Appearance (theme modes, published palette and native GTK)
 
 - libpearl `Style` (facade): `Style.init(display) Style` (by value),
-  `Style.apply(widget)`, `Style.setPalette(scope, palette)`, `Style.refresh()`,
-  `Style.deinit()`. Default scope `"pearl-dark"`, palette `theme.dark`.
-- Switch via `Style.setPalette("pearl-light", theme.light)` / dark. Custom
-  palettes use scope `"pearl-custom"` with the 13-role `theme.Palette` values.
-- Phase 5 live theming follows Pearl's published committed palette at
+  `Style.apply(widget)`, `Style.setPalette(scope, palette)`,
+  `Style.setWidgets(enabled)`, `Style.refresh()`, `Style.deinit()`. Default
+  scope `"pearl-dark"`, palette `theme.dark`. Custom palettes use scope
+  `"pearl-custom"` with the 13-role `theme.Palette` values.
+- Live theming follows Pearl's published committed palette at
   `$XDG_RUNTIME_DIR/pearl/appearance.json` (version 1, 13-role palette) with a
   `GFileMonitor` for changes, and the XDG portal
   `org.freedesktop.portal.Settings` interface (`org.freedesktop.appearance`
   `color-scheme` and `reduced-motion`, plus its `SettingChanged` signal).
   Reduced motion adds the `pearl-reduced-motion` class to the window.
-- Fallback when the published palette or portal is unavailable or invalid:
-  GTK `gtk-application-prefer-dark-theme` selects the stock Pearl
+- `interface.theme` selects one of four modes (applied live on Save):
+  - `follow_pearl` (default): uses the published committed palette when valid
+    (scope `"pearl-custom"`), portal `color-scheme` else GTK
+    `gtk-application-prefer-dark-theme` for the light/dark variant, and portal
+    `reduced-motion`.
+  - `light` / `dark`: force the stock Pearl `pearl-light` / `pearl-dark` palette
+    and ignore published/portal color scheme selections; reduced motion still
+    follows the portal.
+  - `native_gtk` (`System GTK theme`): selects the light/dark scope from GTK
+    `gtk-application-prefer-dark-theme` for onda-local overlay CSS variables and
+    calls `Style.setWidgets(false)` so libpearl's component stylesheet no longer
+    draws stock controls — GTK widgets follow the desktop GTK theme. Reduced
+    motion still follows the portal.
+- When the published palette or portal is unavailable or invalid, GTK
+  `gtk-application-prefer-dark-theme` selects the stock Pearl
   `pearl-dark`/`pearl-light` palette. No shell settings-socket identity client
   is required.
 
@@ -820,14 +891,34 @@ keys + forwarding, loading/error states, open via chooser
 ### Phase 5 — beyond MVP (chosen after review)
 MPRIS (D-Bus via GIO/GDBus through the pinned zig-gobject bindings; no new thread
 zone violating Rule 1), preferences + settings storage (`$XDG_CONFIG_HOME/onda/preferences.json`
-and `last-good.json`), theming support (published Pearl palette + portal
-appearance with GTK prefer-dark fallback), playlist reorder/remove and
-add-to-playlist append action, extra mpv options
+and `last-good.json`), dedicated six-page settings screen with schema v2 typed
+player overrides and interface preferences, theme modes (Follow Pearl / Light /
+Dark / System GTK theme plus published palette + portal appearance), playlist
+reorder/remove and add-to-playlist append action, extra mpv options
 (format/validation/init-vs-runtime; rejected option reported, onda still
 starts).
 - MPRIS bus name `org.mpris.MediaPlayer2.onda` (single-instance GApplication; no
   instance suffix); remote control + track/state visible to other apps.
-- Preferences survive restart; invalid value refused/corrected.
+- Preferences survive restart; invalid value refused/corrected. Schema v1 files
+  migrate preserving `mpv_options`; strict schema v2 validation rejects invalid
+  values, duplicate/reserved options, and extra options that conflict with typed
+  Playback/Video/Audio/Subtitles/Interface overrides (naming the option in UI
+  errors). Invalid files fall back through `last-good.json` to defaults with a
+  notice; a rejected startup option is reported without preventing startup.
+- Six-page settings screen (`Player`: Playback, Video, Audio, Subtitles;
+  `Application`: Interface, Advanced) opens from the top bar or `Ctrl+,`, reloads
+  saved overrides over mpv effective values, discards edits on Cancel, pauses
+  playback while open and resumes if it paused it, and saves atomically after
+  applying runtime-capable options. Untouched controls are not persisted;
+  non-toggle rows can clear their override; unknown effective mpv choices are
+  preserved; Advanced edits reload on open and support add/remove up to the
+  schema limit.
+- Interface preferences apply live after Save: theme modes (`follow_pearl`,
+  `light`, `dark`, `native_gtk` with `Style.setWidgets(false)`), bottom-bar
+  visibility (`always`, `fullscreen_only`, `never`), and mpv-backed
+  `cursor-autohide`, `cursor-autohide-fs-only`, and `fullscreen` (start
+  fullscreen) overrides. Restart-required/removed options are reported via the
+  save toast and apply on next start.
 - Deferred (not new functionality): seekbar previews, yt-dlp site extraction
   (upstream ytdl already loads), resume position (upstream watch-later),
   screenshots/chapters GUI (mpv commands already reachable), audio device selection,
@@ -836,8 +927,11 @@ starts).
 ### 12.4 Test scope (`zig build test`)
 Unit-test the pure logic that does not need a display: keyval→key-name mapping,
 mpv_node parser (+ ownership/free paths), state-cache reducers, seekbar state
-machine (drag latch/throttle/unknown-duration), CLI parsing, pending-queue gate.
-Render/GL lifecycle and hwdec are manual Phase 1 gates (no headless GL assumption).
+machine (drag latch/throttle/unknown-duration), CLI parsing, pending-queue gate,
+settings catalog validation/effective values/override persistence, preferences
+schema v2 round-trip/migration/conflict checks, theme-mode resolution, and
+input key-forwarding toggles. Render/GL lifecycle and hwdec are manual Phase 1
+gates (no headless GL assumption).
 
 ---
 
@@ -892,6 +986,7 @@ pearl.styleCss() []const u8            // process-lifetime; do not free
 pearl.Style.init(display: *gdk.Display) Style   // by value
 Style.apply(widget: *gtk.Widget) void
 Style.setPalette(scope: [:0]const u8, palette: theme.Palette) void
+Style.setWidgets(enabled: bool) void
 Style.refresh() void ; Style.deinit() void
 pearl.theme.{Palette, dark, light} ; pearl.appearance.Snapshot ; pearl.selection.{Variant,Mode}
 pearl.widgets:

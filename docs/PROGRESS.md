@@ -5,6 +5,71 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Phase 5 settings Batch 6: Advanced integration, polish, and wrap-up, December 18, 2026
+
+- `src/controller/preferences.zig`: added `duplicateOptionName` and
+  `conflictingOptionName` helpers; `validatePreferences` now uses the shared
+  conflict lookup. Added tests that report duplicate and typed-vs-Advanced
+  managed option names.
+- `src/app.zig`:
+  - validation errors for typed-vs-Advanced conflicts and duplicate extra
+    options now name the offending option in localized footer messages
+    (falling back to the generic message if no name is found);
+  - settings Save skips unchanged Advanced options, applies changed ones, and
+    flags removed Advanced options as requiring a restart (their runtime value
+    remains until next start), so the save toast accurately reports
+    restart-required/removed options;
+  - `Ctrl+,` now toggles the settings screen closed as well as opening it;
+  - opening settings disables keyboard forwarding to mpv and closing restores
+    it; Escape closes/cancels the settings screen without saving.
+- `src/ui/input.zig`: added `setKeyForwardingEnabled`; disabling forwarding
+  releases held forwarded keys (`keyup ""`) so mpv does not keep keys stuck
+  down. Reserved combos are still handled first while forwarding is paused;
+  keyboard events otherwise reach GTK widgets for text entry, dropdowns,
+  switches, and focus traversal. Added a unit test for the toggle.
+- `src/ui/settings_screen.zig`:
+  - confirmed refresh-on-open/discard-on-cancel behavior for both typed rows
+    and Advanced rows; Advanced reload rebuilds rows from saved
+    `mpv_options`;
+  - Advanced editor disables Add at the schema limit, reports the limit if
+    reached, focuses the new name entry after adding, sets accessible names on
+    name/value entries, and keeps the remove/name/value layout;
+  - added bubble-phase key controller on the settings root for Escape-to-close;
+  - removed the unused `buildPlaceholderPage` helper and stale placeholder CSS
+    from `src/ui/overlay_style.zig`;
+  - set max-width hints on long card descriptions so they wrap cleanly in the
+    scrollable pages.
+- Documentation wrap-up:
+  - `docs/IMPLEMENTATION_PLAN.md`: updated §2 libpearl 0.1.3 environment and
+    provider priorities, §3 input/settings ledger items, §5.3 observer table,
+    §7.2/§7.3/§7.4 keyboard/cursor/settings behavior, §9.1 top bar + dedicated
+    six-page settings screen layout and override semantics, §9.5 theme modes and
+    native GTK, §12 Phase 5 acceptance and test scope, and §15 facade
+    `Style.setWidgets`;
+  - `docs/REVIEW.md`: recorded accepted top-bar/settings-screen, schema v2/six
+    pages/property-observer, and interface/theme-modes amendments;
+  - `docs/ONDA.mmd`: updated libpearl 0.1.3 provider priorities, top bar,
+    settings screen, theme modes/controller effective settings, and input
+    forwarding edges;
+  - `docs/PROBES.md`: probe 11 remains in progress pending approved live GUI
+    verification.
+- Headless private-bus smoke verification re-run (isolated `dbus-run-session`,
+  isolated XDG dirs, headless Broadway service mode with `ao=null`, v2
+  Interface preferences file): startup succeeded with no rejected-option
+  errors and MPRIS reported `PlaybackStatus = Stopped`.
+- No live GUI verification was performed; visual/focus/keyboard checks remain
+  for an approved maintainer session, and probe 11 remains in progress.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **107/107**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+- Headless private-bus smoke (v2 Interface preferences): pass, MPRIS
+  `PlaybackStatus = Stopped`, no rejected-option errors in log.
+
 ## Phase 5 settings Batch 5: Interface, December 18, 2026
 
 - Extended `src/controller/appearance.zig` with the Phyto/Dome-compatible theme

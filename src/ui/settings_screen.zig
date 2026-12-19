@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 const std = @import("std");
+const gdk = @import("gdk4");
 const gio = @import("gio2");
 const gtk = @import("gtk4");
 const pearl = @import("pearl");
@@ -221,6 +222,7 @@ pub const SettingsScreen = struct {
     heading: ?*gtk.Label = null,
     subtitle: ?*gtk.Label = null,
     entries_box: ?*gtk.Box = null,
+    add_button: ?*gtk.Button = null,
     error_label: ?*gtk.Label = null,
     theme_dropdown: ?*gtk.DropDown = null,
     controls_hide_dropdown: ?*gtk.DropDown = null,
@@ -295,6 +297,10 @@ pub const SettingsScreen = struct {
         root_widget.setVexpand(1);
         root_widget.setCanTarget(0);
         root_widget.setCanFocus(0);
+        const key_controller = gtk.EventControllerKey.new();
+        key_controller.as(gtk.EventController).setPropagationPhase(.bubble);
+        _ = gtk.EventControllerKey.signals.key_pressed.connect(key_controller, *SettingsScreen, onKeyPressed, self, .{});
+        root_widget.addController(key_controller.as(gtk.EventController));
         self.root = root_widget;
 
         root.append(self.buildSidebar());
@@ -457,19 +463,6 @@ pub const SettingsScreen = struct {
         return button;
     }
 
-    fn buildPlaceholderPage(self: *SettingsScreen, body: *gtk.Box) void {
-        _ = self;
-        const card = pearl.widgets.card();
-        const card_widget = card.as(gtk.Widget);
-        card_widget.addCssClass("onda-settings-card");
-        card_widget.addCssClass("onda-settings-placeholder");
-        card.setSpacing(8);
-        const note = pearl.widgets.label(i18n.tr("Options for this section will appear here.").ptr, "pearl-secondary");
-        note.setWrap(1);
-        card.append(note.as(gtk.Widget));
-        body.append(card_widget);
-    }
-
     fn buildPlaybackPage(self: *SettingsScreen, body: *gtk.Box) void {
         const card = pearl.widgets.card();
         const card_widget = card.as(gtk.Widget);
@@ -486,6 +479,7 @@ pub const SettingsScreen = struct {
             "pearl-secondary",
         );
         description.setWrap(1);
+        description.setMaxWidthChars(96);
         card.append(description.as(gtk.Widget));
 
         for (settings.playback_specs, 0..) |_, index| {
@@ -612,6 +606,7 @@ pub const SettingsScreen = struct {
             "pearl-secondary",
         );
         appearance_description.setWrap(1);
+        appearance_description.setMaxWidthChars(96);
         appearance_card.append(appearance_description.as(gtk.Widget));
 
         const theme_labels = [_][:0]const u8{
@@ -697,6 +692,7 @@ pub const SettingsScreen = struct {
 
         const description = pearl.widgets.label(description_text.ptr, "pearl-secondary");
         description.setWrap(1);
+        description.setMaxWidthChars(96);
         card.append(description.as(gtk.Widget));
 
         for (ids) |id| {
@@ -831,10 +827,11 @@ pub const SettingsScreen = struct {
         card.append(title.as(gtk.Widget));
 
         const description = pearl.widgets.label(
-            i18n.tr("Extra mpv options are applied to the player. Options that cannot change at runtime apply after restart.").ptr,
+            i18n.tr("Extra mpv options are applied to the player. Options that cannot change at runtime, and removed options, apply after restart.").ptr,
             "pearl-secondary",
         );
         description.setWrap(1);
+        description.setMaxWidthChars(96);
         card.append(description.as(gtk.Widget));
 
         const entries_box = gtk.Box.new(.vertical, 8);
@@ -845,6 +842,7 @@ pub const SettingsScreen = struct {
         card.append(entries_widget);
 
         const add = gtk.Button.newWithLabel(i18n.tr("Add option").ptr);
+        self.add_button = add;
         const add_widget = add.as(gtk.Widget);
         add_widget.addCssClass("onda-settings-add-option");
         add_widget.setHalign(.start);
@@ -945,9 +943,16 @@ pub const SettingsScreen = struct {
             for (self.rows.items) |row| box.remove(row.root);
         }
         self.rows.clearRetainingCapacity();
+        self.updateAddOptionButton();
         for (options) |option| {
-            try self.appendRow(option.name, option.value);
+            _ = try self.appendRow(option.name, option.value);
+            self.updateAddOptionButton();
         }
+    }
+
+    fn updateAddOptionButton(self: *SettingsScreen) void {
+        const add_button = self.add_button orelse return;
+        add_button.as(gtk.Widget).setSensitive(@intFromBool(self.rows.items.len < preferences.max_options));
     }
 
     pub fn setVisible(self: *SettingsScreen, visible: bool) void {
@@ -1083,26 +1088,31 @@ pub const SettingsScreen = struct {
         self.updating_nav = false;
     }
 
-    fn appendRow(self: *SettingsScreen, name_text: [:0]const u8, value_text: [:0]const u8) !void {
+    fn appendRow(self: *SettingsScreen, name_text: [:0]const u8, value_text: [:0]const u8) !*gtk.Entry {
         const entries_box = self.entries_box orelse return error.NoPanel;
         const row = gtk.Box.new(.horizontal, 8);
         const row_widget = row.as(gtk.Widget);
         row_widget.setHexpand(1);
 
+        const name_text_label = i18n.tr("Option name");
         const name = gtk.Entry.new();
         name.as(gtk.Widget).setHexpand(1);
-        name.as(gtk.Widget).setSizeRequest(110, -1);
+        name.as(gtk.Widget).setSizeRequest(160, -1);
         name.setMaxLength(@intCast(preferences.max_option_name));
-        name.setPlaceholderText(i18n.tr("Option name").ptr);
+        name.setPlaceholderText(name_text_label.ptr);
+        pearl.widgets.name(name.as(gtk.Widget), name_text_label.ptr);
         name.as(gtk.Editable).setText(name_text.ptr);
 
+        const value_text_label = i18n.tr("Option value");
         const value = gtk.Entry.new();
         value.as(gtk.Widget).setHexpand(1);
         value.setMaxLength(@intCast(preferences.max_option_value));
-        value.setPlaceholderText(i18n.tr("Option value").ptr);
+        value.setPlaceholderText(value_text_label.ptr);
+        pearl.widgets.name(value.as(gtk.Widget), value_text_label.ptr);
         value.as(gtk.Editable).setText(value_text.ptr);
 
-        const remove = pearl.widgets.iconButton("pearl-window-close-symbolic", i18n.tr("Remove option").ptr);
+        const remove_tooltip = i18n.tr("Remove option");
+        const remove = pearl.widgets.iconButton("pearl-window-close-symbolic", remove_tooltip.ptr);
         remove.as(gtk.Widget).addCssClass("onda-settings-option-remove");
         _ = gtk.Button.signals.clicked.connect(remove, *SettingsScreen, onRemoveClicked, self, .{});
 
@@ -1119,6 +1129,7 @@ pub const SettingsScreen = struct {
             entries_box.remove(row_widget);
             return err;
         };
+        return name;
     }
 
     fn onNavToggled(button: *gtk.ToggleButton, self: *SettingsScreen) callconv(.c) void {
@@ -1150,11 +1161,28 @@ pub const SettingsScreen = struct {
         self.handlers.save(self.handlers.context, self);
     }
 
+    fn onKeyPressed(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, state: gdk.ModifierType, self: *SettingsScreen) callconv(.c) c_int {
+        if (self.shutting_down or !self.visible) return 0;
+        if (keyval != gdk.KEY_Escape) return 0;
+        if (state.control_mask or state.alt_mask or state.meta_mask or state.super_mask) return 0;
+        self.handlers.close(self.handlers.context);
+        return 1;
+    }
+
     fn onAddClicked(_: *gtk.Button, self: *SettingsScreen) callconv(.c) void {
         if (self.shutting_down) return;
-        self.appendRow("", "") catch |err| {
+        if (self.rows.items.len >= preferences.max_options) {
+            self.showError(i18n.tr("Too many extra mpv options."));
+            self.updateAddOptionButton();
+            return;
+        }
+        const name_entry = self.appendRow("", "") catch |err| {
             std.log.err("failed to add settings row: {s}", .{@errorName(err)});
+            if (err == error.OutOfMemory) self.showError(i18n.tr("Out of memory."));
+            return;
         };
+        self.updateAddOptionButton();
+        _ = name_entry.as(gtk.Widget).grabFocus();
     }
 
     fn onRemoveClicked(remove: *gtk.Button, self: *SettingsScreen) callconv(.c) void {
@@ -1163,6 +1191,7 @@ pub const SettingsScreen = struct {
             if (row.remove == remove) {
                 const removed = self.rows.orderedRemove(index);
                 if (self.entries_box) |box| box.remove(removed.root);
+                self.updateAddOptionButton();
                 return;
             }
         }
