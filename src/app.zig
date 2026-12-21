@@ -39,6 +39,7 @@ const status_overlay = @import("ui/status_overlay.zig");
 const surface = @import("ui/surface.zig");
 const toast = @import("ui/toast.zig");
 const top_bar = @import("ui/top_bar.zig");
+const window_controls = @import("ui/window_controls.zig");
 
 const FileChooserMode = enum { open, append };
 
@@ -75,6 +76,8 @@ pub const App = struct {
     visibility: overlay_visibility.Visibility = .{},
     cursor: cursor_autohide.CursorAutohide = .{},
     window: ?*gtk.Window = null,
+    window_surface: ?*gdk.Surface = null,
+    window_capabilities_handler: c_ulong = 0,
     overlay: ?*gtk.Overlay = null,
     file_chooser: ?*gtk.FileChooserNative = null,
     file_chooser_mode: FileChooserMode = .open,
@@ -285,6 +288,7 @@ pub const App = struct {
         }
         if (self.ui_initialized) self.input.deinit();
         self.settings_screen.shutdown();
+        self.clearWindowControls();
         if (self.window) |window| window.destroy();
         self.window = null;
         self.cache.deinit(self.allocator);
@@ -467,6 +471,7 @@ pub const App = struct {
             self.attachTopBarHover(header.as(gtk.Widget));
         }
         _ = gobject.Object.signals.notify.connect(window.as(gobject.Object), *App, onWindowNotify, self, .{});
+        _ = gtk.Widget.signals.realize.connect(window.as(gtk.Widget), *App, onWindowRealize, self, .{});
         _ = gtk.Widget.signals.destroy.connect(window.as(gtk.Widget), *App, onWindowDestroy, self, .{});
         _ = gtk.Window.signals.close_request.connect(window, *App, onCloseRequest, self, .{});
 
@@ -1847,7 +1852,44 @@ pub const App = struct {
         if (self.ui_initialized) self.applyControlsVisibility();
     }
 
+    fn onWindowRealize(_: *gtk.Widget, self: *App) callconv(.c) void {
+        const window = self.window orelse return;
+        const native_surface = window.as(gtk.Native).getSurface() orelse return;
+        self.clearWindowControls();
+        self.window_surface = native_surface;
+        self.applyWindowControls(native_surface);
+        self.window_capabilities_handler = gobject.Object.signals.notify.connect(
+            native_surface.as(gobject.Object),
+            *App,
+            onWindowCapabilities,
+            self,
+            .{ .detail = "capabilities" },
+        );
+    }
+
+    fn onWindowCapabilities(_: *gobject.Object, _: *gobject.ParamSpec, self: *App) callconv(.c) void {
+        if (self.window_surface) |native_surface| self.applyWindowControls(native_surface);
+    }
+
+    fn applyWindowControls(self: *App, native_surface: *gdk.Surface) void {
+        const header = self.top_bar.titlebar orelse return;
+        window_controls.apply(header, native_surface);
+    }
+
+    fn clearWindowControls(self: *App) void {
+        if (self.window_capabilities_handler != 0) {
+            if (self.window_surface) |native_surface|
+                gobject.signalHandlerDisconnect(native_surface.as(gobject.Object), self.window_capabilities_handler);
+            self.window_capabilities_handler = 0;
+        }
+        self.window_surface = null;
+    }
+
     fn onWindowDestroy(_: *gtk.Widget, self: *App) callconv(.c) void {
+        // The surface owns the capability handler; do not disconnect from a
+        // possibly-disposed surface during destroy.
+        self.window_capabilities_handler = 0;
+        self.window_surface = null;
         self.window = null;
     }
 

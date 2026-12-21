@@ -5,6 +5,35 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Capability-aware CSD window controls, December 21, 2026
+
+- Compared the Pearl applications' titlebar handling:
+  - Phyto, Dome and Coral use a plain `GtkHeaderBar` plus
+    `gtk_window_set_titlebar` and leave the window-control layout to the
+    desktop setting. With
+    `org.gnome.desktop.wm.preferences button-layout='appmenu:close'`, GTK's
+    effective `gtk-decoration-layout` is `menu:close`, so only Close appears.
+  - Pearl Settings explicitly uses `GtkWindowControls` with
+    `menu:minimize,maximize,close` and updates the layout from
+    `GdkToplevel` capabilities (`notify::capabilities`), omitting unsupported
+    buttons.
+- Added `src/ui/window_controls.zig` with the same capability matrix
+  (minimize + maximize, minimize only, maximize only, close only) and a
+  `GtkHeaderBar` apply helper.
+- `src/app.zig`: on window realize, query the `GdkToplevel` capabilities,
+  apply the layout to the windowed titlebar, and subscribe to
+  `notify::capabilities`; disconnect on teardown and clear on destroy.
+- `src/main.zig`: include the new module in the unit-test root.
+- Checks actually run:
+  - Staged `zig build -Dversion=0.0.0 -Dsystem-core=true
+    -Doptimize=safe -Dcpu=baseline` with the cached `mpv-full`: pass.
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **114/114** (new window-control layout test).
+  - `zig fmt --check build.zig src`, `git diff --check`: clean.
+- Not run: live GUI verification. The minimize/maximize buttons should be
+  checked visually under Aqueous after install; capability changes while
+  tiling are handled by the `notify::capabilities` connection.
+
 ## Stable recipe deferred until tagged release, December 21, 2026
 
 - Removed `packaging/Devario/onda/PKGBUILD` from the working tree: a stable

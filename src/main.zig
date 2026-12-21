@@ -90,4 +90,5 @@ test {
     _ = @import("ui/toast.zig");
     _ = @import("ui/top_bar.zig");
     _ = @import("ui/track_menu.zig");
+    _ = @import("ui/window_controls.zig");
 }
