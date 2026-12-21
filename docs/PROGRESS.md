@@ -5,6 +5,36 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Preferences save/load size invariant, December 21, 2026
+
+- Settings review found that the schema maximum could serialize to more than
+  the 65,536-byte loader bound: 64 options with 512-byte values containing JSON
+  escapes exceed the limit, so a successful save could be rejected on the next
+  start and silently fall back to defaults.
+- Raised `max_file_bytes` to 131,072 and made `serialize` reject any output
+  larger than the bound with `FileTooLarge` before a caller writes it. Added a
+  max-schema test using 64 options with quote-filled 512-byte values and a
+  serialize/parse round-trip.
+- Checks actually run:
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **115/115**.
+  - `zig fmt --check src/controller/preferences.zig`: clean.
+
+## Probe 11 live validation, December 21, 2026
+
+- Aqueous floating mode, manual window resize: resized the window visually
+  down through the small-window range; the GTK top bar, control bar and
+  content remained laid out and usable, with no clipping or crash observed.
+- The initial 1280×720 aspect-preserving size cap remains covered by the
+  `src/controller/window_sizing.zig` unit tests.
+- Local package validation: `shelly build` from `dev-phase5` produced
+  `onda-git-0.0.0.r69.g0333ee5-1`; it installed as a tracked ALPM package with
+  `/usr/bin/onda`, desktop entry, icon, metainfo and license. `onda --version`
+  reports `onda 0.0.0.r69.g0333ee5`.
+- `docs/PROBES.md` probe 11 is marked `Resolved` with this observation. The
+  normative spec §13 still needs the reviewed amendment to prune the resolved
+  probe; that specification change was not made here.
+
 ## Capability-aware CSD window controls, December 21, 2026
 
 - Compared the Pearl applications' titlebar handling:

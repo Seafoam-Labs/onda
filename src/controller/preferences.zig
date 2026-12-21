@@ -9,7 +9,7 @@ const settings = @import("settings.zig");
 
 pub const schema_version: u32 = 2;
 pub const max_options: usize = 64;
-pub const max_file_bytes: usize = 65536;
+pub const max_file_bytes: usize = 131072;
 pub const max_option_name: usize = 64;
 pub const max_option_value: usize = 512;
 
@@ -375,7 +375,7 @@ pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseE
         .cursor_autohide_fs_only = prefs.interface.cursor_autohide_fs_only,
         .start_fullscreen = prefs.interface.start_fullscreen,
     };
-    return std.json.Stringify.valueAlloc(allocator, FileDocument{
+    const bytes = std.json.Stringify.valueAlloc(allocator, FileDocument{
         .version = prefs.version,
         .mpv_options = out_options,
         .playback = out_playback,
@@ -384,8 +384,12 @@ pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseE
         .subtitles = out_subtitles,
         .interface = out_interface,
     }, .{ .whitespace = .indent_2, .emit_null_optional_fields = false }) catch return error.OutOfMemory;
+    if (bytes.len > max_file_bytes) {
+        allocator.free(bytes);
+        return error.FileTooLarge;
+    }
+    return bytes;
 }
-
 pub const Paths = struct {
     main: [:0]u8,
     last_good: [:0]u8,
@@ -521,6 +525,29 @@ test "preferences validate and round-trip mpv options" {
     try std.testing.expectEqual(@as(usize, 1), parsed.mpv_options.items.len);
     try std.testing.expectEqualStrings("hwdec", parsed.mpv_options.items[0].name);
     try std.testing.expectEqualStrings("auto-safe", parsed.mpv_options.items[0].value);
+}
+
+test "preferences maximum schema stays within the file bound" {
+    const allocator = std.testing.allocator;
+    var prefs: Preferences = .{};
+    defer prefs.deinit(allocator);
+    var unsafe_value: [max_option_value]u8 = undefined;
+    @memset(&unsafe_value, '"');
+    var name_buffer: [max_option_name]u8 = undefined;
+    var index: usize = 0;
+    while (index < max_options) : (index += 1) {
+        const name = try std.fmt.bufPrint(&name_buffer, "option_{d:0>4}", .{index});
+        try prefs.mpv_options.append(allocator, .{
+            .name = try allocator.dupeSentinel(u8, name, 0),
+            .value = try allocator.dupeSentinel(u8, &unsafe_value, 0),
+        });
+    }
+    const bytes = try serialize(allocator, &prefs);
+    defer allocator.free(bytes);
+    try std.testing.expect(bytes.len <= max_file_bytes);
+    var parsed = try parse(allocator, bytes);
+    defer parsed.deinit(allocator);
+    try std.testing.expectEqual(max_options, parsed.mpv_options.items.len);
 }
 
 test "preferences report duplicate and managed-conflict option names" {
