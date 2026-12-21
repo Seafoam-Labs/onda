@@ -5,6 +5,17 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Packaging provides metadata, December 21, 2026
+
+- Moved `provides=('onda')` out of `package()` and into the top-level PKGBUILD
+  metadata. `makepkg` and generated `.SRCINFO` read provides there for
+  non-split packages; Shelly already emitted the provide from the built
+  package, but the top-level form is portable. `conflicts=('onda')` is
+  unchanged, and `shelly build --review-only` passes.
+- The built package's `onda-git-0.0.0.r69.g0333ee5-1` `.PKGINFO` previously
+  contained `provides = onda=...`; a future rebuild is required to pick up the
+  unversioned top-level provide.
+
 ## Preferences save/load size invariant, December 21, 2026
 
 - Settings review found that the schema maximum could serialize to more than
