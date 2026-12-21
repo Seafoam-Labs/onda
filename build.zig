@@ -5,6 +5,7 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const version = b.option([]const u8, "version", "Version reported by onda") orelse @import("build.zig.zon").version;
 
     const system_core = b.option(bool, "system-core", "Link the installed libpearl-1 core instead of building it in-tree") orelse true;
     const libpearl = b.dependency("libpearl", .{
@@ -41,6 +42,9 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+    const version_options = b.addOptions();
+    version_options.addOption([]const u8, "string", version);
+    root_module.addOptions("onda_version", version_options);
     root_module.addImport("pearl", pearl_module);
     root_module.addImport("pearl_i18n", i18n_module);
     for ([_][]const u8{ "gtk4", "gdk4", "gio2", "glib2", "gobject2", "graphene1", "gdkwayland4", "gdkx114", "glibunix2" }) |name| {
@@ -54,6 +58,9 @@ pub fn build(b: *std.Build) void {
         .root_module = root_module,
     });
     b.installArtifact(exe);
+    b.installFile("resources/org.aqueous.Onda.svg", "share/icons/hicolor/scalable/apps/org.aqueous.Onda.svg");
+    b.installFile("packaging/org.aqueous.Onda.desktop", "share/applications/org.aqueous.Onda.desktop");
+    b.installFile("packaging/org.aqueous.Onda.metainfo.xml", "share/metainfo/org.aqueous.Onda.metainfo.xml");
 
     const run_step = b.step("run", "Run onda");
     const run_cmd = b.addRunArtifact(exe);

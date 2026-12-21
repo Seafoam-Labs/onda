@@ -9,6 +9,7 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const mpv = @import("mpv");
 const pearl = @import("pearl");
+const version = @import("version.zig");
 const cli = @import("bootstrap/cli.zig");
 const i18n = @import("bootstrap/i18n.zig");
 const pending = @import("bootstrap/pending.zig");
@@ -118,7 +119,7 @@ pub const App = struct {
             .style = pearl.Style.init(display),
             .overlay_style = overlay_style.OverlayStyle.init(display),
         };
-        self.gtk_app.as(gio.Application).setVersion("0.0.0");
+        self.gtk_app.as(gio.Application).setVersion(version.string);
 
         const paths = preferences.Paths.initDefault(self.allocator) catch |err| {
             self.overlay_style.deinit();

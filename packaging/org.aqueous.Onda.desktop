@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Onda
+GenericName=Media Player
+Comment=Play video and audio in a Pearl interface
+Exec=onda %U
+Icon=org.aqueous.Onda
+Terminal=false
+Categories=AudioVideo;Video;Player;GTK;
+Keywords=video;movie;film;audio;music;media;player;mpv;
+MimeType=video/mp4;video/x-matroska;video/webm;video/ogg;video/quicktime;video/mpeg;video/x-msvideo;video/x-flv;video/mp2t;video/3gpp;audio/mpeg;audio/mp4;audio/x-m4a;audio/flac;audio/ogg;audio/opus;audio/x-wav;audio/webm;application/ogg;
+StartupNotify=true
+StartupWMClass=org.aqueous.Onda

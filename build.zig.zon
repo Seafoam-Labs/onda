@@ -22,6 +22,8 @@
         "build.zig.zon",
         "src",
         "bindings",
+        "resources",
+        "packaging",
         "LICENSE",
         "README.md",
     },

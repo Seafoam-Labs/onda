@@ -5,6 +5,113 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Stable recipe deferred until tagged release, December 21, 2026
+
+- Removed `packaging/Devario/onda/PKGBUILD` from the working tree: a stable
+  package needs the immutable `v$pkgver` archive, and no release tag exists
+  yet. The recipe was validated before removal and will return with the first
+  tagged release.
+- `packaging/Devario/onda-git/PKGBUILD` remains the installable pre-release
+  package; `packaging/release.json` remains its version base.
+- Updated README packaging references to the Git recipe only.
+- Checks actually run on the remaining recipe:
+  - `bash -n packaging/Devario/onda-git/PKGBUILD`: pass.
+  - `shelly build --review-only packaging/Devario/onda-git/PKGBUILD`: pass;
+    two expected dynamic-command warnings from `pkgver()`.
+  - `zig fmt --check build.zig src`, `git diff --check`: clean.
+
+## Desktop integration and Devario packaging, December 20, 2026
+
+- Added the desktop identity already required by spec §11.2 (no specification
+  change was needed):
+  - `resources/org.aqueous.Onda.svg`: 128×128 scalable icon in the Pearl
+    application-icon family (inset rounded `#4f378b` tile, a `#eaddff`
+    breaking-wave curl over a 40 px waterline, 7 px round line work like
+    Coral/Dome). The glyph represents the name (onda = wave), not a video
+    control; the waterline echoes Coral/Dome's base line.
+  - `packaging/org.aqueous.Onda.desktop`: `Exec=onda %U`, icon
+    `org.aqueous.Onda`, `AudioVideo;Video;Player;GTK`, common video/audio
+    MIME types, `StartupNotify=true` and `StartupWMClass=org.aqueous.Onda`.
+  - `packaging/org.aqueous.Onda.metainfo.xml`: AppStream component for the
+    same desktop ID.
+  - `build.zig` installs the three files under `share/applications`,
+    `share/icons/hicolor/scalable/apps` and `share/metainfo`;
+    `build.zig.zon` `.paths` now includes `resources` and `packaging`.
+- Added the Devario stable/Git recipe pair, mirroring Pearl's
+  `packaging/Devario/pearl` and `pearl-git` layout (the stable recipe was
+  later removed; see the December 21 entry):
+  - `packaging/Devario/onda/PKGBUILD` builds the immutable release archive
+    from `v$pkgver` (`pkgver=0.0.0`, matching `build.zig.zon` and
+    `packaging/release.json`; the tag is not published yet) and conflicts with
+    `onda-git`.
+  - `packaging/Devario/onda-git/PKGBUILD` tracks the default `main` branch;
+    `pkgver()` reads `arch_pkgver` from `packaging/release.json` and appends
+    the revision count and short hash, versioned `provides=("onda=$pkgver")`,
+    and conflicts with `onda`, matching `pearl-git`.
+  - Both keep the stable `org.aqueous.Onda` identity and are mutually
+    exclusive; Pearl-git's separate `.Git` binary/app-id identity was not
+    adopted because spec §11.2 fixes the application ID, and a distinct dev
+    identity would need a specification change.
+  - Both `prepare()` functions create the sibling `$srcdir/libpearl` symlink
+    from `${LIBPEARL_PREFIX:-/usr/share/zig/libpearl}` per §11.2 and warm the
+    URL-pinned Zig dependencies with `zig build --fetch=all`.
+  - Both run `build()`, `check()` and `package()` with `-Dversion="$pkgver"
+    -Dsystem-core=true -Doptimize=safe -Dcpu=baseline`; only the Git recipe
+    has `git` in `makedepends`. `checkdepends` adds `desktop-file-utils` and
+    `appstream`, and `check()` validates the desktop file and metainfo.
+    `options=('!strip' '!debug')` mirrors the Pearl application recipes.
+  - Runtime `depends` (`libpearl>=0.1.3`, `mpv>=0.42.0`, `gtk4`, `glib2`,
+    `libepoxy`) mirror the executable's direct `DT_NEEDED` entries;
+    `optdepends` recommends `yt-dlp` for streaming-site extraction.
+- Added the `-Dversion` build option (default `build.zig.zon` version) and
+  `src/version.zig`; `src/app.zig` now reports the injected version through
+  `GApplication.setVersion`, and both recipes pass the package version.
+- Added `packaging/release.json` (`version`/`arch_pkgver` 0.0.0) as the VCS
+  version base shared by the Git recipe.
+- Checks actually run:
+  - `desktop-file-validate packaging/org.aqueous.Onda.desktop`: pass.
+  - `appstreamcli validate --no-net packaging/org.aqueous.Onda.metainfo.xml`:
+    pass; two pedantic notes (uppercase component ID, missing release info),
+    both matching the existing Pearl application entries.
+  - Staged the recipe stages in a clean source copy with the cached Devario
+    `mpv-full` 1:0.42.0 headers/library extracted under `/tmp` (host mpv is
+    not installed):
+    - `zig build --fetch=all`: pass.
+    - `zig build -Dversion=9.9.9 -Dsystem-core=true -Doptimize=safe
+      -Dcpu=baseline`: pass; `strings zig-out/bin/onda` contains `9.9.9`,
+      confirming the injected version.
+    - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+      -Dcpu=baseline`: pass; the test binary reports **113/113**.
+    - `zig build install --prefix /tmp/.../usr -Dversion=0.0.0
+      -Dsystem-core=true -Doptimize=safe -Dcpu=baseline`: pass. Installed
+      tree: `bin/onda`, `share/applications/org.aqueous.Onda.desktop`,
+      `share/icons/hicolor/scalable/apps/org.aqueous.Onda.svg`,
+      `share/metainfo/org.aqueous.Onda.metainfo.xml`.
+  - Recipe `check()` validation commands: `desktop-file-validate` and
+    `appstreamcli validate --no-net` pass on the installed desktop/metainfo.
+  - VCS `pkgver()` reads `arch_pkgver` (`0.0.0`) from
+    `packaging/release.json` and appends the revision count and short hash;
+    the stable recipe targets the matching `v0.0.0` tag, which is not
+    published yet.
+  - `readelf -d` on the built executable, direct `NEEDED`: `libepoxy.so.0`,
+    `libgtk-4.so.1`, `libgio-2.0.so.0`, `libgobject-2.0.so.0`,
+    `libglib-2.0.so.0`, `libpearl-1.so.0`, `libmpv.so.2`, `libc.so.6`.
+  - `zig build test -Doptimize=ReleaseSafe`: pass, **113/113**.
+  - `shelly build --review-only` on both Devario recipes: pass. The stable
+    recipe has no findings; the Git recipe reports two dynamic-command
+    warnings in `pkgver()` (the `sed` version read and `git` substitutions),
+    inherent to VCS versioning.
+  - `bash -n` on both Devario recipes, `zig fmt --check build.zig src`,
+    `git diff --check`: clean.
+  - Icon rasterized with `rsvg-convert` at 16, 24, 32, 48, 64, 96 and 128 px
+    and visually checked against Coral, Dome, Phyto and Settings: the wave
+    curl and waterline read at 32 px and above; fine detail softens at 16 px,
+    as expected for a scalable line icon.
+- Not run: `makepkg`/`shelly build` end-to-end, because this host has no
+  `makepkg` and `mpv-full` is not installed system-wide; the recipe stages
+  were reproduced manually against the cached package. The stable recipe also
+  awaits the matching release tag. No live GUI/desktop launch was performed.
+
 ## Settings copy clarification, December 19, 2026
 
 - Clarified the settings screens without changing their data models or adding

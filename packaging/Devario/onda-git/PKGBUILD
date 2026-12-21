@@ -1,0 +1,64 @@
+pkgname=onda-git
+pkgver=0.0.0
+pkgrel=1
+pkgdesc='Media player for Pearl with an embedded libmpv engine (Git version)'
+arch=('x86_64')
+url='https://github.com/Seafoam-Labs/onda'
+license=('GPL-3.0-only')
+# Direct shared-library providers of the installed executable.
+depends=('libpearl>=0.1.3' 'mpv>=0.42.0' 'gtk4' 'glib2' 'libepoxy')
+makedepends=('git' 'zig=0.17.1' 'pkgconf' 'libpearl>=0.1.3' 'mpv>=0.42.0'
+             'gtk4' 'libepoxy' 'graphene' 'libpng' 'libarchive' 'curl')
+checkdepends=('desktop-file-utils' 'appstream')
+# Shares the stable app identity with onda; only one package is installed.
+conflicts=('onda')
+optdepends=('yt-dlp: extract video URLs for streaming sites')
+options=('!strip' '!debug')
+source=('onda::git+https://github.com/Seafoam-Labs/onda.git#branch=main')
+sha256sums=('SKIP')
+
+pkgver() {
+    cd "$srcdir/onda"
+    # VCS version base comes from packaging/release.json.
+    local version
+    version=$(sed -n 's/.*"arch_pkgver"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' packaging/release.json)
+    if [[ -z $version ]]; then
+        echo 'error: arch_pkgver missing from packaging/release.json' >&2
+        return 1
+    fi
+    printf '%s.r%s.g%s' "$version" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+    # libpearl is a packaged build dependency. The path dependencies in
+    # build.zig.zon resolve against its installed source tree (§11.2).
+    ln -sfn "${LIBPEARL_PREFIX:-/usr/share/zig/libpearl}" "$srcdir/libpearl"
+    cd "$srcdir/onda"
+    export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$srcdir/zig-cache}"
+    # Warm the URL-pinned Zig dependencies while network access is expected;
+    # build() then resolves them from the cache instead of fetching.
+    zig build --fetch=all || echo 'warning: Zig dependency warm-up failed; build will fetch' >&2
+}
+
+build() {
+    cd "$srcdir/onda"
+    export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$srcdir/zig-cache}"
+    zig build -Dversion="$pkgver" -Dsystem-core=true -Doptimize=safe -Dcpu=baseline
+}
+
+check() {
+    cd "$srcdir/onda"
+    export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$srcdir/zig-cache}"
+    zig build test -Dversion="$pkgver" -Dsystem-core=true -Doptimize=safe -Dcpu=baseline
+    desktop-file-validate "$srcdir/onda/packaging/org.aqueous.Onda.desktop"
+    appstreamcli validate --no-net "$srcdir/onda/packaging/org.aqueous.Onda.metainfo.xml"
+}
+
+package() {
+    # Versioned provide so dependency resolution sees the VCS package as onda.
+    provides=("onda=$pkgver")
+    cd "$srcdir/onda"
+    export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$srcdir/zig-cache}"
+    zig build install --prefix "$pkgdir/usr" -Dversion="$pkgver" -Dsystem-core=true -Doptimize=safe -Dcpu=baseline
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
