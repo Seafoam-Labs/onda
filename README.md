@@ -15,11 +15,14 @@ both `../libpearl` and `../libpearl/i18n`. `zig build` links the installed
 `libpearl-1` shared core by default; pass `-Dsystem-core=false` to build the
 libpearl core in-tree.
 
-Devario packaging lives in
-[`packaging/Devario/onda-git/PKGBUILD`](packaging/Devario/onda-git/PKGBUILD),
-which tracks `main`. A tagged stable `onda` recipe will be added with the
-first release. `zig build install --prefix <prefix>` also installs the desktop
-entry, icon and metainfo alongside the executable.
+Devario packaging follows libpearl's stable/nightly variants:
+[`packaging/Devario/onda-nightly/PKGBUILD`](packaging/Devario/onda-nightly/PKGBUILD)
+builds the rolling `v<version>-nightly` prerelease tag, and
+[`packaging/Devario/onda/PKGBUILD`](packaging/Devario/onda/PKGBUILD) builds the
+immutable `v<version>` release archive. There is no `-git` recipe; the
+corresponding tags must exist before either package can fetch its source.
+`zig build install --prefix <prefix>` also installs the desktop entry, icon and
+metainfo alongside the executable.
 
 Architecture diagram: [`docs/ONDA.mmd`](docs/ONDA.mmd).
 
