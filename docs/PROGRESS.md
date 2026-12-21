@@ -5,6 +5,55 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Devario stable/nightly packaging variants, December 21, 2026
+
+- Replaced `packaging/Devario/onda-git/PKGBUILD` with the libpearl-style
+  variants:
+  - `packaging/Devario/onda-nightly/PKGBUILD` tracks
+    `#tag=v$pkgver-nightly`, hardcodes the `0.0.0` version base in `pkgver()`,
+    provides `onda=$pkgver`, and conflicts with `onda` and the legacy
+    `onda-git` package.
+  - `packaging/Devario/onda/PKGBUILD` builds the immutable `v$pkgver` archive
+    with the same version base and conflicts with `onda-nightly`/`onda-git`.
+  - Both `replaces=('onda-git')` so the installed development package can be
+    replaced cleanly. `packaging/release.json` and the `-git` recipe were
+    removed; the version base now lives in each PKGBUILD, as in libpearl.
+- Current limitation: the repository has no `v0.0.0`, `v0.0.0-nightly` tag or
+  nightly workflow, so neither recipe can fetch its source yet. The installed
+  `onda-git 0.0.0.r69.g0333ee5-1` remains the usable package until the first
+  tag is published. The first stable release likely wants a higher version
+  (e.g. 0.1.0) so it sorts above the installed git package.
+- Checks actually run:
+  - `bash -n packaging/Devario/onda/PKGBUILD` and
+    `bash -n packaging/Devario/onda-nightly/PKGBUILD`: pass.
+  - `shelly build --review-only` on both recipes: pass; the nightly `pkgver()`
+    still reports the expected dynamic-command warnings. No source fetch/build
+    is possible until the tags exist.
+  - `git diff --check`: clean.
+
+## Primary-only player and MPRIS startup, December 21, 2026
+
+- `src/app.zig`: `App.init` now registers the `GtkApplication` before creating
+  the libmpv client, theme observer, preferences or MPRIS owner. A remote
+  second instance returns immediately after registration and only forwards its
+  command line; `App.deinit` skips primary teardown for that process.
+- This removes the second-instance side effects found in review: no second
+  libmpv instance, no duplicate MPRIS name request/name-lost warning, and no
+  transient `Stopped` MPRIS player without a window.
+- Checks actually run:
+  - `zig build -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass.
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **115/115**.
+  - Headless `dbus-run-session` + `gtk4-broadwayd` smoke: primary started,
+    second instance exited 0, second log was empty (no MPRIS name
+    acquired/lost), and the primary received the second instance's forwarded
+    file argument. Broadway has no OpenGL, so the primary logged its expected
+    `GtkGLArea` context error; the command-forwarding and startup path still
+    ran.
+- Not run: live Wayland second-instance verification with a real display; the
+  headless private-bus run covers the single-instance/MPRIS ordering path.
+
 ## Packaging provides metadata, December 21, 2026
 
 - Moved `provides=('onda')` out of `package()` and into the top-level PKGBUILD

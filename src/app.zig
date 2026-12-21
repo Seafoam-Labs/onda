@@ -113,16 +113,35 @@ pub const App = struct {
     pending: pending.Pending = .{},
     ui_initialized: bool = false,
     shutting_down: bool = false,
+    remote: bool = false,
     signal_source_id: c_uint = 0,
 
     pub fn init(self: *App, display: *gdk.Display) !void {
         self.* = .{
             .allocator = std.heap.c_allocator,
             .gtk_app = gtk.Application.new("org.aqueous.Onda", .{ .handles_command_line = true }),
-            .style = pearl.Style.init(display),
-            .overlay_style = overlay_style.OverlayStyle.init(display),
+            .style = undefined,
+            .overlay_style = undefined,
         };
         self.gtk_app.as(gio.Application).setVersion(version.string);
+
+        // Register before creating the player, theme observer or MPRIS owner.
+        // A remote second instance must only forward its command line; it must
+        // not create another libmpv client or temporarily own the MPRIS name.
+        var register_error: ?*glib.Error = null;
+        if (self.gtk_app.as(gio.Application).register(null, &register_error) == 0) {
+            if (register_error) |e| e.free();
+            self.gtk_app.unref();
+            return error.ApplicationRegisterFailed;
+        }
+        if (register_error) |e| e.free();
+        if (self.gtk_app.as(gio.Application).getIsRemote() != 0) {
+            self.remote = true;
+            return;
+        }
+
+        self.style = pearl.Style.init(display);
+        self.overlay_style = overlay_style.OverlayStyle.init(display);
 
         const paths = preferences.Paths.initDefault(self.allocator) catch |err| {
             self.overlay_style.deinit();
@@ -266,6 +285,10 @@ pub const App = struct {
     }
 
     pub fn deinit(self: *App) void {
+        if (self.remote) {
+            self.gtk_app.unref();
+            return;
+        }
         self.beginTeardown();
 
         self.mpris.deinit();
