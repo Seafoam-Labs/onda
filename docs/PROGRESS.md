@@ -42,9 +42,8 @@ checks not run with the reason. The normative specification is
   `onda-git-0.0.0.r69.g0333ee5-1`; it installed as a tracked ALPM package with
   `/usr/bin/onda`, desktop entry, icon, metainfo and license. `onda --version`
   reports `onda 0.0.0.r69.g0333ee5`.
-- `docs/PROBES.md` probe 11 is marked `Resolved` with this observation. The
-  normative spec §13 still needs the reviewed amendment to prune the resolved
-  probe; that specification change was not made here.
+- `docs/PROBES.md` probe 11 is marked `Resolved` with this observation; the
+  normative §13 amendment is recorded in `docs/REVIEW.md`.
 
 ## Capability-aware CSD window controls, December 21, 2026
 

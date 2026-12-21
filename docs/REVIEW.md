@@ -3,6 +3,17 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Probe 11 resolution — accepted December 21, 2026
+
+- Reviewer: project maintainer
+- Change: resolve probe 11 after a manual Aqueous floating-mode resize through
+  the small-window range; the GTK top bar, control bar and content remained
+  laid out and usable with no clipping or crash. The initial 1280×720
+  aspect-preserving cap remains covered by `src/controller/window_sizing.zig`
+  unit tests. Remove probe 11 from the open verification list.
+- Sections updated: §13
+- Diagram: unchanged
+
 ## Phase 5 top bar and dedicated settings screen amendment — accepted December 18, 2026
 
 - Reviewer: project maintainer

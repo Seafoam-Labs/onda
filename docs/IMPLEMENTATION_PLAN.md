@@ -938,9 +938,7 @@ gates (no headless GL assumption).
 ## 13. Open verification tasks ([PROBE] consolidated)
 
 Resolved probes are recorded with evidence in `docs/PROBES.md`; numbering is
-retained.
-
-11. Initial window-size cap + small-window layout metrics.
+retained. No verification tasks are open.
 
 ---
 
