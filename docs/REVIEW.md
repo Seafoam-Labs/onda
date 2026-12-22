@@ -3,6 +3,16 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Environment pins and version option amendment — accepted December 22, 2026
+
+- Reviewer: project maintainer
+- Change: §2 now records the verified GTK **4.24.1** and GLib **2.91.0**
+  environment instead of 4.24.2/2.90.2. §11.2 documents the existing
+  `-Dversion` build option: it defaults to `build.zig.zon` and the Devario
+  PKGBUILDs pass `-Dversion="$pkgver"` for package builds.
+- Sections updated: §2, §11.2
+- Diagram: unchanged
+
 ## MPRIS stop playlist retention amendment — accepted December 22, 2026
 
 - Reviewer: project maintainer

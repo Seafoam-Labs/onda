@@ -5,6 +5,20 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Spec alignment: environment pins and version option, December 22, 2026
+
+- §2 now records the installed GTK **4.24.1** and GLib **2.91.0** versions
+  (previously 4.24.2/2.90.2), matching `pkg-config`.
+- §11.2 now documents the existing `-Dversion` build option: it defaults to
+  `build.zig.zon` and is passed by both Devario PKGBUILDs as
+  `-Dversion="$pkgver"`.
+- REVIEW records the specification amendment.
+- Checks actually run:
+  - `pkg-config --modversion gtk4 glib-2.0`: `4.24.1` / `2.91.0`.
+  - `zig build --help`: lists `-Dversion=[string] Version reported by onda`.
+  - No code changed; existing build/test result remains **124/124 passed**.
+- Diagram unchanged.
+
 ## Spec decisions: MPRIS stop retention and palette fallback, December 22, 2026
 
 - MPRIS Stop now uses `stop keep-playlist`, retains the last active playlist

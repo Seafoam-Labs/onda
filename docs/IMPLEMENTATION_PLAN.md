@@ -64,7 +64,7 @@ persistent chrome and common feedback are Pearl.
 ## 2. Verified environment (do not re-guess)
 
 - Zig **0.17.1**, distro pin `zig=0.17.1`.
-- GTK **4.24.2**, GLib **2.90.2**, `glib-compile-resources` present.
+- GTK **4.24.1**, GLib **2.91.0**, `glib-compile-resources` present.
 - mpv **0.42.0**, libmpv client API **2.6.0**; headers `/usr/include/mpv/{client,render,render_gl}.h`.
 - **gpu-next is the default standalone VO since mpv 0.41**, but `vo=libmpv`
   must be set explicitly and uses the legacy `gpu` renderer on 0.42 / client API
@@ -796,6 +796,10 @@ during playback exits cleanly via this sequence.
 
 ### 11.2 `build.zig`
 
+- `version = b.option([]const u8, "version", "Version reported by onda") orelse
+  @import("build.zig.zon").version`, exposed to the executable through the
+  `onda_version` options module. The Devario PKGBUILDs pass
+  `-Dversion="$pkgver"`; the default remains `build.zig.zon`.
 - `system_core = b.option(bool, "system-core", "Link the installed libpearl-1
   core instead of building it in-tree") orelse true`.
 - `libpearl = b.dependency("libpearl", .{ .target = target, .optimize =
