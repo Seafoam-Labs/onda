@@ -90,6 +90,15 @@ pub const Mirror = struct {
         return index;
     }
 
+    pub fn indexOfId(entries: []const Entry, id: i64) ?usize {
+        for (entries, 0..) |*entry, index| {
+            if (entry.id) |candidate| {
+                if (candidate == id) return index;
+            }
+        }
+        return null;
+    }
+
     pub fn hasNextAfterId(self: *const Mirror, id: i64) bool {
         for (self.entries.items, 0..) |*entry, index| {
             if (entry.id) |entry_id| {
@@ -197,6 +206,9 @@ test "playlist mirror reports labels and active index" {
     mirror.entries.items[0].id = 11;
     mirror.entries.items[1].id = 12;
     mirror.entries.items[2].id = 13;
+    try std.testing.expectEqual(@as(?usize, 0), Mirror.indexOfId(mirror.entries.items, 11));
+    try std.testing.expectEqual(@as(?usize, 2), Mirror.indexOfId(mirror.entries.items, 13));
+    try std.testing.expect(Mirror.indexOfId(mirror.entries.items, 99) == null);
     try std.testing.expect(mirror.hasNextAfterId(11));
     try std.testing.expect(mirror.hasNextAfterId(12));
     try std.testing.expect(!mirror.hasNextAfterId(13));

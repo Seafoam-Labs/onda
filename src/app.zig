@@ -94,6 +94,8 @@ pub const App = struct {
     settings_screen: settings_screen.SettingsScreen = .{},
     settings_visible: bool = false,
     settings_resume_playback: bool = false,
+    stop_resume_id: ?i64 = null,
+    stop_resume_index: ?usize = null,
     suppress_pause_feedback_events: u8 = 0,
     context_failed: bool = false,
     awaiting_playback_restart: bool = false,
@@ -905,7 +907,27 @@ pub const App = struct {
 
     fn onStopAction(context: *anyopaque) void {
         const self = actionApp(context) orelse return;
-        self.runCommand(&.{"stop"});
+        self.stopPlayback();
+    }
+
+    fn stopPlayback(self: *App) void {
+        self.rememberStopResume();
+        self.runCommand(&.{ "stop", "keep-playlist" });
+    }
+
+    fn rememberStopResume(self: *App) void {
+        const index = self.cache.playlist.activeIndex() orelse return;
+        const entry = &self.cache.playlist.entries.items[index];
+        self.stop_resume_id = entry.id;
+        self.stop_resume_index = index;
+    }
+
+    fn stopResumeIndex(self: *App) ?usize {
+        const entries = self.cache.playlist.entries.items;
+        if (self.stop_resume_id) |id| return playlist.Mirror.indexOfId(entries, id);
+        const index = self.stop_resume_index orelse return null;
+        if (index < entries.len) return index;
+        return null;
     }
 
     fn onMuteAction(context: *anyopaque) void {
@@ -951,13 +973,19 @@ pub const App = struct {
             },
             .stop => {
                 self.clearSettingsResumeIntent();
-                self.runCommand(&.{"stop"});
+                self.stopPlayback();
             },
             .play => {
                 self.clearSettingsResumeIntent();
                 if (self.cache.idle_active) {
-                    if (self.cache.playlist.entries.items.len > 0) {
-                        self.runCommand(&.{ "playlist-play-index", "0" });
+                    const entries = self.cache.playlist.entries.items;
+                    if (entries.len > 0) {
+                        const index = self.stopResumeIndex() orelse 0;
+                        var index_buffer: [24]u8 = undefined;
+                        const text = formatZ(&index_buffer, "{d}", .{index}) orelse return;
+                        self.runCommand(&.{ "playlist-play-index", text });
+                        self.stop_resume_id = null;
+                        self.stop_resume_index = null;
                     }
                 } else if (self.cache.pause) {
                     self.runCommand(&.{ "set", "pause", "no" });
@@ -1838,6 +1866,10 @@ pub const App = struct {
             self.seek_restarted = false;
             self.applied_video_width = null;
             self.applied_video_height = null;
+        }
+        if (id == mpv.MPV_EVENT_START_FILE) {
+            self.stop_resume_id = null;
+            self.stop_resume_index = null;
         }
         if (self.ui_initialized) {
             if (id == mpv.MPV_EVENT_START_FILE) {

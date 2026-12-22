@@ -229,7 +229,7 @@ Standard commands onda issues (exact syntax from `mpv --input-cmdlist`):
 | Play index | `playlist-play-index <n>` |
 | Select track | `set vid <id>` / `set aid <id>` / `set sid <id>` |
 | Fullscreen (GUI) | `cycle fullscreen` (mpv property → GTK bridge, §7.5) |
-| Stop | `stop` |
+| Stop | `stop keep-playlist` (retains the playlist for MPRIS Play) |
 | Quit (GUI) | `quit` |
 
 Generic passthrough: the wrapper must allow **any** mpv command string (for future
@@ -898,7 +898,8 @@ reorder/remove and add-to-playlist append action, extra mpv options
 (format/validation/init-vs-runtime; rejected option reported, onda still
 starts).
 - MPRIS bus name `org.mpris.MediaPlayer2.onda` (single-instance GApplication; no
-  instance suffix); remote control + track/state visible to other apps.
+  instance suffix); remote control + track/state visible to other apps. Stop
+  retains the playlist and MPRIS Play restarts the last active entry.
 - Preferences survive restart; invalid value refused/corrected. Schema v1 files
   migrate preserving `mpv_options`; strict schema v2 validation rejects invalid
   values, duplicate/reserved options, and extra options that conflict with typed

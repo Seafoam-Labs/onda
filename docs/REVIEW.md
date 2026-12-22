@@ -3,6 +3,18 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## MPRIS stop playlist retention amendment — accepted December 22, 2026
+
+- Reviewer: project maintainer
+- Change: GUI and MPRIS Stop now issue `stop keep-playlist`, retain the last
+  active playlist entry, and let MPRIS Play restart that entry. This satisfies
+  MPRIS 2.2's Play-after-Stop requirement while keeping mpv as the playlist and
+  playback owner. The published-palette decision was resolved by following
+  §9.5: invalid, oversized, or unreadable palette files fall back to stock
+  Pearl, so no specification change was needed for appearance.
+- Sections updated: §5.2, §12 Phase 5
+- Diagram: unchanged
+
 ## Probe 11 resolution — accepted December 21, 2026
 
 - Reviewer: project maintainer

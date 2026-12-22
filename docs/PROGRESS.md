@@ -5,6 +5,32 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Spec decisions: MPRIS stop retention and palette fallback, December 22, 2026
+
+- MPRIS Stop now uses `stop keep-playlist`, retains the last active playlist
+  entry in the app, and MPRIS Play restarts it. GUI Stop uses the same command
+  so local and remote stop share one behavior. `MPRIS Stop` therefore satisfies
+  the MPRIS 2.2 Play-after-Stop expectation while mpv remains the playlist and
+  playback owner.
+- An mpv 0.42 headless IPC probe confirmed `stop keep-playlist` keeps the
+  playlist and sets `playlist-pos` to `-1`; `playlist-play-index` then restarts
+  the selected entry.
+- Published appearance files now follow §9.5 exactly: missing, invalid,
+  oversized, unreadable, or malformed palettes clear the custom palette and use
+  the stock Pearl light/dark fallback; previously the last valid palette was
+  retained.
+- Checks actually run:
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **124/124** (new playlist index lookup and invalid
+    palette fallback checks).
+  - `zig build -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass.
+  - `zig fmt --check src`: clean.
+- Not run: live MPRIS Stop/Play and palette-file replacement in the GUI; left
+  for the manual release smoke pass.
+- Spec/record updates: §5.2 command table and §12 Phase 5 updated; REVIEW entry
+  added. Diagram unchanged.
+
 ## MPRIS, theme and playlist hardening, December 22, 2026
 
 - Added `src/controller/bounded_file.zig`: shared preference/theme reads now

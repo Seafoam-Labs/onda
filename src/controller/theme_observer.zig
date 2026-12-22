@@ -189,19 +189,15 @@ pub const ThemeObserver = struct {
 
     fn refreshPublished(self: *ThemeObserver) bool {
         const path = self.appearance_path orelse return false;
-        var next = self.palette;
+        var next: ?appearance.Palette = null;
         if (bounded_file.readBounded(self.allocator, path, appearance.max_published_bytes)) |maybe_bytes| {
             if (maybe_bytes) |bytes| {
                 defer self.allocator.free(bytes);
                 if (appearance.parsePublished(self.allocator, bytes)) |palette| {
                     next = palette;
                 } else |_| {}
-            } else {
-                next = null;
             }
-        } else |_| {
-            return false;
-        }
+        } else |_| {}
         const changed = !appearance.paletteEql(self.palette, next);
         self.palette = next;
         return changed;
@@ -372,6 +368,34 @@ fn variantIsType(value: *glib.Variant, signature: []const u8) bool {
 fn unwrapVariant(value: *glib.Variant) ?*glib.Variant {
     if (variantIsType(value, "v")) return glib.Variant.getVariant(value);
     return glib.Variant.ref(value);
+}
+
+test "invalid published palette clears to the stock fallback" {
+    const allocator = std.testing.allocator;
+    const dir_ptr = glib.Dir.makeTmp(null, null) orelse return error.SkipZigTest;
+    defer {
+        _ = glib.rmdir(dir_ptr);
+        glib.free(@ptrCast(dir_ptr));
+    }
+    const path = try std.fmt.allocPrintSentinel(allocator, "{s}/appearance.json", .{std.mem.span(dir_ptr)}, 0);
+    defer {
+        _ = glib.remove(path.ptr);
+        allocator.free(path);
+    }
+    const invalid = "{not json";
+    var err: ?*glib.Error = null;
+    const ok = glib.fileSetContents(path.ptr, invalid.ptr, @intCast(invalid.len), &err);
+    if (err) |e| e.free();
+    try std.testing.expect(ok != 0);
+
+    var observer: ThemeObserver = .{
+        .allocator = allocator,
+        .appearance_path = path,
+    };
+    const color = [7]u8{ '#', '1', '2', '3', '4', '5', '6' };
+    observer.palette = .{ .colors = @splat(color) };
+    try std.testing.expect(observer.refreshPublished());
+    try std.testing.expect(observer.palette == null);
 }
 
 test "theme observer declarations compile" {
