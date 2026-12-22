@@ -5,8 +5,21 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const version = b.option([]const u8, "version", "Version reported by onda") orelse @import("build.zig.zon").version;
 
-    const libpearl_prefix = b.option([]const u8, "libpearl-prefix", "Installed libpearl source tree") orelse "/usr/share/zig/libpearl";
+    const system_core = b.option(bool, "system-core", "Link the installed libpearl-1 core instead of building it in-tree") orelse true;
+    const libpearl = b.dependency("libpearl", .{
+        .target = target,
+        .optimize = optimize,
+        .@"system-core" = system_core,
+    });
+    const libpearl_i18n = b.dependency("libpearl_i18n", .{
+        .target = target,
+        .optimize = optimize,
+    });
+    const pearl_module = libpearl.module("libpearl");
+    const i18n_module = libpearl_i18n.module("libpearl-i18n");
+
     const gobject_dep = b.dependency("gobject", .{
         .target = target,
         .optimize = optimize,
@@ -23,47 +36,15 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    const libpearl_pure = b.createModule(.{
-        .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ libpearl_prefix, "src/pure.zig" }) },
-        .target = target,
-        .optimize = optimize,
-    });
-    const libpearl_test_strings = b.createModule(.{
-        .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ libpearl_prefix, "src/testing.zig" }) },
-        .target = target,
-        .optimize = optimize,
-    });
-    libpearl_pure.addImport("test_strings", libpearl_test_strings);
-
-    const pearl_module = b.createModule(.{
-        .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ libpearl_prefix, "src/facade.zig" }) },
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-    for ([_][]const u8{ "gtk4", "gdk4", "gio2", "glib2", "gobject2" }) |name| {
-        pearl_module.addImport(name, gobject_dep.module(name));
-    }
-    pearl_module.addImport("libpearl_pure", libpearl_pure);
-    for ([_][]const u8{ "libpng", "libarchive", "libcurl" }) |name| {
-        pearl_module.linkSystemLibrary(name, .{ .use_pkg_config = .yes });
-    }
-    pearl_module.linkSystemLibrary("gtk4", .{ .use_pkg_config = .yes });
-    pearl_module.linkSystemLibrary("pearl-1", .{});
-
-    const i18n_module = b.createModule(.{
-        .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ libpearl_prefix, "i18n/src/root.zig" }) },
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-
     const root_module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
     });
+    const version_options = b.addOptions();
+    version_options.addOption([]const u8, "string", version);
+    root_module.addOptions("onda_version", version_options);
     root_module.addImport("pearl", pearl_module);
     root_module.addImport("pearl_i18n", i18n_module);
     for ([_][]const u8{ "gtk4", "gdk4", "gio2", "glib2", "gobject2", "graphene1", "gdkwayland4", "gdkx114", "glibunix2" }) |name| {
@@ -77,6 +58,9 @@ pub fn build(b: *std.Build) void {
         .root_module = root_module,
     });
     b.installArtifact(exe);
+    b.installFile("resources/org.aqueous.Onda.svg", "share/icons/hicolor/scalable/apps/org.aqueous.Onda.svg");
+    b.installFile("packaging/org.aqueous.Onda.desktop", "share/applications/org.aqueous.Onda.desktop");
+    b.installFile("packaging/org.aqueous.Onda.metainfo.xml", "share/metainfo/org.aqueous.Onda.metainfo.xml");
 
     const run_step = b.step("run", "Run onda");
     const run_cmd = b.addRunArtifact(exe);

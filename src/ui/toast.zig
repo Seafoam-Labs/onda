@@ -49,6 +49,11 @@ pub const Toast = struct {
         if (self.widget) |widget| widget.setVisible(0);
     }
 
+    pub fn setTopMargin(self: *Toast, margin: c_int) void {
+        const widget = self.widget orelse return;
+        widget.setMarginTop(@max(16, margin));
+    }
+
     pub fn show(self: *Toast, text: [:0]const u8, now_ms: i64) void {
         if (self.shutting_down) return;
         const label = self.label orelse return;

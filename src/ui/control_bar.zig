@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const gtk = @import("gtk4");
+const gdk = @import("gdk4");
 const gobject = @import("gobject2");
 const graphene = @import("graphene1");
 const pearl = @import("pearl");
@@ -20,13 +21,12 @@ pub const Handlers = struct {
     stop: *const fn (context: *anyopaque) void,
     mute: *const fn (context: *anyopaque) void,
     fullscreen: *const fn (context: *anyopaque) void,
-    playlist_toggle: *const fn (context: *anyopaque) void,
-    open_file: *const fn (context: *anyopaque) void,
     track_selected: *const fn (context: *anyopaque, kind: tracks.Kind, id: ?i64) void,
     volume_changed: *const fn (context: *anyopaque, value: f64) void,
     seek_pressed: *const fn (context: *anyopaque, fraction: f64) bool,
     seek_dragged: *const fn (context: *anyopaque, fraction: f64) void,
     seek_released: *const fn (context: *anyopaque) void,
+    seek_cancelled: *const fn (context: *anyopaque) void,
 };
 
 pub const ControlBar = struct {
@@ -43,8 +43,6 @@ pub const ControlBar = struct {
     volume_scale: ?*gtk.Scale = null,
     fullscreen_button: ?*gtk.Button = null,
     fullscreen_icon: ?*gtk.Image = null,
-    playlist_button: ?*gtk.ToggleButton = null,
-    updating_playlist: bool = false,
     audio_menu: track_menu.TrackMenu = .{},
     subtitle_menu: track_menu.TrackMenu = .{},
     seek_view: seekbar.View = .{},
@@ -114,6 +112,7 @@ pub const ControlBar = struct {
         click.as(gtk.EventController).setPropagationPhase(.capture);
         _ = gtk.GestureClick.signals.pressed.connect(click, *ControlBar, onSeekPressed, self, .{});
         _ = gtk.GestureClick.signals.released.connect(click, *ControlBar, onSeekReleased, self, .{});
+        _ = gtk.Gesture.signals.cancel.connect(click.as(gtk.Gesture), *ControlBar, onSeekCancelled, self, .{});
         scale_widget.addController(click.as(gtk.EventController));
         const motion = gtk.EventControllerMotion.new();
         _ = gtk.EventControllerMotion.signals.motion.connect(motion, *ControlBar, onSeekMotion, self, .{});
@@ -187,22 +186,6 @@ pub const ControlBar = struct {
         const subtitle_button = self.subtitle_menu.init(.sub, "media-view-subtitles-symbolic", i18n.tr("Subtitles").ptr, track_menu_handlers);
         controls.append(subtitle_button.as(gtk.Widget));
 
-        const playlist = gtk.ToggleButton.new();
-        const playlist_button = playlist.as(gtk.Button);
-        playlist_button.setChild(pearl.widgets.icon("view-list-symbolic").as(gtk.Widget));
-        const playlist_widget = playlist.as(gtk.Widget);
-        playlist_widget.addCssClass("pearl-icon");
-        const playlist_tooltip = i18n.tr("Show playlist");
-        playlist_widget.setTooltipText(playlist_tooltip.ptr);
-        pearl.widgets.name(playlist_widget, playlist_tooltip.ptr);
-        _ = gtk.ToggleButton.signals.toggled.connect(playlist, *ControlBar, onPlaylistToggled, self, .{});
-        self.playlist_button = playlist;
-        controls.append(playlist_widget);
-
-        const open = pearl.widgets.iconButton("document-open-symbolic", i18n.tr("Open").ptr);
-        _ = gtk.Button.signals.clicked.connect(open, *ControlBar, onOpenClicked, self, .{});
-        controls.append(open.as(gtk.Widget));
-
         const fullscreen = pearl.widgets.iconButton("view-fullscreen-symbolic", i18n.tr("Fullscreen").ptr);
         self.fullscreen_button = fullscreen;
         self.fullscreen_icon = iconButtonImage(fullscreen);
@@ -271,18 +254,6 @@ pub const ControlBar = struct {
             button.as(gtk.Widget).setTooltipText(tooltip.ptr);
             pearl.widgets.name(button.as(gtk.Widget), tooltip.ptr);
         }
-    }
-
-    pub fn setPlaylistOpen(self: *ControlBar, open: bool) void {
-        const button = self.playlist_button orelse return;
-        if (button.getActive() != @intFromBool(open)) {
-            self.updating_playlist = true;
-            button.setActive(@intFromBool(open));
-            self.updating_playlist = false;
-        }
-        const tooltip = if (open) i18n.tr("Hide playlist") else i18n.tr("Show playlist");
-        button.as(gtk.Widget).setTooltipText(tooltip.ptr);
-        pearl.widgets.name(button.as(gtk.Widget), tooltip.ptr);
     }
 
     pub fn updateTracks(self: *ControlBar, list: *const tracks.TrackList) void {
@@ -499,6 +470,12 @@ pub const ControlBar = struct {
         self.handlers.seek_released(self.handlers.context);
     }
 
+    fn onSeekCancelled(_: *gtk.Gesture, _: ?*gdk.EventSequence, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down or !self.seek_view.dragging) return;
+        self.seek_hover_fraction = null;
+        self.handlers.seek_cancelled(self.handlers.context);
+    }
+
     fn onPreviousClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {
         if (self.shutting_down) return;
         self.handlers.previous(self.handlers.context);
@@ -527,16 +504,6 @@ pub const ControlBar = struct {
     fn onFullscreenClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {
         if (self.shutting_down) return;
         self.handlers.fullscreen(self.handlers.context);
-    }
-
-    fn onOpenClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {
-        if (self.shutting_down) return;
-        self.handlers.open_file(self.handlers.context);
-    }
-
-    fn onPlaylistToggled(_: *gtk.ToggleButton, self: *ControlBar) callconv(.c) void {
-        if (self.shutting_down or self.updating_playlist) return;
-        self.handlers.playlist_toggle(self.handlers.context);
     }
 
     fn onTrackSelected(context: *anyopaque, kind: tracks.Kind, id: ?i64) void {

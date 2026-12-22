@@ -3,6 +3,195 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Environment pins and version option amendment — accepted December 22, 2026
+
+- Reviewer: project maintainer
+- Change: §2 now records the verified GTK **4.24.1** and GLib **2.91.0**
+  environment instead of 4.24.2/2.90.2. §11.2 documents the existing
+  `-Dversion` build option: it defaults to `build.zig.zon` and the Devario
+  PKGBUILDs pass `-Dversion="$pkgver"` for package builds.
+- Sections updated: §2, §11.2
+- Diagram: unchanged
+
+## MPRIS stop playlist retention amendment — accepted December 22, 2026
+
+- Reviewer: project maintainer
+- Change: GUI and MPRIS Stop now issue `stop keep-playlist`, retain the last
+  active playlist entry, and let MPRIS Play restart that entry. This satisfies
+  MPRIS 2.2's Play-after-Stop requirement while keeping mpv as the playlist and
+  playback owner. The published-palette decision was resolved by following
+  §9.5: invalid, oversized, or unreadable palette files fall back to stock
+  Pearl, so no specification change was needed for appearance.
+- Sections updated: §5.2, §12 Phase 5
+- Diagram: unchanged
+
+## Probe 11 resolution — accepted December 21, 2026
+
+- Reviewer: project maintainer
+- Change: resolve probe 11 after a manual Aqueous floating-mode resize through
+  the small-window range; the GTK top bar, control bar and content remained
+  laid out and usable with no clipping or crash. The initial 1280×720
+  aspect-preserving cap remains covered by `src/controller/window_sizing.zig`
+  unit tests. Remove probe 11 from the open verification list.
+- Sections updated: §13
+- Diagram: unchanged
+
+## Phase 5 top bar and dedicated settings screen amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: supersede the floating top-left Preferences entry point and overlay
+  panel with a solid `GtkHeaderBar` top bar in windowed mode (native titlebar
+  carrying the `onda` brand plus Open, Playlist, and Preferences actions) and a
+  matching in-window overlay `GtkHeaderBar` in fullscreen without window
+  controls that follows controls visibility. Settings becomes a dedicated
+  full-content screen below the top bar with a `Player` (Playback, Video,
+  Audio, Subtitles) / `Application` (Interface, Advanced) sidebar, page header,
+  scrollable content, and persistent error/Cancel/Save footer.
+- Settings opens from the top-bar toggle or `Ctrl+,` (toggles closed), reloads
+  saved overrides over mpv effective values, pauses active playback with
+  `set pause yes` and resumes only if settings paused it, discards edits on
+  Cancel, hides controls and playlist, pins the fullscreen top bar, holds the
+  cursor visible, and returns focus to the video on close. While settings is
+  open keyboard events stay with GTK widgets for text entry and focus
+  navigation; opening releases held forwarded keys, Escape closes the screen,
+  and reserved `Ctrl+O`/`Ctrl+Q` still apply. Bottom-bar and fullscreen top-bar
+  visibility follow the Interface `controls_hide` preference
+  (`always`/`fullscreen_only`/`never`).
+- Sections updated: §1.2, §3 item 8, §7.2, §7.3, §7.4, §9.1, §12 Phase 5
+- Diagram: updated Interface, Input and Bootstrap nodes plus settings/user
+  action edges
+
+## Phase 5 settings schema v2 and six-page options amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: extend `preferences.json` to strict schema v2 with optional typed
+  `playback`, `video`, `audio`, `subtitles`, and `interface` sections alongside
+  raw `mpv_options`; v1 files migrate automatically preserving `mpv_options`;
+  validation rejects invalid values, duplicates, reserved options and
+  typed-vs-Advanced conflicts (UI errors name the conflicting/duplicate option);
+  defaults are omitted, saves are atomic, and `last-good.json`/defaults recovery
+  is preserved.
+- Player settings are explicit overrides over mpv's effective values and
+  `mpv.conf`: untouched controls are not persisted, non-toggle controls
+  (dropdowns, sliders, spin buttons, text) have reset/clear-override actions
+  restoring catalog defaults, unrecognized effective choices display as
+  `Current mpv value (...)` and are preserved unless changed, and empty
+  language-list text is an explicit override distinct from Reset. Save applies
+  changed runtime-capable options, restores cleared typed defaults, skips
+  unchanged Advanced options, reports restart-required/removed options via the
+  save toast, and reports rejected options in the footer error line. Advanced
+  rows reload on open and support add/remove up to the schema limit.
+- Six pages are implemented with standard mpv options: Playback (`keep-open`,
+  `keep-open-pause`, `pause`, `shuffle`, `hr-seek`), Video (`hwdec`,
+  `deinterlace`, `video-rotate`, `interpolation`, brightness/contrast/gamma/
+  saturation/hue), Audio (`alang`, `audio-pitch-correction`,
+  `audio-normalize-downmix`, `audio-delay`, `audio-channels`, `volume-max`),
+  Subtitles (`sub-auto`, `slang`, `embeddedfonts`, `sub-font-size`, `sub-pos`,
+  `sub-delay`), Interface (theme modes, bottom-bar visibility, Start fullscreen,
+  cursor auto-hide), and Advanced (extra `mpv_options`).
+- Align the §5.3 property observer table with the implemented observer set:
+  add `metadata`, `loop-file`, `loop-playlist`, `shuffle`, `cursor-autohide`,
+  and `cursor-autohide-fs-only`; remove stale unobserved entries
+  (`chapter-list`, `chapter`, `hwdec-current`, `width`/`height`,
+  `demuxer-cache-state`).
+- Sections updated: §3 item 16, §5.3, §9.1, §12 Phase 5, §12.4
+- Diagram: updated Controller node (effective settings/preferences schema v2)
+  and UI/controller settings edges
+
+## Phase 5 interface preferences and theme modes amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: add Interface app preferences `theme` (`follow_pearl` default,
+  `light`, `dark`, `native_gtk`) and `controls_hide` (`always` default,
+  `fullscreen_only`, `never`), plus mpv-backed overrides `cursor-autohide`
+  (`no`/1s/2s/3s/5s), `cursor-autohide-fs-only`, and `fullscreen` (Start
+  fullscreen). Theme modes match Phyto/Dome: Follow Pearl uses the published
+  palette/portal with GTK prefer-dark fallback; Light/Dark force stock Pearl
+  palettes and ignore published/portal color-scheme; System GTK theme
+  (`native_gtk`) selects the GTK variant for onda-local overlay CSS variables
+  and calls `Style.setWidgets(false)` so stock GTK controls follow the desktop
+  theme. Reduced motion continues to follow the portal in every mode, and
+  theme/interface changes apply live after Save.
+- Sections updated: §2 (libpearl 0.1.3), §9.1, §9.5, §12 Phase 5, §15
+  (`Style.setWidgets`)
+- Diagram: updated libpearl node (0.1.3 provider priorities), Controller theme
+  modes/effective settings, and Interface settings description
+
+## libpearl 0.1.3 provider priority amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: raise onda's overlay CSS provider from priority 602 to
+  `GTK_STYLE_PROVIDER_PRIORITY_USER + 2` (802) to follow libpearl 0.1.3's
+  priority contract (component `USER + 1` = 801, app sheet `USER + 2` = 802,
+  layers `USER + 3` = 803). This restores translucent overlay panels and the
+  settings sidebar/nav-button styling that libpearl component rules had
+  overridden after the update. Settings nav buttons use the libpearl `flat`
+  class and control-radius token.
+- Sections updated: §9.1
+- Diagram: unchanged
+
+## libpearl dependency resolution amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: consume libpearl through `build.zig.zon` path dependencies to the
+  sibling `../libpearl` and `../libpearl/i18n` trees (dev/packaging links
+  `/usr/share/zig/libpearl/` as `libpearl`), delegating module wiring to
+  libpearl's own `build.zig`. Restore libpearl's `-Dsystem-core` option,
+  defaulting to `true` for onda so plain builds link the installed shared
+  `libpearl-1` core while `false` builds the core in-tree. Remove the
+  `-Dlibpearl-prefix` host-path module construction. Supersedes the December
+  16 build-wiring amendment.
+- Sections updated: §3 item 1, §11.1, §11.2, §11.3, §12 Phase 1
+- Diagram: unchanged (build wiring only)
+
+## Phase 5 playlist append action amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: keep Open/Ctrl+O/chooser as playlist replacement, and add an Add
+  button in the playlist panel header that opens the multi-select chooser in
+  append mode. Selected files append in order; the first uses `loadfile
+  append+play` so it starts only when nothing is playing, and the rest use
+  `append`. The pending queue carries the load action so pre-readiness
+  enqueuing preserves replace/append/append+play.
+- Sections updated: §3 item 9, §9.3, §12 Phase 5
+- Diagram: unchanged
+
+## Phase 5 theming support amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: complete the deferred §9.5 appearance work by following Pearl's
+  published committed palette (`$XDG_RUNTIME_DIR/pearl/appearance.json`) and
+  portal `org.freedesktop.appearance` (`color-scheme`, `reduced-motion`) live,
+  applying custom palettes with the `pearl-custom` scope and
+  `pearl-reduced-motion`; GTK `prefer-dark` remains the fallback when either
+  source is unavailable or invalid. No settings-socket identity client is added.
+- Sections updated: §9.5, §12 Phase 5
+- Diagram: Controller node includes the theming observer
+
+## Phase 5 preferences entry-point amendment — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: expose preferences through a floating circular settings button at the
+  top left, outside the control bar (`pearl-emblem-system-symbolic`, localized
+  “Preferences” tooltip), in addition to the reserved `Ctrl+,` shortcut.
+  Preferences render as an in-window overlay panel with playlist-style
+  slide/fade transitions rather than a separate modal window.
+- Sections updated: §9.1
+- Diagram: unchanged
+
+## Phase 5 probe resolutions — accepted December 18, 2026
+
+- Reviewer: project maintainer
+- Change: resolve probes 9 and 10. Use GDBus through the existing pinned
+  `gio2`/`glib2` bindings without libdbus/sd-bus or a new event loop/thread zone;
+  MPRIS bus name is `org.mpris.MediaPlayer2.onda` for the single-instance app.
+  Onda settings use `$XDG_CONFIG_HOME/onda/preferences.json` with
+  `last-good.json`, following Pearl's versioned typed JSON, validation,
+  atomic-save, and last-known-good convention without touching Pearl shell's
+  `pearl/preferences.json`.
+- Sections updated: §12 Phase 5, §13 (pruned resolved probes 9 and 10)
+- Diagram: updated MPRIS node to remove `[PROBE]` and record GDBus via GIO
+
 ## Phase 4 seek-toast amendment — accepted December 18, 2026
 
 - Reviewer: project maintainer

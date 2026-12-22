@@ -5,6 +5,1177 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Spec alignment: environment pins and version option, December 22, 2026
+
+- §2 now records the installed GTK **4.24.1** and GLib **2.91.0** versions
+  (previously 4.24.2/2.90.2), matching `pkg-config`.
+- §11.2 now documents the existing `-Dversion` build option: it defaults to
+  `build.zig.zon` and is passed by both Devario PKGBUILDs as
+  `-Dversion="$pkgver"`.
+- REVIEW records the specification amendment.
+- Checks actually run:
+  - `pkg-config --modversion gtk4 glib-2.0`: `4.24.1` / `2.91.0`.
+  - `zig build --help`: lists `-Dversion=[string] Version reported by onda`.
+  - No code changed; existing build/test result remains **124/124 passed**.
+- Diagram unchanged.
+
+## Spec decisions: MPRIS stop retention and palette fallback, December 22, 2026
+
+- MPRIS Stop now uses `stop keep-playlist`, retains the last active playlist
+  entry in the app, and MPRIS Play restarts it. GUI Stop uses the same command
+  so local and remote stop share one behavior. `MPRIS Stop` therefore satisfies
+  the MPRIS 2.2 Play-after-Stop expectation while mpv remains the playlist and
+  playback owner.
+- An mpv 0.42 headless IPC probe confirmed `stop keep-playlist` keeps the
+  playlist and sets `playlist-pos` to `-1`; `playlist-play-index` then restarts
+  the selected entry.
+- Published appearance files now follow §9.5 exactly: missing, invalid,
+  oversized, unreadable, or malformed palettes clear the custom palette and use
+  the stock Pearl light/dark fallback; previously the last valid palette was
+  retained.
+- Checks actually run:
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **124/124** (new playlist index lookup and invalid
+    palette fallback checks).
+  - `zig build -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass.
+  - `zig fmt --check src`: clean.
+- Not run: live MPRIS Stop/Play and palette-file replacement in the GUI; left
+  for the manual release smoke pass.
+- Spec/record updates: §5.2 command table and §12 Phase 5 updated; REVIEW entry
+  added. Diagram unchanged.
+
+## MPRIS, theme and playlist hardening, December 22, 2026
+
+- Added `src/controller/bounded_file.zig`: shared preference/theme reads now
+  require a regular file, cap reads at the caller's limit while the file may
+  grow, distinguish missing files from I/O failures, and preserve
+  `OutOfMemory`. `preferences.zig` now uses it without changing its recovery
+  behavior.
+- `src/ui/playlist_panel.zig`: playlist labels are repaired with
+  `g_utf8_make_valid` before creating `GtkStringObject`, so non-UTF-8 filenames
+  cannot reach GTK's string model.
+- `src/controller/theme_observer.zig`: published palette reads use the bounded
+  regular-file helper. Portal `SettingChanged` events invalidate in-flight
+  `Read` replies with a per-slot generation, so a stale asynchronous reply
+  cannot overwrite a newer color-scheme or reduced-motion value.
+- `src/mpris.zig`, `src/app.zig`: `SetPosition` carries the requested track id
+  through the action and revalidates it against the current playlist entry
+  before dispatching the seek. MPRIS metadata strings are bounded to 1,024
+  bytes (UTF-8 boundary preserving), artist entries are capped, and both
+  snapshot construction and metadata export enforce the limits.
+- The published-palette retention behavior for invalid/oversized files is
+  unchanged: the last valid palette is retained until the §9.5 decision is
+  recorded.
+- Checks actually run:
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **123/123** (new MPRIS metadata-cap and
+    current-track-id checks).
+  - `zig build -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass.
+  - `zig fmt --check src`: clean.
+- Not run: live MPRIS `SetPosition`, portal theme changes, or non-UTF-8
+  playlist filenames in the GUI; left for the manual release smoke pass.
+
+## Settings, preferences and MPRIS hardening, December 22, 2026
+
+- `src/controller/settings.zig`: startup-only `pause`/`fullscreen` effective
+  values now come from the saved preference override (or the catalog default),
+  not the transient live mpv property; added `StartupBaselines` and a unit
+  test.
+- `src/player/player.zig`: restart-only options are classified before the live
+  `mpv_set_property_string` call, so saving one cannot mutate the running
+  player before the restart notice is chosen.
+- `src/controller/preferences.zig`: preference reads now reject non-regular
+  files, cap reads by `max_file_bytes` while the file is growing, distinguish
+  not-found from other I/O failures, and preserve `OutOfMemory` from read and
+  parse instead of treating it as invalid content. `LoadResult` reports
+  `ReadProblem` (`io`, `too_large`, `not_regular`).
+- `src/app.zig`: OOM while loading preferences aborts startup with cleanup;
+  unreadable preference files use distinct notices, and MPRIS pause/play/
+  play-pause/stop clears the settings-open resume intent so closing Settings
+  cannot resume playback the user explicitly paused remotely.
+- `src/ui/settings_screen.zig`: flag rows now have the same clear-override
+  action as other mpv-backed controls; text entries enforce the byte limits for
+  language lists and custom option names/values instead of relying on
+  `GtkEntry:max-length` characters. `GtkDropDown` keeps ownership of its
+  `GtkStringList` model (the constructor takes a full reference); an attempted
+  manual unref was removed after it caused a shutdown use-after-free.
+- `src/ui/track_menu.zig`: shutdown now unparents each menu popover from its
+  button before window destruction, removing the “Finalizing GtkButton ... but
+  it still has children left: GtkPopover” warnings from the audio and subtitle
+  menus.
+- Checks actually run:
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **121/121** (new startup-baseline, UTF-8 entry
+    limit, non-regular/oversized preference, and OOM propagation checks).
+  - `zig build -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass.
+  - `zig fmt --check src`: clean.
+- Not run: live GUI checks for flag clearing, byte-limited paste/typing, and
+  the new unreadable-preferences notices; left for the manual release smoke
+  pass per the maintainer's request.
+
+## Window and input lifecycle hardening, December 22, 2026
+
+- `src/app.zig`:
+  - Disconnect the `GdkSurface` capabilities handler on window `unrealize`,
+    before GTK destroys the surface; `realize` reconnects it.
+  - Added a window-level capture key controller so Escape closes settings even
+    when focus is on the video area or the fullscreen top bar. Modified Escape
+    combinations still pass through.
+  - Guarded `showWindow`, `onActivate`, `onCommandLine` and `onSurfaceContext`
+    with `shutting_down`.
+  - Included a hovered fullscreen top bar in the pointer-suppression decision
+    when entering or leaving fullscreen.
+- `src/ui/top_bar.zig`: pointer suppression now disables the fullscreen
+  overlay's targetability/focus alongside the control bar and playlist panel,
+  and restores it on the next real pointer motion.
+- `src/ui/control_bar.zig`, `src/controller/seekbar.zig`: handle
+  `GtkGesture::cancel`; a cancelled seek drag is abandoned without issuing a
+  seek and reverts the display to the last observed playback position.
+- Checks actually run:
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **118/118** (new seek-cancel test).
+  - `zig build -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass.
+  - `zig fmt --check src`: clean.
+
+## MPRIS loop-playlist force mapping, December 21, 2026
+
+- `src/mpris.zig`: `loopValueInfinite()` now recognizes mpv's `force` endless
+  loop mode alongside `inf`/`always`/`yes`. `loop-playlist=force` therefore
+  projects as MPRIS `LoopStatus.Playlist` instead of `None`, and a later
+  `Set(LoopStatus, "None")` can disable it.
+- Checks actually run:
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **117/117** (new force mapping test).
+  - `zig fmt --check src/mpris.zig`: clean.
+- Not run: a repeat of the headless D-Bus `force` reproducer; the pure mapping
+  is now covered by the unit test.
+
+## Start paused is next-start only, December 21, 2026
+
+- `src/controller/settings.zig`: added `isStartupOnlyOption("pause")`; `pause`
+  backs the “Start paused” setting and mirrors transient playback state.
+- `src/app.zig`: settings saves skip live `mpv_set_property_string` for
+  startup-only options, so toggling “Start paused” cannot pause or unpause the
+  video that was playing when settings opened. The value is still persisted
+  for the next start, including removal of an old override. `fullscreen` is
+  not included; it remains a live Interface preference per §12.
+- Checks actually run:
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **116/116** (new startup-only option test).
+  - `zig fmt --check src/controller/settings.zig src/app.zig`: clean.
+- Not run: live settings save while paused. The code path is covered by the
+  startup-only classification test; a GUI save/close check remains for the
+  release smoke pass.
+
+## Devario stable/nightly packaging variants, December 21, 2026
+
+- Replaced `packaging/Devario/onda-git/PKGBUILD` with the libpearl-style
+  variants:
+  - `packaging/Devario/onda-nightly/PKGBUILD` tracks
+    `#tag=v$pkgver-nightly`, hardcodes the `0.0.0` version base in `pkgver()`,
+    provides `onda=$pkgver`, and conflicts with `onda` and the legacy
+    `onda-git` package.
+  - `packaging/Devario/onda/PKGBUILD` builds the immutable `v$pkgver` archive
+    with the same version base and conflicts with `onda-nightly`/`onda-git`.
+  - Both `replaces=('onda-git')` so the installed development package can be
+    replaced cleanly. `packaging/release.json` and the `-git` recipe were
+    removed; the version base now lives in each PKGBUILD, as in libpearl.
+- Current limitation: the repository has no `v0.0.0`, `v0.0.0-nightly` tag or
+  nightly workflow, so neither recipe can fetch its source yet. The installed
+  `onda-git 0.0.0.r69.g0333ee5-1` remains the usable package until the first
+  tag is published. The first stable release likely wants a higher version
+  (e.g. 0.1.0) so it sorts above the installed git package.
+- Checks actually run:
+  - `bash -n packaging/Devario/onda/PKGBUILD` and
+    `bash -n packaging/Devario/onda-nightly/PKGBUILD`: pass.
+  - `shelly build --review-only` on both recipes: pass; the nightly `pkgver()`
+    still reports the expected dynamic-command warnings. No source fetch/build
+    is possible until the tags exist.
+  - `git diff --check`: clean.
+
+## Primary-only player and MPRIS startup, December 21, 2026
+
+- `src/app.zig`: `App.init` now registers the `GtkApplication` before creating
+  the libmpv client, theme observer, preferences or MPRIS owner. A remote
+  second instance returns immediately after registration and only forwards its
+  command line; `App.deinit` skips primary teardown for that process.
+- This removes the second-instance side effects found in review: no second
+  libmpv instance, no duplicate MPRIS name request/name-lost warning, and no
+  transient `Stopped` MPRIS player without a window.
+- Checks actually run:
+  - `zig build -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass.
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **115/115**.
+  - Headless `dbus-run-session` + `gtk4-broadwayd` smoke: primary started,
+    second instance exited 0, second log was empty (no MPRIS name
+    acquired/lost), and the primary received the second instance's forwarded
+    file argument. Broadway has no OpenGL, so the primary logged its expected
+    `GtkGLArea` context error; the command-forwarding and startup path still
+    ran.
+- Not run: live Wayland second-instance verification with a real display; the
+  headless private-bus run covers the single-instance/MPRIS ordering path.
+
+## Packaging provides metadata, December 21, 2026
+
+- Moved `provides=('onda')` out of `package()` and into the top-level PKGBUILD
+  metadata. `makepkg` and generated `.SRCINFO` read provides there for
+  non-split packages; Shelly already emitted the provide from the built
+  package, but the top-level form is portable. `conflicts=('onda')` is
+  unchanged, and `shelly build --review-only` passes.
+- The built package's `onda-git-0.0.0.r69.g0333ee5-1` `.PKGINFO` previously
+  contained `provides = onda=...`; a future rebuild is required to pick up the
+  unversioned top-level provide.
+
+## Preferences save/load size invariant, December 21, 2026
+
+- Settings review found that the schema maximum could serialize to more than
+  the 65,536-byte loader bound: 64 options with 512-byte values containing JSON
+  escapes exceed the limit, so a successful save could be rejected on the next
+  start and silently fall back to defaults.
+- Raised `max_file_bytes` to 131,072 and made `serialize` reject any output
+  larger than the bound with `FileTooLarge` before a caller writes it. Added a
+  max-schema test using 64 options with quote-filled 512-byte values and a
+  serialize/parse round-trip.
+- Checks actually run:
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **115/115**.
+  - `zig fmt --check src/controller/preferences.zig`: clean.
+
+## Probe 11 live validation, December 21, 2026
+
+- Aqueous floating mode, manual window resize: resized the window visually
+  down through the small-window range; the GTK top bar, control bar and
+  content remained laid out and usable, with no clipping or crash observed.
+- The initial 1280×720 aspect-preserving size cap remains covered by the
+  `src/controller/window_sizing.zig` unit tests.
+- Local package validation: `shelly build` from `dev-phase5` produced
+  `onda-git-0.0.0.r69.g0333ee5-1`; it installed as a tracked ALPM package with
+  `/usr/bin/onda`, desktop entry, icon, metainfo and license. `onda --version`
+  reports `onda 0.0.0.r69.g0333ee5`.
+- `docs/PROBES.md` probe 11 is marked `Resolved` with this observation; the
+  normative §13 amendment is recorded in `docs/REVIEW.md`.
+
+## Capability-aware CSD window controls, December 21, 2026
+
+- Compared the Pearl applications' titlebar handling:
+  - Phyto, Dome and Coral use a plain `GtkHeaderBar` plus
+    `gtk_window_set_titlebar` and leave the window-control layout to the
+    desktop setting. With
+    `org.gnome.desktop.wm.preferences button-layout='appmenu:close'`, GTK's
+    effective `gtk-decoration-layout` is `menu:close`, so only Close appears.
+  - Pearl Settings explicitly uses `GtkWindowControls` with
+    `menu:minimize,maximize,close` and updates the layout from
+    `GdkToplevel` capabilities (`notify::capabilities`), omitting unsupported
+    buttons.
+- Added `src/ui/window_controls.zig` with the same capability matrix
+  (minimize + maximize, minimize only, maximize only, close only) and a
+  `GtkHeaderBar` apply helper.
+- `src/app.zig`: on window realize, query the `GdkToplevel` capabilities,
+  apply the layout to the windowed titlebar, and subscribe to
+  `notify::capabilities`; disconnect on teardown and clear on destroy.
+- `src/main.zig`: include the new module in the unit-test root.
+- Checks actually run:
+  - Staged `zig build -Dversion=0.0.0 -Dsystem-core=true
+    -Doptimize=safe -Dcpu=baseline` with the cached `mpv-full`: pass.
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **114/114** (new window-control layout test).
+  - `zig fmt --check build.zig src`, `git diff --check`: clean.
+- Not run: live GUI verification. The minimize/maximize buttons should be
+  checked visually under Aqueous after install; capability changes while
+  tiling are handled by the `notify::capabilities` connection.
+
+## Stable recipe deferred until tagged release, December 21, 2026
+
+- Removed `packaging/Devario/onda/PKGBUILD` from the working tree: a stable
+  package needs the immutable `v$pkgver` archive, and no release tag exists
+  yet. The recipe was validated before removal and will return with the first
+  tagged release.
+- `packaging/Devario/onda-git/PKGBUILD` remains the installable pre-release
+  package; `packaging/release.json` remains its version base.
+- Updated README packaging references to the Git recipe only.
+- Checks actually run on the remaining recipe:
+  - `bash -n packaging/Devario/onda-git/PKGBUILD`: pass.
+  - `shelly build --review-only packaging/Devario/onda-git/PKGBUILD`: pass;
+    two expected dynamic-command warnings from `pkgver()`.
+  - `zig fmt --check build.zig src`, `git diff --check`: clean.
+
+## Desktop integration and Devario packaging, December 20, 2026
+
+- Added the desktop identity already required by spec §11.2 (no specification
+  change was needed):
+  - `resources/org.aqueous.Onda.svg`: 128×128 scalable icon in the Pearl
+    application-icon family (inset rounded `#4f378b` tile, a `#eaddff`
+    breaking-wave curl over a 40 px waterline, 7 px round line work like
+    Coral/Dome). The glyph represents the name (onda = wave), not a video
+    control; the waterline echoes Coral/Dome's base line.
+  - `packaging/org.aqueous.Onda.desktop`: `Exec=onda %U`, icon
+    `org.aqueous.Onda`, `AudioVideo;Video;Player;GTK`, common video/audio
+    MIME types, `StartupNotify=true` and `StartupWMClass=org.aqueous.Onda`.
+  - `packaging/org.aqueous.Onda.metainfo.xml`: AppStream component for the
+    same desktop ID.
+  - `build.zig` installs the three files under `share/applications`,
+    `share/icons/hicolor/scalable/apps` and `share/metainfo`;
+    `build.zig.zon` `.paths` now includes `resources` and `packaging`.
+- Added the Devario stable/Git recipe pair, mirroring Pearl's
+  `packaging/Devario/pearl` and `pearl-git` layout (the stable recipe was
+  later removed; see the December 21 entry):
+  - `packaging/Devario/onda/PKGBUILD` builds the immutable release archive
+    from `v$pkgver` (`pkgver=0.0.0`, matching `build.zig.zon` and
+    `packaging/release.json`; the tag is not published yet) and conflicts with
+    `onda-git`.
+  - `packaging/Devario/onda-git/PKGBUILD` tracks the default `main` branch;
+    `pkgver()` reads `arch_pkgver` from `packaging/release.json` and appends
+    the revision count and short hash, versioned `provides=("onda=$pkgver")`,
+    and conflicts with `onda`, matching `pearl-git`.
+  - Both keep the stable `org.aqueous.Onda` identity and are mutually
+    exclusive; Pearl-git's separate `.Git` binary/app-id identity was not
+    adopted because spec §11.2 fixes the application ID, and a distinct dev
+    identity would need a specification change.
+  - Both `prepare()` functions create the sibling `$srcdir/libpearl` symlink
+    from `${LIBPEARL_PREFIX:-/usr/share/zig/libpearl}` per §11.2 and warm the
+    URL-pinned Zig dependencies with `zig build --fetch=all`.
+  - Both run `build()`, `check()` and `package()` with `-Dversion="$pkgver"
+    -Dsystem-core=true -Doptimize=safe -Dcpu=baseline`; only the Git recipe
+    has `git` in `makedepends`. `checkdepends` adds `desktop-file-utils` and
+    `appstream`, and `check()` validates the desktop file and metainfo.
+    `options=('!strip' '!debug')` mirrors the Pearl application recipes.
+  - Runtime `depends` (`libpearl>=0.1.3`, `mpv>=0.42.0`, `gtk4`, `glib2`,
+    `libepoxy`) mirror the executable's direct `DT_NEEDED` entries;
+    `optdepends` recommends `yt-dlp` for streaming-site extraction.
+- Added the `-Dversion` build option (default `build.zig.zon` version) and
+  `src/version.zig`; `src/app.zig` now reports the injected version through
+  `GApplication.setVersion`, and both recipes pass the package version.
+- Added `packaging/release.json` (`version`/`arch_pkgver` 0.0.0) as the VCS
+  version base shared by the Git recipe.
+- Checks actually run:
+  - `desktop-file-validate packaging/org.aqueous.Onda.desktop`: pass.
+  - `appstreamcli validate --no-net packaging/org.aqueous.Onda.metainfo.xml`:
+    pass; two pedantic notes (uppercase component ID, missing release info),
+    both matching the existing Pearl application entries.
+  - Staged the recipe stages in a clean source copy with the cached Devario
+    `mpv-full` 1:0.42.0 headers/library extracted under `/tmp` (host mpv is
+    not installed):
+    - `zig build --fetch=all`: pass.
+    - `zig build -Dversion=9.9.9 -Dsystem-core=true -Doptimize=safe
+      -Dcpu=baseline`: pass; `strings zig-out/bin/onda` contains `9.9.9`,
+      confirming the injected version.
+    - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+      -Dcpu=baseline`: pass; the test binary reports **113/113**.
+    - `zig build install --prefix /tmp/.../usr -Dversion=0.0.0
+      -Dsystem-core=true -Doptimize=safe -Dcpu=baseline`: pass. Installed
+      tree: `bin/onda`, `share/applications/org.aqueous.Onda.desktop`,
+      `share/icons/hicolor/scalable/apps/org.aqueous.Onda.svg`,
+      `share/metainfo/org.aqueous.Onda.metainfo.xml`.
+  - Recipe `check()` validation commands: `desktop-file-validate` and
+    `appstreamcli validate --no-net` pass on the installed desktop/metainfo.
+  - VCS `pkgver()` reads `arch_pkgver` (`0.0.0`) from
+    `packaging/release.json` and appends the revision count and short hash;
+    the stable recipe targets the matching `v0.0.0` tag, which is not
+    published yet.
+  - `readelf -d` on the built executable, direct `NEEDED`: `libepoxy.so.0`,
+    `libgtk-4.so.1`, `libgio-2.0.so.0`, `libgobject-2.0.so.0`,
+    `libglib-2.0.so.0`, `libpearl-1.so.0`, `libmpv.so.2`, `libc.so.6`.
+  - `zig build test -Doptimize=ReleaseSafe`: pass, **113/113**.
+  - `shelly build --review-only` on both Devario recipes: pass. The stable
+    recipe has no findings; the Git recipe reports two dynamic-command
+    warnings in `pkgver()` (the `sed` version read and `git` substitutions),
+    inherent to VCS versioning.
+  - `bash -n` on both Devario recipes, `zig fmt --check build.zig src`,
+    `git diff --check`: clean.
+  - Icon rasterized with `rsvg-convert` at 16, 24, 32, 48, 64, 96 and 128 px
+    and visually checked against Coral, Dome, Phyto and Settings: the wave
+    curl and waterline read at 32 px and above; fine detail softens at 16 px,
+    as expected for a scalable line icon.
+- Not run: `makepkg`/`shelly build` end-to-end, because this host has no
+  `makepkg` and `mpv-full` is not installed system-wide; the recipe stages
+  were reproduced manually against the cached package. The stable recipe also
+  awaits the matching release tag. No live GUI/desktop launch was performed.
+
+## Settings copy clarification, December 19, 2026
+
+- Clarified the settings screens without changing their data models or adding
+  new option-editing behavior:
+  - removed engine-specific language from regular playback/video/audio setting
+    descriptions and the Playback card intro so they describe onda behavior
+    instead of naming mpv;
+  - reworked the Advanced screen copy: page subtitle "Power-user options for
+    the player", card title "Custom options", description explaining that
+    options are passed to the player engine using mpv.conf-style names/values,
+    are saved only in onda's preferences, managed options belong on their own
+    pages, and restart-only/removed options apply after restart;
+  - kept the concrete `speed` / `1.25` example and visible Option name / Option
+    value column headings above the existing row editor;
+  - aligned user-facing validation, recovery, and reload messages with "custom
+    options" terminology.
+- Checks actually run:
+  - `zig build`: pass.
+  - `zig build test`: pass, **113/113**.
+  - `zig build test -Doptimize=ReleaseSafe`: pass.
+  - `zig fmt --check src`: clean.
+  - `git diff --check`: clean.
+- No live GUI verification was performed for this copy/layout change.
+
+## Code review fixes Batch 5: final robustness cleanup, December 18, 2026
+
+- `src/controller/preferences.zig`:
+  - `readFileBounded` queries `standard::size` before reading and rejects
+    oversized files before allocating their contents; missing main files now
+    resolve directly to defaults instead of silently reviving
+    `last-good.json`;
+  - `validatePreferences` now revalidates typed section values (numeric
+    ranges/finiteness, language-list text, choice values and rotation) during
+    serialization as well as parsing;
+  - added tests for missing-main defaults and invalid typed serialization.
+- `src/controller/settings.zig`: added `validValue` catalog validation helper
+  used by preference validation.
+- `src/controller/theme_observer.zig`: `refreshPublished` queries file size
+  before reading so oversized `appearance.json` files are ignored without
+  unbounded allocation, while retaining the last valid palette.
+- `src/mpris.zig`: MPRIS `LoopStatus` now reports `Track`/`Playlist` only for
+  unbounded loops (`inf`/`always`), rather than finite loop counts; tests
+  updated.
+- Checks actually run:
+  - `zig build`: pass.
+  - `zig build test`: pass, **113/113**.
+  - `zig build test -Doptimize=ReleaseSafe`: pass.
+  - `zig fmt --check src`: clean.
+  - `git diff --check`: clean.
+- No live GUI verification was performed for these fixes.
+
+## Code review fixes Batch 4: playlist drag/animation and input repeats, December 18, 2026
+
+- `src/ui/playlist_panel.zig`:
+  - playlist move handler now returns success/failure; row drops set
+    `pending_move`/`drag_handled` only after the command is accepted, and a
+    timeout clears stale pending animation state if no playlist update arrives;
+  - drag payloads use a private prefixed token containing the stable mpv
+    playlist entry id (falling back to generation-tagged index when ids are
+    absent), so rebuilds during a drag resolve the current source entry instead
+    of applying a stale index; external plain-text drops are rejected;
+  - pending move timeout source is cancelled on shutdown/rebuild/new drag;
+  - row tracking records mpv entry ids, logs allocation failures, clears stale
+    index labels, and removes drag CSS class on unbind;
+  - added a unit test for drag payload id/generation resolution.
+- `src/app.zig`: playlist move handler reports command failure and returns
+  false instead of leaving stale panel animation state.
+- `src/ui/input.zig`:
+  - reserved shortcuts are tracked in the held-key set so auto-repeat keydown
+    events do not repeatedly toggle settings or re-fire open/quit;
+  - released reserved shortcuts never emit mpv `keyup`; forwarding release only
+    emits keyup when a forwarded key or mouse button was held;
+  - key release still removes reserved tracking while settings-screen key
+    forwarding is paused.
+- Checks actually run:
+  - `zig build`: pass.
+  - `zig build test`: pass, **112/112**.
+  - `zig build test -Doptimize=ReleaseSafe`: pass.
+  - `zig fmt --check src`: clean.
+  - `git diff --check`: clean.
+- No live GUI verification was performed for these fixes.
+
+## Code review fixes Batch 3: theme, top bar, and controls visibility, December 18, 2026
+
+- `src/controller/theme_observer.zig`:
+  - palette monitoring now watches `$XDG_RUNTIME_DIR/pearl` when it exists and
+    falls back to watching `$XDG_RUNTIME_DIR` until `pearl` is created, then
+    re-arms the directory monitor; if `pearl` is removed it reverts to the
+    parent watch and refreshes;
+  - directory events now inspect both `file` and `other_file` so Pearl's atomic
+    `appearance.json.tmp` → `appearance.json` renames trigger palette reloads;
+  - transient parse/read errors retain the last valid published palette while a
+    genuinely missing/deleted file clears it;
+  - portal startup is asynchronous: `gio.busGet` plus async `Read` calls for
+    `color-scheme`/`reduced-motion` with a `GCancellable` instead of blocking
+    `App.init` on synchronous portal calls; results notify through the normal
+    theme callback path.
+- `src/ui/overlay_style.zig`: added `pearl-reduced-motion` overrides disabling
+  transitions/animations on the top-bar overlay, control bar, playlist panel,
+  and settings screen at the app-sheet priority.
+- `src/app.zig`:
+  - entering fullscreen refreshes controls activity so `fullscreen_only`
+    visibility does not start hidden;
+  - opening settings syncs the top-bar Playlist toggle to hidden and closing
+    restores it; playlist visibility changes while settings is open keep the
+    top-bar toggle consistent.
+- Headless private-bus smoke re-run with isolated runtime dir and no `pearl`
+  directory: startup/MRPIS succeeded with no GLib criticals.
+- Checks actually run:
+  - `zig build`: pass.
+  - `zig build test`: pass, **111/111**.
+  - `zig build test -Doptimize=ReleaseSafe`: pass.
+  - `zig fmt --check src`: clean.
+  - `git diff --check`: clean.
+- No live GUI verification was performed for these fixes.
+
+## Code review fixes Batch 2: MPRIS and player options, December 18, 2026
+
+- `src/player/player.zig`:
+  - classify known startup-only options (`gpu-api`, `load-scripts`,
+    `audio-client-name`, etc.) as `.requires_restart` even when mpv accepts the
+    property write, so Save shows the restart notice instead of claiming live
+    application;
+  - restrict `.requires_restart` fallback to
+    `PropertyUnavailable`/`Unsupported`/`NotImplemented`; other errors
+    (`OutOfMemory`, `PropertyError`, etc.) are reported as rejections;
+  - added a unit test for restart-only option classification.
+- `src/mpris.zig`:
+  - snapshot construction now skips non-UTF-8 metadata strings (title, artists,
+    album, filename fallback) before creating GVariant strings;
+    `buildMetadata`/`newStringArray` defensively filter invalid strings, and
+    string arrays no longer truncate at 16 entries;
+  - metadata projection no longer requires an active playlist index; title,
+    artist, album and duration are projected whenever state has them, while
+    `mpris:trackid` is added only when an active entry exists;
+  - `CanPlay` is true for idle players retaining playlist entries, and app
+    `Play` restarts the retained playlist from index 0;
+  - `mute` is observed and folded into MPRIS `Volume` (muted reports `0.0`);
+  - `Fullscreen` property sets dispatch unconditionally; app handler uses
+    absolute `set fullscreen yes/no` rather than `cycle fullscreen`;
+  - `OpenUri` validates URI schemes against `SupportedUriSchemes`, returns
+    `org.freedesktop.DBus.Error.NotSupported` for unsupported schemes, and
+    dispatches before replying success; app handler routes the URI through the
+    pending load queue instead of calling `loadFile` directly;
+  - `methodStringArgCopy` duplicates D-Bus string arguments before child
+    variant unref; `SetPosition`/`OpenUri` free the copies;
+  - unknown Player/root properties return `UnknownProperty` instead of
+    `PropertyReadOnly`;
+  - added tests for URI schemes, read-only property classification, retained
+    idle playlist playability, muted volume projection, and non-UTF-8 metadata
+    filtering.
+- `src/app.zig`: MPRIS `Play` restarts retained idle playlists, MPRIS volume
+  changes unmute when setting a positive volume, MPRIS fullscreen uses absolute
+  `set fullscreen`, and `OpenUri` uses `Pending` (preserving replace/readiness
+  ordering).
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **111/111**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+No live GUI verification was performed for these fixes.
+
+## Code review fixes Batch 1: settings and preferences, December 18, 2026
+
+- `src/app.zig`:
+  - settings Save is now transactional for runtime option changes: each
+    runtime-applied option records its previous value via
+    `Player.getPropertyString`, and any later rejection, allocation failure,
+    or `preferences.save` failure rolls back previously applied options in
+    reverse order; previous-value strings are freed on all paths;
+  - validation errors for reserved options now name the offending option;
+  - collection failures report section-specific invalid-value messages
+    (including the 256-byte language-list limit) instead of generic
+    "Unable to read preferences." errors, and OutOfMemory errors are reported
+    distinctly;
+  - startup option-issue notices combine with recovery/reset notices and always
+    consume the recovery/reset flags so neither warning is silently dropped.
+- `src/controller/preferences.zig`:
+  - `validateOptions`/`validatePreferences` now reject reserved §5.1 option
+    names during parsing/serialization (`error.ReservedOption`), so invalid
+    preference files fall back through `last-good.json`/defaults instead of
+    loading a reserved Advanced row that blocks every later Save;
+  - added `reservedOptionName` helper and parser tests for reserved v1/v2
+    files.
+- `src/controller/settings.zig`:
+  - `loadEffectiveSpec` no longer reads transient `pause`/`fullscreen`
+    properties as effective values for the `playback_start_paused` and
+    `interface_start_fullscreen` startup preferences; untouched controls use
+    the catalog default baseline instead of mirroring current playback/window
+    state;
+  - text `valueEql` compares trimmed language-list text so whitespace-only edits
+    do not create explicit overrides or defeat Reset; added assertions.
+- `src/ui/settings_screen.zig`:
+  - `reloadRows` now propagates OOM for effective-text copies instead of
+    retaining a dangling pointer into the temporary `Effective`, and resets
+    each row's effective baseline before reloading;
+  - Reset keeps its clear button available for repeated edits instead of
+    hiding it permanently, and its tooltip now accurately says it restores the
+    default value;
+  - language descriptions document the 256-byte limit;
+  - numeric label updates include Interface rows for future sliders/spins.
+- Checks actually run:
+  - `zig build`: pass.
+  - `zig build test`: pass, **107/107**.
+  - `zig build test -Doptimize=ReleaseSafe`: pass.
+  - `zig fmt --check src`: clean.
+  - `git diff --check`: clean.
+- No live GUI verification was performed for these fixes.
+
+## Phase 5 settings Batch 6: Advanced integration, polish, and wrap-up, December 18, 2026
+
+- `src/controller/preferences.zig`: added `duplicateOptionName` and
+  `conflictingOptionName` helpers; `validatePreferences` now uses the shared
+  conflict lookup. Added tests that report duplicate and typed-vs-Advanced
+  managed option names.
+- `src/app.zig`:
+  - validation errors for typed-vs-Advanced conflicts and duplicate extra
+    options now name the offending option in localized footer messages
+    (falling back to the generic message if no name is found);
+  - settings Save skips unchanged Advanced options, applies changed ones, and
+    flags removed Advanced options as requiring a restart (their runtime value
+    remains until next start), so the save toast accurately reports
+    restart-required/removed options;
+  - `Ctrl+,` now toggles the settings screen closed as well as opening it;
+  - opening settings disables keyboard forwarding to mpv and closing restores
+    it; Escape closes/cancels the settings screen without saving.
+- `src/ui/input.zig`: added `setKeyForwardingEnabled`; disabling forwarding
+  releases held forwarded keys (`keyup ""`) so mpv does not keep keys stuck
+  down. Reserved combos are still handled first while forwarding is paused;
+  keyboard events otherwise reach GTK widgets for text entry, dropdowns,
+  switches, and focus traversal. Added a unit test for the toggle.
+- `src/ui/settings_screen.zig`:
+  - confirmed refresh-on-open/discard-on-cancel behavior for both typed rows
+    and Advanced rows; Advanced reload rebuilds rows from saved
+    `mpv_options`;
+  - Advanced editor disables Add at the schema limit, reports the limit if
+    reached, focuses the new name entry after adding, sets accessible names on
+    name/value entries, and keeps the remove/name/value layout;
+  - added bubble-phase key controller on the settings root for Escape-to-close;
+  - removed the unused `buildPlaceholderPage` helper and stale placeholder CSS
+    from `src/ui/overlay_style.zig`;
+  - set max-width hints on long card descriptions so they wrap cleanly in the
+    scrollable pages.
+- Documentation wrap-up:
+  - `docs/IMPLEMENTATION_PLAN.md`: updated §2 libpearl 0.1.3 environment and
+    provider priorities, §3 input/settings ledger items, §5.3 observer table,
+    §7.2/§7.3/§7.4 keyboard/cursor/settings behavior, §9.1 top bar + dedicated
+    six-page settings screen layout and override semantics, §9.5 theme modes and
+    native GTK, §12 Phase 5 acceptance and test scope, and §15 facade
+    `Style.setWidgets`;
+  - `docs/REVIEW.md`: recorded accepted top-bar/settings-screen, schema v2/six
+    pages/property-observer, and interface/theme-modes amendments;
+  - `docs/ONDA.mmd`: updated libpearl 0.1.3 provider priorities, top bar,
+    settings screen, theme modes/controller effective settings, and input
+    forwarding edges;
+  - `docs/PROBES.md`: probe 11 remains in progress pending approved live GUI
+    verification.
+- Headless private-bus smoke verification re-run (isolated `dbus-run-session`,
+  isolated XDG dirs, headless Broadway service mode with `ao=null`, v2
+  Interface preferences file): startup succeeded with no rejected-option
+  errors and MPRIS reported `PlaybackStatus = Stopped`.
+- No live GUI verification was performed; visual/focus/keyboard checks remain
+  for an approved maintainer session, and probe 11 remains in progress.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **107/107**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+- Headless private-bus smoke (v2 Interface preferences): pass, MPRIS
+  `PlaybackStatus = Stopped`, no rejected-option errors in log.
+
+## Phase 5 settings Batch 5: Interface, December 18, 2026
+
+- Extended `src/controller/appearance.zig` with the Phyto/Dome-compatible theme
+  modes `follow_pearl`, `light`, `dark`, and `native_gtk`, plus pure theme
+  resolution:
+  - Follow Pearl keeps the existing published-palette/portal behavior;
+  - Light/Dark force stock Pearl palettes and ignore published/portal color
+    schemes;
+  - System GTK theme (`native_gtk`) uses the GTK prefer-dark variant and
+    disables libpearl component widget styling through `Style.setWidgets(false)`
+    so stock GTK controls are drawn by the desktop theme;
+  - reduced motion continues to follow the portal in every mode.
+- Extended `src/controller/settings.zig`:
+  - added interface mpv specs: `cursor-autohide` (no / 1s / 2s / 3s / 5s),
+    `cursor-autohide-fs-only`, and `fullscreen` (start fullscreen);
+  - added app-level `Interface` preferences: `theme` (default Follow Pearl) and
+    `controls_hide` (`always` default / `fullscreen_only` / `never`);
+  - added effective loading, option projection, validation, and tests for the
+    Interface catalog.
+- Extended `src/controller/preferences.zig` schema v2 with the optional
+  `interface` section, strict validation, conflict checks against
+  `mpv_options`, default omission, and round-trip/invalid-value tests.
+- Extended `src/ui/settings_screen.zig` Interface page:
+  - Appearance card with an actual theme dropdown menu (`Follow Pearl`, `Light`,
+    `Dark`, `System GTK theme`), consistent with Phyto/Dome modes;
+  - Window and controls card with a bottom-bar visibility menu
+    (`Auto-hide controls`, `Auto-hide in fullscreen only`, `Always visible`) and
+    the Start fullscreen toggle;
+  - Cursor card with auto-hide delay dropdown and fullscreen-only toggle;
+  - clear-override actions remain limited to non-toggle mpv-backed controls;
+    app-level menus persist their selected values directly.
+- Extended `src/app.zig`:
+  - theme resolution/native GTK styling applied on startup and immediately
+    after saving preferences;
+  - bottom-bar visibility follows the Interface setting in windowed and
+    fullscreen modes, with control visibility refreshed on fullscreen changes;
+  - startup/save paths now include Interface mpv overrides and default
+    restoration when an override is cleared.
+- Headless private-bus smoke verification (isolated `dbus-run-session`, isolated
+  XDG dirs, headless Broadway service mode with `ao=null`): a v2 preferences
+  file containing theme `native_gtk`, controls `fullscreen_only`, cursor and
+  fullscreen overrides started successfully with no rejected-option errors and
+  MPRIS functional.
+- No live GUI verification was performed; probe 11 remains in progress.
+  Normative specification, diagram, and review record remain for Batch 6
+  wrap-up.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **105/105**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+## Phase 5 settings Batch 4: Subtitles, December 18, 2026
+
+- Extended `src/controller/settings.zig`:
+  - added Subtitles specs: `sub-auto` (no / exact / fuzzy / all), `slang`
+    (preferred subtitle language list), `embeddedfonts`, `sub-font-size`
+    (1–9000, spin control), `sub-pos` (0–150 slider), and `sub-delay` (seconds,
+    spin control).
+  - added owned subtitle language-list storage with the shared language-list
+    validation, explicit empty override support, and cleanup in
+    `Subtitles.deinit`.
+  - effective loading maps Subtitles options into `settings.Effective` using
+    the shared flag/choice/number/text loaders; raw unknown choice handling
+    remains available for future subtitle options.
+- Extended `src/controller/preferences.zig` schema v2 with the optional
+  `subtitles` section, serialization, strict validation, conflict checks, and
+  round-trip/migration/invalid-value tests. `Preferences.deinit` now releases
+  subtitle language strings as well.
+- Extended `src/ui/settings_screen.zig`:
+  - replaced the Subtitles placeholder with Loading, Appearance, and Timing
+    cards;
+  - reused the existing text entry, toggle, dropdown, spin button, and
+    live-labeled slider controls; clear-override actions remain limited to
+    non-toggle controls;
+  - generalized reload, reset, numeric label updates, collection, and cleanup
+    across Subtitles rows.
+- Extended `src/app.zig` startup/save handling to include Subtitles overrides
+  and runtime default restoration when an override is cleared.
+- Headless private-bus smoke verification (isolated `dbus-run-session`, isolated
+  XDG dirs, headless Broadway service mode with `ao=null`): a v2 preferences
+  file containing all Subtitles overrides started successfully with no
+  rejected-option errors and MPRIS reported `PlaybackStatus = Stopped`.
+- No live GUI verification was performed; probe 11 remains in progress.
+  Normative specification, diagram, and review record are unchanged for this
+  batch.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **101/101**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+## Phase 5 settings Batch 3: Audio, December 18, 2026
+
+- Extended `src/controller/settings.zig`:
+  - added Audio specs: `alang` (preferred audio language list), `audio-pitch-correction`, `audio-normalize-downmix`, `audio-delay` (seconds, spin control), `audio-channels` (auto-safe / auto / mono / stereo / 5.1), and `volume-max` (100–1000%, spin control).
+  - added text values (`Value.text`) and owned language-list storage in `Audio`, with trimming, UTF-8/control-character/length validation, allocator-aware `setValue`, and cleanup in `Audio.deinit`.
+  - explicit empty language overrides are representable (overriding `mpv.conf` to an empty list), while UI reset still removes the override and restores the catalog default.
+  - effective loading maps Audio options into `settings.Effective`, including raw unrecognized `audio-channels` values from `mpv.conf`.
+- Extended `src/controller/preferences.zig` schema v2 with the optional `audio` section, serialization, strict validation, conflict checks, and round-trip/migration/invalid-value tests. `Preferences.deinit` now releases owned language strings.
+- Extended `src/ui/settings_screen.zig`:
+  - replaced the Audio placeholder with Track defaults, Processing, and Sync and volume cards;
+  - added text-entry support for language lists, numeric spin buttons (`GtkSpinButton`) for delay and maximum volume, dropdowns and toggles, with clear-override actions only on non-toggle controls;
+  - generalized setting sections/rows across Video and Audio, with stable owned effective-text copies for diffing and cleanup on reload/shutdown.
+- Extended `src/app.zig` startup/save handling to include Audio overrides and runtime default restoration when an override is cleared.
+- Headless private-bus smoke verification (isolated `dbus-run-session`, isolated XDG dirs, headless Broadway service mode with `ao=null`): a v2 preferences file containing all Audio overrides started successfully with no rejected-option errors and MPRIS reported `PlaybackStatus = Stopped`.
+- No live GUI verification was performed; probe 11 remains in progress.
+  Normative specification, diagram, and review record are unchanged for this batch.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **98/98**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+## Phase 5 settings Batch 2: Video, December 18, 2026
+
+- Extended `src/controller/settings.zig`:
+  - added Video specs: `hwdec` (no / auto-safe / auto / auto-copy),
+    `deinterlace` (no / auto / yes), `video-rotate` (0 / 90 / 180 / 270),
+    `interpolation`, and picture adjustments (`brightness`, `contrast`,
+    `gamma`, `saturation`, `hue`, each -100..100).
+  - added numeric `Value` support, owned formatted mpv option values with
+    `deinitMpvOptions`, and unified effective loading via `settings.Effective`.
+  - unrecognized effective choice values from `mpv.conf` (for example custom
+    `hwdec` identifiers or non-90° `video-rotate`) are retained as raw choices
+    so the UI can display and preserve them.
+- Extended `src/controller/preferences.zig` schema v2 with the optional `video`
+  section, strict value/range validation, conflict checks against
+  `mpv_options`, and round-trip/migration tests.
+- Extended `src/ui/settings_screen.zig`:
+  - generalized player rows across Playback/Video and replaced the placeholder
+    Video page with Decoding, Transform, and Picture cards;
+  - added dropdowns, toggle, and numeric sliders with live value labels for the
+    picture adjustments; sliders set `GtkRange` round digits and snap values to
+    the catalog decimal precision on load, change, read and save, with fixed
+    decimal labels (fixes fractional pointer-drag values such as
+    `15.476190476190466`); clear-override actions remain limited to dropdowns
+    and sliders (not toggles);
+  - dropdowns now use dynamic `GtkStringList` models so an unrecognized
+    effective `mpv.conf` value appears as a “Current mpv value (...)” entry and
+    is preserved unless the user picks another value.
+- Extended `src/app.zig` startup/save handling to include Video overrides and
+  runtime default restoration when an override is cleared.
+- No live GUI verification was performed; probe 11 remains in progress.
+  Normative specification, diagram, and review record are unchanged for this
+  batch.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **95/95**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+## Phase 5 settings Batch 1: schema v2 foundation + Playback, December 18, 2026
+
+- Added `src/controller/settings.zig`: typed settings catalog foundation
+  (`SettingId`, `OptionSpec`, `Value`) with the Playback specs
+  (`keep-open`, `keep-open-pause`, `pause`, `shuffle`, `hr-seek`), validation,
+  mpv option conversion, effective-value parsing, default lookup, and pure
+  override-persistence decisions (`shouldPersistValue`), with unit tests.
+- Extended `src/controller/preferences.zig` to schema v2:
+  - version 1 files migrate automatically while preserving `mpv_options`;
+  - optional typed `playback` overrides serialize without null fields;
+  - strict validation rejects invalid choices and conflicts between typed
+    playback overrides and duplicate raw `mpv_options`;
+  - existing `last-good.json`/defaults recovery remains unchanged.
+- Extended `src/ui/settings_screen.zig`:
+  - Playback page uses libpearl cards/form rows with `GtkDropDown`/`GtkSwitch`
+    controls, localized labels/descriptions, and a reset action for dropdown
+    rows with persisted overrides (toggles have no redundant clear action);
+  - opening settings reloads typed controls from saved overrides plus mpv's
+    effective option values; Cancel re-discards edits on next open; Advanced
+    rows now also reload from saved preferences;
+  - collect/save only persists typed controls changed from effective mpv values
+    or already carrying an override; reset clears the override.
+- Extended `src/app.zig`:
+  - startup merges typed playback overrides before Advanced `mpv_options` into
+    the pre-initialize `ExtraOption` list;
+  - settings save validates first, applies changed playback options via
+    `applyRuntimeOption`, restores the catalog default at runtime when an
+    override is cleared, reports restart-required/rejected options, and saves
+    schema v2;
+  - the existing settings-open pause/resume behavior is preserved.
+- Headless private-bus smoke verification (isolated `dbus-run-session`, isolated
+  XDG dirs, headless Broadway service mode with `ao=null`):
+  - a v2 preferences file with `playback.shuffle = true` started with MPRIS
+    `Shuffle = true` and `LoopStatus = None`;
+  - a v1 preferences file with raw `loop-file = inf` migrated/loaded and started
+    with MPRIS `LoopStatus = Track`, confirming preservation of v1
+    `mpv_options`.
+- No live GUI verification was performed; probe 11 remains in progress.
+  Normative specification, diagram, and review record are unchanged for this
+  batch (Batch 6 wrap-up will handle accepted amendments).
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **90/90**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+## Phase 5 MPRIS, December 18, 2026
+
+- Added `src/mpris.zig`: GDBus through the existing `gio2`/`glib2` bindings on
+  the GLib main context, with no new thread zone. Owns
+  `org.mpris.MediaPlayer2.onda` at `/org/mpris/MediaPlayer2` and implements
+  `org.mpris.MediaPlayer2` (`Raise`, `Quit`, `CanQuit`, `CanRaise`,
+  `Fullscreen`, `CanSetFullscreen`, `HasTrackList`, `Identity`,
+  `DesktopEntry`, `SupportedUriSchemes`, `SupportedMimeTypes`) and
+  `org.mpris.MediaPlayer2.Player` (`Next`, `Previous`, `Pause`, `PlayPause`,
+  `Stop`, `Play`, `Seek`, `SetPosition`, `OpenUri`, `Seeked`,
+  `PlaybackStatus`, `LoopStatus`, `Rate`, `Shuffle`, `Metadata`, `Volume`,
+  `Position`, `MinimumRate`, `MaximumRate`, and the `Can*` properties).
+  PropertiesChanged is emitted only for changed projected properties; Position
+  is read live from the cache and reported via Seeked after seek completion.
+- Added `src/controller/metadata.zig` and extended
+  `src/controller/state.zig`: observe and cache `metadata` (title, artist,
+  album), `loop-file`, `loop-playlist`, and `shuffle` in addition to the
+  existing MPRIS-relevant properties. Playlist entries remain the source for
+  track ids (`/org/aqueous/Onda/Track/<entry-id>`); stopped state reports empty
+  Metadata and Navigation/Seek capabilities follow mpv state.
+- `src/app.zig`: initializes MPRIS with the read-only state cache and maps
+  remote actions to standard mpv commands (`playlist-next`, `playlist-prev`,
+  `set pause`, `cycle pause`, `stop`, `seek relative`/`absolute`,
+  `loadfile replace`, `set volume`, `set speed`, `set loop-file`/
+  `loop-playlist`, `set shuffle`/`playlist-shuffle`, `cycle fullscreen`);
+  Raise presents the window, Quit exits, relevant state changes call sync, and
+  teardown unowns/unregisters MPRIS before destroying the player/cache.
+- Added unit tests for metadata parsing, the new state reducers, MPRIS state
+  projection, loop/rate/volume/time conversions, and snapshot-relevant property
+  filtering.
+- Headless private-bus smoke verification (isolated `dbus-run-session`, isolated
+  XDG dirs, headless Broadway service mode with `ao=null`): bus introspection
+  exposed both MPRIS interfaces; initial state reported Stopped with empty
+  Metadata and disabled capabilities; `OpenUri` of a tagged MP3 reported Playing
+  plus Metadata (`mpris:trackid`, `mpris:length`, `xesam:title`,
+  `xesam:artist`, `xesam:album`); Pause/Play, relative Seek, SetPosition,
+  Volume, Rate, LoopStatus (Track/Playlist), Shuffle, Stop, and Quit all took
+  effect. `PropertiesChanged` was observed for playback, metadata, seekability,
+  volume, loop, shuffle, and stop transitions; `Seeked` was observed after
+  seek completion.
+- No live GUI verification was performed; probe 11 remains in progress.
+  Normative specification, diagram, and review record are unchanged.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **85/85**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+## Phase 5 playlist reordering and removal, December 18, 2026
+
+- `src/controller/playlist.zig`: added pure `dropIndex` and `moveTarget`
+  helpers mapping row before/after drops to final indices and libmpv's
+  `playlist-move` target semantics (the target is the original entry index to
+  insert before; `count` appends), with unit tests for upward/downward moves,
+  no-ops, and boundary cases.
+- `src/ui/playlist_panel.zig`: playlist rows now have a drag handle and
+  remove button. Rows use `GtkDragSource`/`GtkDropTarget` with row indices
+  transported as strings, before/after drop indicators, drag visual state, and
+  selection restoration after cancelled drags. Row playback now runs from
+  `GtkListView` single-click activation instead of selection change, avoiding
+  playback starts during drags and mpv echo model rebuilds; unbound rows clear
+  their stored indices/indicators. Completed moves animate affected rows from
+  their previous offsets into place via a transient display CSS keyframe
+  provider (skipped with `pearl-reduced-motion`), cleaned up on timeout and
+  shutdown.
+- `src/app.zig`: playlist panel handlers issue standard mpv
+  `playlist-move` and `playlist-remove` commands; `src/ui/overlay_style.zig`
+  styles drag handles and drop markers.
+- Playlist panel header `+` button opens the multi-select chooser in append
+  mode (`Add to Playlist` / `Add`). `src/bootstrap/pending.zig` now carries
+  `replace`, `append`, or `append_play` per queued entry; Add uses
+  `append+play` for the first selected file and `append` for the rest, while
+  Open/Ctrl+O and the Open chooser still use replace. Added pending-queue test.
+- No live GUI verification was performed; static and unit checks passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **78/78**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+## libpearl 0.1.3 styling compatibility, December 18, 2026
+
+- libpearl 0.1.3 moved its component stylesheet from priority 601 to
+  `GTK_STYLE_PROVIDER_PRIORITY_USER + 1` (801) and added layers at 803. Onda's
+  overlay provider was still 602, so libpearl's opaque `.pearl-card` rule won
+  over `.onda-control-bar`/`.onda-playlist-panel` alpha backgrounds and
+  libpearl's button rules won over the settings sidebar nav styling.
+- `src/ui/overlay_style.zig`: moved the overlay provider to
+  `GTK_STYLE_PROVIDER_PRIORITY_USER + 2` (802), the app-sheet slot between
+  libpearl components and layers. Settings sidebar nav items now use the
+  libpearl `flat` class and control-radius/control-outline tokens.
+- Updated spec §9.1, `docs/REVIEW.md`, and `docs/PROBES.md` probe 8 note.
+- No live GUI verification was performed; static and unit checks passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **75/75**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+## Phase 5 settings screen fixes (draft), December 18, 2026
+
+- `src/app.zig`: opening settings now pauses active playback via standard mpv
+  `set pause yes` and remembers whether playback was running; closing settings
+  resumes it with `set pause no` only if settings initiated the pause. Internal
+  pause/resume transitions suppress the corresponding pause feedback toast
+  while settings is open or immediately after resuming.
+- `src/app.zig`: closing settings always reapplies controls visibility after
+  restoring `settings_visible`, fixing the bottom control bar remaining hidden
+  when settings was closed through the gear toggle while the visibility timer
+  still considered controls visible.
+- No live GUI verification was performed for these fixes; static and unit
+  checks passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **75/75**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+## libpearl dependency resolution, December 18, 2026
+
+- `build.zig.zon`: added sibling path dependencies `.libpearl = .{ .path =
+  "../libpearl" }` and `.libpearl_i18n = .{ .path = "../libpearl/i18n" }`.
+- `build.zig`: switched to libpearl's own build modules via
+  `b.dependency("libpearl", .{ .target, .optimize, .@"system-core" =
+  system_core })`, `libpearl.module("libpearl")`, and
+  `b.dependency("libpearl_i18n", ...).module("libpearl-i18n")`. Removed the
+  manual `libpearl_pure`/facade/i18n module construction and the
+  `-Dlibpearl-prefix` option. Added libpearl's `-Dsystem-core` option with
+  onda default `true`, so plain builds link the installed shared
+  `libpearl-1` core; `-Dsystem-core=false` builds the core in-tree.
+- Dev workspace and packaging convention: sibling `../libpearl` symlink to
+  `/usr/share/zig/libpearl` (created locally, untracked).
+- Updated spec §3 item 1, §11.1–§11.3, §12 Phase 1, `docs/REVIEW.md`, and
+  `docs/PROBES.md` probe 6 note.
+
+Checks actually run:
+
+- `zig build`: pass; `ldd zig-out/bin/onda` and `readelf -d` show
+  `libpearl-1.so.0` from `/usr/lib/libpearl-1.so.0`.
+- `zig build test`: pass, **75/75**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig build -Dsystem-core=false`: pass; `ldd` has no `libpearl-1` dependency.
+- `zig build test -Dsystem-core=false`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+## Phase 5 settings screen layout refactor (draft), December 18, 2026
+
+- Replaced the floating preferences panel with `src/ui/settings_screen.zig`, a
+  dedicated full-content screen that takes over the video area below the top
+  bar. Windowed uses the native titlebar; fullscreen pins the overlay top bar
+  and offsets the settings screen below it.
+- Layout: left sidebar (`Settings` heading, grouped navigation under `Player`
+  and `Application` with Playback, Video, Audio, Subtitles, Interface,
+  Advanced), right main column with page header, scrollable page stack, and a
+  persistent footer containing the error line plus Cancel/Save actions.
+- Placeholder pages use a quiet card for the sections that will receive
+  options next; Advanced keeps the existing extra-mpv-options editor, moved
+  into the new card layout. The top-bar Preferences button is now an active
+  toggle, and opening Open/Playlist while settings are visible leaves the
+  screen first.
+- While settings are visible, player controls and the playlist panel are
+  hidden, cursor autohide holds the cursor visible, and fullscreen top-bar
+  overlay visibility is pinned. The settings layout uses Pearl palette tokens
+  (`low` sidebar, `container` surface, `high` cards, primary selection).
+- Specification, diagram, and review record remain intentionally untouched
+  while the layout is being evaluated live. No live GUI verification was
+  performed; static and unit checks passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **75/75**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+## Phase 5 layout experiment (draft): solid top bar, December 18, 2026
+
+- Replaced the floating top-left Preferences button with a solid top bar in
+  windowed mode, built as a native `GtkHeaderBar` titlebar via
+  `window.setTitlebar` (the Phyto/Dome decoration pattern). It carries the
+  `onda` brand plus Open, Playlist, and Preferences actions; the bottom control
+  bar now contains only player controls (seek/time, transport, volume/mute,
+  track menus, fullscreen).
+- Fullscreen uses a matching in-window `GtkHeaderBar` overlay without window
+  controls because GTK hides the native CSD titlebar in fullscreen. It follows
+  the existing pointer-idle visibility state with the same slide/fade
+  treatment, so the top bar is persistent windowed but hides/reveals with the
+  controls in fullscreen.
+- Playlist and Preferences panels and the toast offset their top inset for the
+  fullscreen top-bar overlay; Preferences opens directly below the top bar.
+  Minimum window size, initial video sizing, and `window-scale` account for
+  the titlebar height. Brand/action buttons and window buttons use Pearl palette
+  variables in the onda-local provider.
+- Specification, diagram, and review record are intentionally untouched while
+  the layout is being evaluated live. No live GUI verification was performed;
+  static and unit checks passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **75/75**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `zig fmt --check src`: clean.
+- `git diff --check`: clean.
+
+## Phase 5 batch 2: Live theming support, December 18, 2026
+
+- Extended `src/controller/appearance.zig`: validates and parses Pearl’s
+  published appearance JSON (`version` 1, full 13-role palette, strict schema,
+  hex/contrast validation), maps portal `org.freedesktop.appearance`
+  color-scheme/reduced-motion values, and compares palettes.
+- Added `src/controller/theme_observer.zig`: on the GLib main context, reads and
+  monitors `$XDG_RUNTIME_DIR/pearl/appearance.json` (directory monitor with file
+  monitor fallback, `watch_moves`) and subscribes to portal `SettingChanged`
+  through GIO/GDBus; reads initial portal color-scheme and reduced-motion values
+  with a bounded timeout and falls back when unavailable.
+- `src/app.zig`: initializes the observer before initial appearance application,
+  applies custom palettes with `pearl-custom` scope (stock dark/light fallback),
+  toggles `pearl-reduced-motion` live, and tears the observer down on shutdown.
+- Updated spec §9.5/§12, `docs/REVIEW.md`, `docs/ONDA.mmd`, and
+  `docs/PROBES.md` probe 5 note.
+- No live GUI verification was performed for this batch; static and unit checks
+  passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **74/74**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `git diff --check`: clean.
+
+## Phase 5 batch 1: Probes, preferences storage, and extra mpv options, December 18, 2026
+
+- Resolved probes 9 and 10 with evidence in `docs/PROBES.md`, recorded the
+  review in `docs/REVIEW.md`, updated §12 Phase 5/§13, and refreshed the
+  `docs/ONDA.mmd` MPRIS node.
+  - MPRIS: GDBus via existing `gio2`/`glib2` bindings; bus name
+    `org.mpris.MediaPlayer2.onda` for single-instance GApplication; no new
+    thread zone or external D-Bus library.
+  - Settings: `$XDG_CONFIG_HOME/onda/preferences.json` and `last-good.json`,
+    versioned typed JSON with validation, defaults, atomic replacement, and
+    last-known-good recovery, using `glib.getUserConfigDir()`.
+- Added `src/controller/preferences.zig`: strict schema v1 parser/serializer
+  (`mpv_options` array of `{name, value}`), validation limits, XDG path helper,
+  atomic save, and startup load with last-good/defaults recovery; unit tests
+  cover round-trip, rejection cases, persistence, recovery, and reset.
+- Extended `src/player/player.zig`: startup `ExtraOption` application before
+  `mpv_initialize` (reserved §5.1 names and rejected options are recorded without
+  preventing startup), plus runtime option application distinguishing live
+  application, restart-required, rejected values, and unknown options.
+- Added `src/ui/preferences_panel.zig` and wired `Ctrl+,`: in-window overlay
+  preferences panel for extra mpv options with add/remove rows, save/cancel,
+  validation errors, and localized strings. The panel stays mapped and toggles
+  an `.onda-preferences-hidden` CSS class with playlist-style slide/fade
+  transitions; `src/app.zig` loads/saves preferences, reports recovered/reset
+  files and rejected options, and frees owned state.
+- Added a floating circular Preferences button at the top left, outside the
+  control bar (`pearl-emblem-system-symbolic`, localized tooltip), toggling the
+  overlay panel; the panel opens below it with matching slide/fade animation.
+  The button shares the control bar’s `.onda-controls-hidden` visibility state
+  (fade/slide out on idle, restored by pointer/key activity) and contributes to
+  pointer-over-controls hold/cursor-exemption tracking. Spec §9.1 updated and
+  recorded in `docs/REVIEW.md`.
+- Added `.onda-preferences-error` overlay CSS; refreshed `src/main.zig` test
+  imports.
+- No live GUI verification was performed for this batch; static and unit checks
+  passed.
+
+Checks actually run:
+
+- `zig build`: pass.
+- `zig build test`: pass, **71/71**.
+- `zig build test -Doptimize=ReleaseSafe`: pass.
+- `git diff --check`: clean.
+
 ## Seek toast removal, December 18, 2026
 
 - Amended specification §5.7 and §9.4 (recorded in `docs/REVIEW.md`) to remove

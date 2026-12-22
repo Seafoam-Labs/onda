@@ -4,9 +4,11 @@ const std = @import("std");
 const gio = @import("gio2");
 const glib = @import("glib2");
 
+pub const Action = enum { replace, append, append_play };
+
 pub const Loader = struct {
     context: ?*anyopaque = null,
-    callback: *const fn (context: ?*anyopaque, file: [:0]const u8, replace: bool) void,
+    callback: *const fn (context: ?*anyopaque, file: [:0]const u8, action: Action) void,
 };
 
 fn filenameForGuess(allocator: std.mem.Allocator, file: [:0]const u8) ?[:0]const u8 {
@@ -43,7 +45,7 @@ pub fn isAudioOnly(allocator: std.mem.Allocator, file: [:0]const u8) bool {
 
 const Entry = struct {
     name: [:0]u8,
-    replace: bool,
+    action: Action,
 };
 
 pub const Pending = struct {
@@ -57,27 +59,29 @@ pub const Pending = struct {
     }
 
     pub fn accept(self: *Pending, allocator: std.mem.Allocator, files: []const [:0]const u8, loader: Loader) !void {
-        try self.acceptBatch(allocator, files, loader, true);
+        try self.acceptBatch(allocator, files, loader, .replace);
     }
 
     pub fn acceptAppend(self: *Pending, allocator: std.mem.Allocator, files: []const [:0]const u8, loader: Loader) !void {
-        try self.acceptBatch(allocator, files, loader, false);
+        try self.acceptBatch(allocator, files, loader, .append);
     }
 
-    fn acceptBatch(self: *Pending, allocator: std.mem.Allocator, files: []const [:0]const u8, loader: Loader, replace_allowed: bool) !void {
-        var first = true;
-        for (files) |file| {
-            const wants_replace = replace_allowed and first;
-            first = false;
+    pub fn acceptAppendPlay(self: *Pending, allocator: std.mem.Allocator, files: []const [:0]const u8, loader: Loader) !void {
+        try self.acceptBatch(allocator, files, loader, .append_play);
+    }
+
+    fn acceptBatch(self: *Pending, allocator: std.mem.Allocator, files: []const [:0]const u8, loader: Loader, first_action: Action) !void {
+        for (files, 0..) |file, index| {
+            const action: Action = if (index == 0) first_action else .append;
             if (self.context_ready) {
-                loader.callback(loader.context, file, wants_replace);
+                loader.callback(loader.context, file, action);
             } else if (self.files.items.len == 0 and isAudioOnly(allocator, file)) {
-                const replace = wants_replace and !self.exempt_loaded;
-                loader.callback(loader.context, file, replace);
-                if (replace) self.exempt_loaded = true;
+                const actual: Action = if (action == .replace and self.exempt_loaded) .append else action;
+                loader.callback(loader.context, file, actual);
+                if (actual == .replace) self.exempt_loaded = true;
             } else {
                 const copy = try allocator.dupeSentinel(u8, file, 0);
-                self.files.append(allocator, .{ .name = copy, .replace = wants_replace }) catch |err| {
+                self.files.append(allocator, .{ .name = copy, .action = action }) catch |err| {
                     allocator.free(copy);
                     return err;
                 };
@@ -89,8 +93,8 @@ pub const Pending = struct {
         if (self.context_ready) return;
         self.context_ready = true;
         for (self.files.items) |entry| {
-            const replace = entry.replace and !self.exempt_loaded;
-            loader.callback(loader.context, entry.name, replace);
+            const action: Action = if (entry.action == .replace and self.exempt_loaded) .append else entry.action;
+            loader.callback(loader.context, entry.name, action);
             allocator.free(entry.name);
         }
         self.files.clearRetainingCapacity();
@@ -101,20 +105,20 @@ pub const Pending = struct {
 const Slot = struct {
     name: [32]u8 = undefined,
     len: usize = 0,
-    replace: bool = false,
+    action: Action = .append,
 };
 
 const Recording = struct {
     slots: [8]Slot = undefined,
     len: usize = 0,
 
-    fn load(context: ?*anyopaque, file: [:0]const u8, replace: bool) void {
+    fn load(context: ?*anyopaque, file: [:0]const u8, action: Action) void {
         const self: *Recording = @ptrCast(@alignCast(context orelse return));
         if (self.len >= self.slots.len) return;
         const slot = &self.slots[self.len];
         slot.len = @min(file.len, slot.name.len);
         @memcpy(slot.name[0..slot.len], file[0..slot.len]);
-        slot.replace = replace;
+        slot.action = action;
         self.len += 1;
     }
 
@@ -122,10 +126,10 @@ const Recording = struct {
         return .{ .context = @ptrCast(self), .callback = load };
     }
 
-    fn expect(self: *const Recording, index: usize, name: []const u8, replace: bool) !void {
+    fn expect(self: *const Recording, index: usize, name: []const u8, action: Action) !void {
         try std.testing.expect(index < self.len);
         try std.testing.expectEqualStrings(name, self.slots[index].name[0..self.slots[index].len]);
-        try std.testing.expectEqual(replace, self.slots[index].replace);
+        try std.testing.expectEqual(action, self.slots[index].action);
     }
 };
 
@@ -151,17 +155,17 @@ test "pending queue exempts audio-only and releases FIFO" {
     const first_batch = [_][:0]const u8{ "song.mp3", "movie.mp4", "clip.mkv" };
     try queue.accept(allocator, &first_batch, loader);
     try std.testing.expectEqual(@as(usize, 1), log.len);
-    try log.expect(0, "song.mp3", true);
+    try log.expect(0, "song.mp3", .replace);
 
     queue.release(allocator, loader);
     try std.testing.expectEqual(@as(usize, 3), log.len);
-    try log.expect(1, "movie.mp4", false);
-    try log.expect(2, "clip.mkv", false);
+    try log.expect(1, "movie.mp4", .append);
+    try log.expect(2, "clip.mkv", .append);
 
     const second_batch = [_][:0]const u8{"next.mkv"};
     try queue.accept(allocator, &second_batch, loader);
     try std.testing.expectEqual(@as(usize, 4), log.len);
-    try log.expect(3, "next.mkv", true);
+    try log.expect(3, "next.mkv", .replace);
 }
 
 test "pending queue preserves FIFO when video precedes audio-only" {
@@ -177,9 +181,9 @@ test "pending queue preserves FIFO when video precedes audio-only" {
 
     queue.release(allocator, loader);
     try std.testing.expectEqual(@as(usize, 3), log.len);
-    try log.expect(0, "movie.mp4", true);
-    try log.expect(1, "song.mp3", false);
-    try log.expect(2, "clip.mkv", false);
+    try log.expect(0, "movie.mp4", .replace);
+    try log.expect(1, "song.mp3", .append);
+    try log.expect(2, "clip.mkv", .append);
 }
 
 test "pending queue appends drops without replacing" {
@@ -194,14 +198,36 @@ test "pending queue appends drops without replacing" {
     try std.testing.expectEqual(@as(usize, 0), log.len);
     queue.release(allocator, loader);
     try std.testing.expectEqual(@as(usize, 2), log.len);
-    try log.expect(0, "movie.mp4", false);
-    try log.expect(1, "clip.mkv", false);
+    try log.expect(0, "movie.mp4", .append);
+    try log.expect(1, "clip.mkv", .append);
 
     const ready_drops = [_][:0]const u8{ "next.mp4", "more.mkv" };
     try queue.acceptAppend(allocator, &ready_drops, loader);
     try std.testing.expectEqual(@as(usize, 4), log.len);
-    try log.expect(2, "next.mp4", false);
-    try log.expect(3, "more.mkv", false);
+    try log.expect(2, "next.mp4", .append);
+    try log.expect(3, "more.mkv", .append);
+}
+
+test "pending queue appends a playlist batch with play on the first item" {
+    const allocator = std.testing.allocator;
+    var queue: Pending = .{};
+    defer queue.deinit(allocator);
+    var log: Recording = .{};
+    const loader = log.loader();
+
+    const batch = [_][:0]const u8{ "first.mp4", "second.mkv", "third.mp4" };
+    try queue.acceptAppendPlay(allocator, &batch, loader);
+    try std.testing.expectEqual(@as(usize, 0), log.len);
+    queue.release(allocator, loader);
+    try std.testing.expectEqual(@as(usize, 3), log.len);
+    try log.expect(0, "first.mp4", .append_play);
+    try log.expect(1, "second.mkv", .append);
+    try log.expect(2, "third.mp4", .append);
+
+    const ready = [_][:0]const u8{ "fourth.mp4", "fifth.mkv" };
+    try queue.acceptAppendPlay(allocator, &ready, loader);
+    try log.expect(3, "fourth.mp4", .append_play);
+    try log.expect(4, "fifth.mkv", .append);
 }
 
 test "dropped audio-only before readiness is append-only" {
@@ -214,7 +240,7 @@ test "dropped audio-only before readiness is append-only" {
     const drops = [_][:0]const u8{"song.mp3"};
     try queue.acceptAppend(allocator, &drops, loader);
     try std.testing.expectEqual(@as(usize, 1), log.len);
-    try log.expect(0, "song.mp3", false);
+    try log.expect(0, "song.mp3", .append);
     queue.release(allocator, loader);
     try std.testing.expectEqual(@as(usize, 1), log.len);
 }
@@ -232,9 +258,9 @@ test "pending queue keeps CLI replace ahead of queued drops" {
     try queue.accept(allocator, &cli_batch, loader);
     queue.release(allocator, loader);
     try std.testing.expectEqual(@as(usize, 3), log.len);
-    try log.expect(0, "drop.mp4", false);
-    try log.expect(1, "first.mkv", true);
-    try log.expect(2, "second.mkv", false);
+    try log.expect(0, "drop.mp4", .append);
+    try log.expect(1, "first.mkv", .replace);
+    try log.expect(2, "second.mkv", .append);
 }
 
 test "pending queue loads directly once context is ready" {
@@ -248,6 +274,6 @@ test "pending queue loads directly once context is ready" {
     const files = [_][:0]const u8{ "one.mp4", "two.mkv" };
     try queue.accept(allocator, &files, loader);
     try std.testing.expectEqual(@as(usize, 2), log.len);
-    try log.expect(0, "one.mp4", true);
-    try log.expect(1, "two.mkv", false);
+    try log.expect(0, "one.mp4", .replace);
+    try log.expect(1, "two.mkv", .append);
 }

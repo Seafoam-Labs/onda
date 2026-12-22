@@ -39,6 +39,27 @@ pub const OptionOverride = struct {
     value: [:0]const u8,
 };
 
+pub const ExtraOption = struct {
+    name: [:0]const u8,
+    value: [:0]const u8,
+};
+
+pub const OptionIssue = struct {
+    name: [:0]u8,
+    detail: [:0]u8,
+
+    pub fn deinit(self: *OptionIssue, allocator: std.mem.Allocator) void {
+        allocator.free(self.name);
+        allocator.free(self.detail);
+    }
+};
+
+pub const RuntimeOptionResult = union(enum) {
+    applied,
+    requires_restart,
+    rejected: MpvError,
+};
+
 pub const option_overrides = [_]OptionOverride{
     .{ .name = "idle", .value = "yes" },
     .{ .name = "terminal", .value = "no" },
@@ -48,6 +69,38 @@ pub const option_overrides = [_]OptionOverride{
     .{ .name = "config", .value = "yes" },
     .{ .name = "input-default-bindings", .value = "yes" },
 };
+
+pub fn isReservedOption(name: []const u8) bool {
+    for (option_overrides) |opt| {
+        if (std.mem.eql(u8, opt.name, name)) return true;
+    }
+    return false;
+}
+
+/// Options mpv accepts as property updates even when the setting only applies
+/// on the next mpv initialization. Updated as mpv exposes no update-flag query.
+fn isRestartOnlyOption(name: []const u8) bool {
+    const restart_only = [_][]const u8{
+        "ao",
+        "audio-client-name",
+        "gpu-api",
+        "gpu-context",
+        "gpu-dumb-mode",
+        "gpu-hwdec-interop",
+        "gpu-sw",
+        "input-builtin-bindings",
+        "input-default-bindings",
+        "input-vo-keyboard",
+        "load-scripts",
+        "script",
+        "scripts",
+        "vo",
+    };
+    for (restart_only) |candidate| {
+        if (std.mem.eql(u8, candidate, name)) return true;
+    }
+    return false;
+}
 
 pub fn errorFromCode(code: c_int) ?MpvError {
     if (code >= 0) return null;
@@ -98,7 +151,13 @@ pub const Player = struct {
     drain_pending: std.atomic.Value(bool) = .init(false),
     shutting_down: std.atomic.Value(bool) = .init(false),
 
-    pub fn init(self: *Player, allocator: std.mem.Allocator, event_handler: ?EventHandler) InitError!void {
+    pub fn init(
+        self: *Player,
+        allocator: std.mem.Allocator,
+        event_handler: ?EventHandler,
+        extra_options: []const ExtraOption,
+        issues: ?*std.ArrayList(OptionIssue),
+    ) InitError!void {
         self.* = .{
             .allocator = allocator,
             .event_handler = event_handler,
@@ -120,6 +179,19 @@ pub const Player = struct {
 
         for (option_overrides) |opt| {
             try check(mpv.mpv_set_option_string(handle, opt.name.ptr, opt.value.ptr));
+        }
+        for (extra_options) |opt| {
+            if (isReservedOption(opt.name)) {
+                std.log.warn("extra mpv option '{s}' is reserved; skipped", .{opt.name});
+                appendIssue(self.allocator, issues, opt.name, "reserved option");
+                continue;
+            }
+            const code = mpv.mpv_set_option_string(handle, opt.name.ptr, opt.value.ptr);
+            if (errorFromCode(code)) |_| {
+                const detail = errorString(code);
+                std.log.err("extra mpv option '{s}' rejected: {s}", .{ opt.name, detail });
+                appendIssue(self.allocator, issues, opt.name, detail);
+            }
         }
         try check(mpv.mpv_initialize(handle));
         initialized = true;
@@ -248,6 +320,40 @@ pub const Player = struct {
         try check(mpv.mpv_set_property_string(handle, name.ptr, value.ptr));
     }
 
+    fn optionExists(self: *Player, name: []const u8) bool {
+        const handle = self.handle orelse return false;
+        var buffer: [96]u8 = undefined;
+        const property = formatZ(&buffer, "option-info/{s}", .{name}) orelse return false;
+        var raw: mpv.mpv_node = std.mem.zeroes(mpv.mpv_node);
+        const code = mpv.mpv_get_property(handle, property.ptr, @intCast(mpv.MPV_FORMAT_NODE), @ptrCast(&raw));
+        if (code < 0) return false;
+        mpv.mpv_free_node_contents(&raw);
+        return true;
+    }
+
+    /// Applies an option at runtime when possible. An option that exists but
+    /// cannot be changed on the live handle requires a restart; unknown
+    /// options and rejected values are returned as errors.
+    pub fn applyRuntimeOption(self: *Player, name: [:0]const u8, value: [:0]const u8) RuntimeOptionResult {
+        if (isReservedOption(name)) return .{ .rejected = error.InvalidParameter };
+        if (isRestartOnlyOption(name)) return .requires_restart;
+        const handle = self.activeHandle() catch |err| return .{ .rejected = err };
+        const code = mpv.mpv_set_property_string(handle, name.ptr, value.ptr);
+        if (errorFromCode(code)) |err| {
+            if (self.optionExists(name)) {
+                switch (err) {
+                    error.PropertyUnavailable,
+                    error.Unsupported,
+                    error.NotImplemented,
+                    => return .requires_restart,
+                    else => return .{ .rejected = err },
+                }
+            }
+            return .{ .rejected = err };
+        }
+        return .applied;
+    }
+
     pub fn command(self: *Player, args: []const [:0]const u8) MpvError!void {
         const handle = try self.activeHandle();
         if (args.len == 0) return error.InvalidParameter;
@@ -305,6 +411,36 @@ pub const Player = struct {
         return @intFromBool(glib.SOURCE_REMOVE);
     }
 };
+
+fn formatZ(buffer: []u8, comptime fmt: []const u8, args: anytype) ?[:0]const u8 {
+    if (buffer.len == 0) return null;
+    const writable = buffer[0 .. buffer.len - 1];
+    const written = std.fmt.bufPrint(writable, fmt, args) catch return null;
+    writable[written.len] = 0;
+    return writable[0..written.len :0];
+}
+
+fn appendIssue(allocator: std.mem.Allocator, issues: ?*std.ArrayList(OptionIssue), name: []const u8, detail: []const u8) void {
+    const list = issues orelse return;
+    const owned_name = allocator.dupeSentinel(u8, name, 0) catch return;
+    const owned_detail = allocator.dupeSentinel(u8, detail, 0) catch {
+        allocator.free(owned_name);
+        return;
+    };
+    list.append(allocator, .{ .name = owned_name, .detail = owned_detail }) catch {
+        allocator.free(owned_name);
+        allocator.free(owned_detail);
+    };
+}
+
+test "restart-only option classification covers known startup options" {
+    try std.testing.expect(isRestartOnlyOption("gpu-api"));
+    try std.testing.expect(isRestartOnlyOption("load-scripts"));
+    try std.testing.expect(isRestartOnlyOption("audio-client-name"));
+    try std.testing.expect(!isRestartOnlyOption("volume-max"));
+    try std.testing.expect(!isRestartOnlyOption("hwdec"));
+    try std.testing.expect(!isRestartOnlyOption("cursor-autohide"));
+}
 
 test "option overrides are exactly the spec §5.1 set" {
     try std.testing.expectEqual(@as(usize, 7), option_overrides.len);

@@ -9,6 +9,7 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const mpv = @import("mpv");
 const pearl = @import("pearl");
+const version = @import("version.zig");
 const cli = @import("bootstrap/cli.zig");
 const i18n = @import("bootstrap/i18n.zig");
 const pending = @import("bootstrap/pending.zig");
@@ -17,20 +18,35 @@ const cursor_autohide = @import("controller/cursor_autohide.zig");
 const feedback = @import("controller/feedback.zig");
 const media_filter = @import("controller/media_filter.zig");
 const overlay_visibility = @import("controller/overlay_visibility.zig");
+const playlist = @import("controller/playlist.zig");
+const preferences = @import("controller/preferences.zig");
+const settings_model = @import("controller/settings.zig");
 const state = @import("controller/state.zig");
 const seekbar = @import("controller/seekbar.zig");
+const theme_observer = @import("controller/theme_observer.zig");
 const tracks = @import("controller/tracks.zig");
 const window_bridge = @import("controller/window_bridge.zig");
 const window_sizing = @import("controller/window_sizing.zig");
 const events = @import("player/events.zig");
+const mpris = @import("mpris.zig");
 const player = @import("player/player.zig");
 const control_bar = @import("ui/control_bar.zig");
 const input = @import("ui/input.zig");
 const overlay_style = @import("ui/overlay_style.zig");
 const playlist_panel = @import("ui/playlist_panel.zig");
+const settings_screen = @import("ui/settings_screen.zig");
 const status_overlay = @import("ui/status_overlay.zig");
 const surface = @import("ui/surface.zig");
 const toast = @import("ui/toast.zig");
+const top_bar = @import("ui/top_bar.zig");
+const window_controls = @import("ui/window_controls.zig");
+
+const FileChooserMode = enum { open, append };
+
+const AppliedOption = struct {
+    name: [:0]const u8,
+    previous: ?[:0]u8,
+};
 
 pub const App = struct {
     allocator: std.mem.Allocator,
@@ -40,29 +56,54 @@ pub const App = struct {
     gtk_settings: ?*gtk.Settings = null,
     prefer_dark_handler: c_ulong = 0,
     appearance: appearance.Variant = .dark,
+    appearance_mode: appearance.ThemeMode = .follow_pearl,
+    appearance_palette: ?appearance.Palette = null,
+    appearance_reduced_motion: bool = false,
+    appearance_native_gtk: bool = false,
+    appearance_applied: bool = false,
+    theme_observer: theme_observer.ThemeObserver = .{},
     player: player.Player = undefined,
     surface: surface.Surface = undefined,
     input: input.Input = undefined,
+    top_bar: top_bar.TopBar = .{},
     control_bar: control_bar.ControlBar = .{},
     playlist_panel: playlist_panel.PlaylistPanel = .{},
     playlist_visible: bool = false,
     controls_hovered: bool = false,
     panel_hovered: bool = false,
+    top_bar_hovered: bool = false,
     suppressed_press_fullscreen: bool = false,
     visibility: overlay_visibility.Visibility = .{},
     cursor: cursor_autohide.CursorAutohide = .{},
     window: ?*gtk.Window = null,
+    window_surface: ?*gdk.Surface = null,
+    window_capabilities_handler: c_ulong = 0,
     overlay: ?*gtk.Overlay = null,
     file_chooser: ?*gtk.FileChooserNative = null,
+    file_chooser_mode: FileChooserMode = .open,
     status_overlay: status_overlay.StatusOverlay = .{},
     toast: toast.Toast = .{},
     feedback: feedback.Feedback = .{},
+    preferences: preferences.Preferences = .{},
+    preferences_paths: ?preferences.Paths = null,
+    preferences_recovered: bool = false,
+    preferences_reset: bool = false,
+    preferences_unreadable: bool = false,
+    option_issues: std.ArrayList(player.OptionIssue) = .empty,
+    option_issues_reported: bool = false,
+    settings_screen: settings_screen.SettingsScreen = .{},
+    settings_visible: bool = false,
+    settings_resume_playback: bool = false,
+    stop_resume_id: ?i64 = null,
+    stop_resume_index: ?usize = null,
+    suppress_pause_feedback_events: u8 = 0,
     context_failed: bool = false,
     awaiting_playback_restart: bool = false,
     seekbar: seekbar.Seekbar = .{},
     seek_latched: bool = false,
     seek_restarted: bool = false,
     seek_tick_source: c_uint = 0,
+    mpris: mpris.Mpris = .{},
     cache: state.State = .{},
     applied_window_scale: ?f64 = null,
     window_scale_event_seen: bool = false,
@@ -75,17 +116,138 @@ pub const App = struct {
     pending: pending.Pending = .{},
     ui_initialized: bool = false,
     shutting_down: bool = false,
+    remote: bool = false,
     signal_source_id: c_uint = 0,
 
-    pub fn init(self: *App, display: *gdk.Display) player.InitError!void {
+    pub fn init(self: *App, display: *gdk.Display) !void {
         self.* = .{
             .allocator = std.heap.c_allocator,
             .gtk_app = gtk.Application.new("org.aqueous.Onda", .{ .handles_command_line = true }),
-            .style = pearl.Style.init(display),
-            .overlay_style = overlay_style.OverlayStyle.init(display),
+            .style = undefined,
+            .overlay_style = undefined,
         };
-        self.gtk_app.as(gio.Application).setVersion("0.0.0");
-        self.player.init(self.allocator, .{ .context = self, .callback = onPlayerEvent }) catch |err| {
+        self.gtk_app.as(gio.Application).setVersion(version.string);
+
+        // Register before creating the player, theme observer or MPRIS owner.
+        // A remote second instance must only forward its command line; it must
+        // not create another libmpv client or temporarily own the MPRIS name.
+        var register_error: ?*glib.Error = null;
+        if (self.gtk_app.as(gio.Application).register(null, &register_error) == 0) {
+            if (register_error) |e| e.free();
+            self.gtk_app.unref();
+            return error.ApplicationRegisterFailed;
+        }
+        if (register_error) |e| e.free();
+        if (self.gtk_app.as(gio.Application).getIsRemote() != 0) {
+            self.remote = true;
+            return;
+        }
+
+        self.style = pearl.Style.init(display);
+        self.overlay_style = overlay_style.OverlayStyle.init(display);
+
+        const paths = preferences.Paths.initDefault(self.allocator) catch |err| {
+            self.overlay_style.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+            return err;
+        };
+        self.preferences_paths = paths;
+        const loaded = preferences.load(self.allocator, paths) catch |err| {
+            var cleanup_paths = paths;
+            cleanup_paths.deinit(self.allocator);
+            self.preferences_paths = null;
+            self.overlay_style.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+            return err;
+        };
+        self.preferences = loaded.preferences;
+        self.preferences_recovered = loaded.source == .last_good;
+        self.preferences_reset = loaded.source == .defaults and loaded.replaced_invalid;
+        self.preferences_unreadable = loaded.read_problem != null;
+
+        var typed_pairs: std.ArrayList(settings_model.MpvOption) = .empty;
+        defer settings_model.deinitMpvOptions(self.allocator, &typed_pairs);
+        self.preferences.playback.appendOptions(self.allocator, &typed_pairs) catch |err| {
+            self.preferences.deinit(self.allocator);
+            var cleanup_paths = paths;
+            cleanup_paths.deinit(self.allocator);
+            self.preferences_paths = null;
+            self.overlay_style.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+            return err;
+        };
+        self.preferences.video.appendOptions(self.allocator, &typed_pairs) catch |err| {
+            self.preferences.deinit(self.allocator);
+            var cleanup_paths = paths;
+            cleanup_paths.deinit(self.allocator);
+            self.preferences_paths = null;
+            self.overlay_style.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+            return err;
+        };
+        self.preferences.audio.appendOptions(self.allocator, &typed_pairs) catch |err| {
+            self.preferences.deinit(self.allocator);
+            var cleanup_paths = paths;
+            cleanup_paths.deinit(self.allocator);
+            self.preferences_paths = null;
+            self.overlay_style.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+            return err;
+        };
+        self.preferences.subtitles.appendOptions(self.allocator, &typed_pairs) catch |err| {
+            self.preferences.deinit(self.allocator);
+            var cleanup_paths = paths;
+            cleanup_paths.deinit(self.allocator);
+            self.preferences_paths = null;
+            self.overlay_style.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+            return err;
+        };
+        self.preferences.interface.appendOptions(self.allocator, &typed_pairs) catch |err| {
+            self.preferences.deinit(self.allocator);
+            var cleanup_paths = paths;
+            cleanup_paths.deinit(self.allocator);
+            self.preferences_paths = null;
+            self.overlay_style.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+            return err;
+        };
+
+        const extra_count = typed_pairs.items.len + self.preferences.mpv_options.items.len;
+        const extra_options = self.allocator.alloc(player.ExtraOption, extra_count) catch |err| {
+            self.preferences.deinit(self.allocator);
+            var cleanup_paths = paths;
+            cleanup_paths.deinit(self.allocator);
+            self.preferences_paths = null;
+            self.overlay_style.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+            return err;
+        };
+        defer self.allocator.free(extra_options);
+        var extra_index: usize = 0;
+        for (typed_pairs.items) |pair| {
+            extra_options[extra_index] = .{ .name = pair.name, .value = pair.value };
+            extra_index += 1;
+        }
+        for (self.preferences.mpv_options.items) |option| {
+            extra_options[extra_index] = .{ .name = option.name, .value = option.value };
+            extra_index += 1;
+        }
+
+        self.player.init(self.allocator, .{ .context = self, .callback = onPlayerEvent }, extra_options, &self.option_issues) catch |err| {
+            self.preferences.deinit(self.allocator);
+            var cleanup_paths = paths;
+            cleanup_paths.deinit(self.allocator);
+            self.preferences_paths = null;
+            self.clearOptionIssues();
             self.overlay_style.deinit();
             self.style.deinit();
             self.gtk_app.unref();
@@ -93,6 +255,11 @@ pub const App = struct {
         };
         errdefer {
             self.cache.deinit(self.allocator);
+            self.theme_observer.deinit();
+            self.clearOptionIssues();
+            self.preferences.deinit(self.allocator);
+            if (self.preferences_paths) |*prefs_paths| prefs_paths.deinit(self.allocator);
+            self.preferences_paths = null;
             self.player.deinit();
             self.overlay_style.deinit();
             self.style.deinit();
@@ -111,19 +278,32 @@ pub const App = struct {
             self,
             .{},
         );
+        self.theme_observer.init(self.allocator, .{ .context = @ptrCast(self), .changed = onThemeChanged });
         self.syncAppearance();
         _ = gio.Application.signals.activate.connect(self.gtk_app.as(gio.Application), *App, onActivate, self, .{});
         _ = gio.Application.signals.command_line.connect(self.gtk_app.as(gio.Application), *App, onCommandLine, self, .{});
         self.signal_source_id = glibunix.signalAdd(@intCast(@backingInt(std.posix.SIG.TERM)), onSigterm, @ptrCast(self));
+        self.mpris.init(self.allocator, &self.cache, self.mprisHandlers());
     }
 
     pub fn run(self: *App, argc: c_int, argv: [*][*:0]u8) c_int {
         return self.gtk_app.as(gio.Application).run(argc, argv);
     }
 
+    fn clearOptionIssues(self: *App) void {
+        for (self.option_issues.items) |*issue| issue.deinit(self.allocator);
+        self.option_issues.deinit(self.allocator);
+        self.option_issues = .empty;
+    }
+
     pub fn deinit(self: *App) void {
+        if (self.remote) {
+            self.gtk_app.unref();
+            return;
+        }
         self.beginTeardown();
 
+        self.mpris.deinit();
         self.player.clearWakeupCallback();
         if (self.ui_initialized) self.surface.clearUpdateCallback();
         self.player.invalidateIdles();
@@ -142,10 +322,16 @@ pub const App = struct {
             self.gtk_settings = null;
         }
         if (self.ui_initialized) self.input.deinit();
+        self.settings_screen.shutdown();
+        self.clearWindowControls();
         if (self.window) |window| window.destroy();
         self.window = null;
         self.cache.deinit(self.allocator);
         self.pending.deinit(self.allocator);
+        self.clearOptionIssues();
+        self.preferences.deinit(self.allocator);
+        if (self.preferences_paths) |*paths| paths.deinit(self.allocator);
+        self.preferences_paths = null;
         self.overlay_style.deinit();
         self.style.deinit();
         self.gtk_app.unref();
@@ -154,6 +340,8 @@ pub const App = struct {
     fn beginTeardown(self: *App) void {
         if (self.shutting_down) return;
         self.shutting_down = true;
+        self.mpris.deinit();
+        self.theme_observer.deinit();
         if (self.seek_tick_source != 0) {
             _ = glib.Source.remove(self.seek_tick_source);
             self.seek_tick_source = 0;
@@ -164,6 +352,8 @@ pub const App = struct {
             self.file_chooser = null;
         }
         if (self.ui_initialized) {
+            self.settings_screen.shutdown();
+            self.top_bar.shutdown();
             self.control_bar.shutdown();
             self.playlist_panel.shutdown();
             self.status_overlay.shutdown();
@@ -180,6 +370,7 @@ pub const App = struct {
     }
 
     fn onActivate(_: *gio.Application, self: *App) callconv(.c) void {
+        if (self.shutting_down) return;
         self.showWindow();
     }
 
@@ -196,25 +387,62 @@ pub const App = struct {
 
     fn syncAppearance(self: *App) void {
         const settings = self.gtk_settings orelse return;
-        const variant = appearance.fromPreferDark(preferDark(settings));
-        if (variant == self.appearance) return;
-        self.applyAppearance(variant);
+        const gtk_variant = appearance.fromPreferDark(preferDark(settings));
+        const observed_variant = self.theme_observer.variant(gtk_variant);
+        const mode = self.preferences.interface.theme;
+        const resolved = appearance.resolveTheme(
+            mode,
+            observed_variant,
+            gtk_variant,
+            self.theme_observer.publishedPalette(),
+            self.theme_observer.reducedMotion(),
+        );
+        if (self.appearance_applied and
+            mode == self.appearance_mode and
+            resolved.variant == self.appearance and
+            resolved.reduced_motion == self.appearance_reduced_motion and
+            resolved.native_gtk == self.appearance_native_gtk and
+            appearance.paletteEql(self.appearance_palette, resolved.palette))
+        {
+            return;
+        }
+        self.applyAppearance(mode, resolved);
     }
 
-    fn applyAppearance(self: *App, variant: appearance.Variant) void {
-        const scope = appearance.scope(variant);
-        const palette: pearl.theme.Palette = switch (variant) {
+    fn applyAppearance(self: *App, mode: appearance.ThemeMode, resolved: appearance.Resolved) void {
+        self.appearance_mode = mode;
+        self.appearance_palette = resolved.palette;
+        self.appearance_native_gtk = resolved.native_gtk;
+        const scope: [:0]const u8 = if (self.appearance_palette != null) "pearl-custom" else appearance.scope(resolved.variant);
+        const pearl_palette: pearl.theme.Palette = if (self.appearance_palette) |*stored|
+            stored.toPearl()
+        else switch (resolved.variant) {
             .dark => pearl.theme.dark,
             .light => pearl.theme.light,
         };
-        self.style.setPalette(scope, palette);
+        self.style.setWidgets(!resolved.native_gtk);
+        self.style.setPalette(scope, pearl_palette);
         if (self.window) |window| {
             const widget = window.as(gtk.Widget);
             widget.removeCssClass("pearl-dark");
             widget.removeCssClass("pearl-light");
+            widget.removeCssClass("pearl-custom");
+            if (resolved.reduced_motion) {
+                widget.addCssClass("pearl-reduced-motion");
+            } else {
+                widget.removeCssClass("pearl-reduced-motion");
+            }
             self.style.apply(widget);
         }
-        self.appearance = variant;
+        self.appearance = resolved.variant;
+        self.appearance_reduced_motion = resolved.reduced_motion;
+        self.appearance_applied = true;
+    }
+
+    fn onThemeChanged(context: *anyopaque) void {
+        const self: *App = @ptrCast(@alignCast(context));
+        if (self.shutting_down) return;
+        self.syncAppearance();
     }
 
     fn onSettingsNotify(_: *gobject.Object, pspec: *gobject.ParamSpec, self: *App) callconv(.c) void {
@@ -225,6 +453,7 @@ pub const App = struct {
     }
 
     fn onCommandLine(_: *gio.Application, command_line: *gio.ApplicationCommandLine, self: *App) callconv(.c) c_int {
+        if (self.shutting_down) return 1;
         var argc: c_int = 0;
         const raw_args = command_line.getArguments(&argc);
         defer glib.strfreev(@ptrCast(raw_args));
@@ -263,6 +492,7 @@ pub const App = struct {
     }
 
     fn showWindow(self: *App) void {
+        if (self.shutting_down) return;
         if (self.window) |window| {
             window.present();
             return;
@@ -272,6 +502,15 @@ pub const App = struct {
         window.setTitle("onda");
         window.setDefaultSize(800, 450);
         self.style.apply(window.as(gtk.Widget));
+        if (self.appearance_reduced_motion) window.as(gtk.Widget).addCssClass("pearl-reduced-motion");
+        self.top_bar.init(self.topBarHandlers());
+        if (self.top_bar.titlebar) |header| {
+            window.setTitlebar(header.as(gtk.Widget));
+            self.attachTopBarHover(header.as(gtk.Widget));
+        }
+        _ = gobject.Object.signals.notify.connect(window.as(gobject.Object), *App, onWindowNotify, self, .{});
+        _ = gtk.Widget.signals.realize.connect(window.as(gtk.Widget), *App, onWindowRealize, self, .{});
+        _ = gtk.Widget.signals.unrealize.connect(window.as(gtk.Widget), *App, onWindowUnrealize, self, .{});
         _ = gtk.Widget.signals.destroy.connect(window.as(gtk.Widget), *App, onWindowDestroy, self, .{});
         _ = gtk.Window.signals.close_request.connect(window, *App, onCloseRequest, self, .{});
 
@@ -282,6 +521,13 @@ pub const App = struct {
         self.input.setActivityHandler(.{ .context = @ptrCast(self), .callback = onInputActivity });
         self.input.setPointerActivityHandler(.{ .context = @ptrCast(self), .callback = onInputPointerActivity });
         self.input.setReservedHandler(.{ .context = @ptrCast(self), .callback = onReservedAction });
+        // Settings consumes Escape through its own focus subtree; the window
+        // controller keeps Escape working when focus moves to the video or the
+        // fullscreen top bar.
+        const settings_escape = gtk.EventControllerKey.new();
+        settings_escape.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.EventControllerKey.signals.key_pressed.connect(settings_escape, *App, onWindowKeyPressed, self, .{});
+        window.as(gtk.Widget).addController(settings_escape.as(gtk.EventController));
         overlay.setChild(area.as(gtk.Widget));
         const bar_widget = self.control_bar.init(self.allocator, self.controlBarHandlers());
         const bar_motion = gtk.EventControllerMotion.new();
@@ -291,7 +537,7 @@ pub const App = struct {
         _ = gtk.EventControllerMotion.signals.leave.connect(bar_motion, *App, onControlsLeave, self, .{});
         bar_widget.addController(bar_motion.as(gtk.EventController));
         overlay.addOverlay(bar_widget);
-        const panel_widget = self.playlist_panel.init(self.playlistPanelHandlers());
+        const panel_widget = self.playlist_panel.init(self.allocator, self.playlistPanelHandlers());
         const panel_motion = gtk.EventControllerMotion.new();
         panel_motion.as(gtk.EventController).setPropagationPhase(.capture);
         _ = gtk.EventControllerMotion.signals.enter.connect(panel_motion, *App, onPanelEnter, self, .{});
@@ -300,6 +546,27 @@ pub const App = struct {
         panel_widget.addController(panel_motion.as(gtk.EventController));
         overlay.addOverlay(panel_widget);
         overlay.setMeasureOverlay(panel_widget, 0);
+        var initial_effective = settings_model.loadEffective(self.allocator, &self.player, .{
+            .start_paused = self.preferences.playback.start_paused,
+            .start_fullscreen = self.preferences.interface.start_fullscreen,
+        });
+        defer initial_effective.deinit(self.allocator);
+        self.settings_screen.init(
+            self.allocator,
+            self.settingsScreenHandlers(),
+            &self.preferences,
+            &initial_effective,
+        );
+        if (self.settings_screen.root) |settings_widget| {
+            overlay.addOverlay(settings_widget);
+            overlay.setMeasureOverlay(settings_widget, 0);
+        }
+        if (self.top_bar.overlay) |topbar_overlay| {
+            const topbar_widget = topbar_overlay.as(gtk.Widget);
+            self.attachTopBarHover(topbar_widget);
+            overlay.addOverlay(topbar_widget);
+            overlay.setMeasureOverlay(topbar_widget, 0);
+        }
         self.status_overlay.init(overlay);
         self.toast.init(overlay);
         const pointer_motion = gtk.EventControllerMotion.new();
@@ -327,12 +594,14 @@ pub const App = struct {
             cursor_autohide.parsePolicy(self.cache.cursor_autohide),
             self.cache.cursor_autohide_fs_only,
         );
+        self.syncFullscreenChrome();
         self.applyControlsVisibility();
         self.ui_initialized = true;
         self.playlist_panel.setCount(self.cache.playlist.count);
         self.playlist_panel.setEntries(&self.cache.playlist);
         self.playlist_panel.setVisible(self.playlist_visible);
-        self.control_bar.setPlaylistOpen(self.playlist_visible);
+        self.top_bar.setPlaylistOpen(self.playlist_visible);
+        self.top_bar.setPreferencesOpen(self.settings_visible);
         self.control_bar.updateTracks(&self.cache.tracks);
         self.feedback.resetBaseline(self.feedbackSnapshot());
         self.seek_tick_source = glib.timeoutAdd(@intCast(seekbar.tick_poll_ms), onSeekTick, @ptrCast(self));
@@ -346,6 +615,56 @@ pub const App = struct {
         if (self.cache.fullscreen) window.fullscreen();
         if (self.cache.window_maximized) window.maximize();
         if (self.cache.window_minimized) window.minimize();
+        self.reportPreferencesNotices();
+    }
+
+    fn reportPreferencesNotices(self: *App) void {
+        if (!self.ui_initialized) return;
+        const reset = self.preferences_reset;
+        const recovered = self.preferences_recovered;
+        const unreadable = self.preferences_unreadable;
+        self.preferences_reset = false;
+        self.preferences_recovered = false;
+        self.preferences_unreadable = false;
+        if (self.option_issues.items.len > 0 and !self.option_issues_reported) {
+            self.option_issues_reported = true;
+            const issue = self.option_issues.items[0];
+            var buffer: [768]u8 = undefined;
+            const template: [:0]const u8 = if (unreadable)
+                "Preferences could not be read; option '{option}' rejected: {error}"
+            else if (reset)
+                "Preferences reset; option '{option}' rejected: {error}"
+            else if (recovered)
+                "Preferences recovered; option '{option}' rejected: {error}"
+            else
+                "Option '{option}' rejected: {error}";
+            const text = i18n.format(
+                &buffer,
+                template,
+                &.{ .{ .name = "option", .value = issue.name }, .{ .name = "error", .value = issue.detail } },
+            ) catch i18n.tr("An option was rejected.");
+            self.toast.show(text, monotonicMs());
+            return;
+        }
+        if (reset) {
+            self.toast.show(
+                if (unreadable)
+                    i18n.tr("Preferences could not be read; using defaults")
+                else
+                    i18n.tr("Preferences reset to defaults due to invalid configuration"),
+                monotonicMs(),
+            );
+            return;
+        }
+        if (recovered) {
+            self.toast.show(
+                if (unreadable)
+                    i18n.tr("Preferences could not be read; using the last saved copy")
+                else
+                    i18n.tr("Preferences recovered from last saved copy"),
+                monotonicMs(),
+            );
+        }
     }
 
     fn monotonicMs() i64 {
@@ -395,6 +714,7 @@ pub const App = struct {
     fn setPointerSuppressed(self: *App, suppressed: bool) void {
         self.control_bar.setPointerSuppressed(suppressed);
         self.playlist_panel.setPointerSuppressed(suppressed);
+        self.top_bar.setPointerSuppressed(suppressed);
     }
 
     fn onOverlayPointerPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *App) callconv(.c) void {
@@ -432,6 +752,32 @@ pub const App = struct {
         self.setPanelHovered(false);
     }
 
+    fn attachTopBarHover(self: *App, widget: *gtk.Widget) void {
+        const motion = gtk.EventControllerMotion.new();
+        motion.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.EventControllerMotion.signals.enter.connect(motion, *App, onTopBarEnter, self, .{});
+        _ = gtk.EventControllerMotion.signals.motion.connect(motion, *App, onTopBarMotion, self, .{});
+        _ = gtk.EventControllerMotion.signals.leave.connect(motion, *App, onTopBarLeave, self, .{});
+        widget.addController(motion.as(gtk.EventController));
+    }
+
+    fn onTopBarEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
+        self.setTopBarHovered(true);
+    }
+
+    fn onTopBarMotion(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *App) callconv(.c) void {
+        self.setTopBarHovered(true);
+    }
+
+    fn onTopBarLeave(_: *gtk.EventControllerMotion, self: *App) callconv(.c) void {
+        self.setTopBarHovered(false);
+    }
+
+    fn setTopBarHovered(self: *App, over: bool) void {
+        self.top_bar_hovered = over;
+        self.refreshPointerOverControls();
+    }
+
     fn setControlsHovered(self: *App, over: bool) void {
         self.controls_hovered = over;
         self.refreshPointerOverControls();
@@ -446,7 +792,7 @@ pub const App = struct {
         if (self.shutting_down) return;
         const now_ms = monotonicMs();
         self.cursor.pointerActivity(now_ms);
-        const over = self.controls_hovered or self.panel_hovered;
+        const over = self.controls_hovered or self.panel_hovered or self.top_bar_hovered;
         if (self.visibility.setPointerOverControls(over, now_ms)) self.applyControlsVisibility();
         self.syncCursor(now_ms);
     }
@@ -467,7 +813,7 @@ pub const App = struct {
         if (self.shutting_down or self.window == null or !self.ui_initialized) return;
         const context: cursor_autohide.Context = .{
             .fullscreen = self.cache.fullscreen,
-            .hold_visible = self.visibility.pointer_over_controls or self.seekbar.dragging or self.control_bar.menuOpen(),
+            .hold_visible = self.visibility.pointer_over_controls or self.seekbar.dragging or self.control_bar.menuOpen() or self.settings_visible,
         };
         if (self.cursor.sync(now_ms, context)) self.applyCursorVisibility();
     }
@@ -484,7 +830,14 @@ pub const App = struct {
 
     fn applyControlsVisibility(self: *App) void {
         const root = self.control_bar.root orelse return;
-        const visible = self.visibility.visible;
+        const fullscreen = if (self.window) |window| window.isFullscreen() != 0 else self.cache.fullscreen;
+        const allow_hide = switch (self.preferences.interface.controls_hide) {
+            .always => true,
+            .fullscreen_only => fullscreen,
+            .never => false,
+        };
+        const visible = !self.settings_visible and (!allow_hide or self.visibility.visible);
+        self.top_bar.setControlsVisible(visible);
         if (visible) {
             root.removeCssClass("onda-controls-hidden");
             root.setCanTarget(1);
@@ -494,8 +847,10 @@ pub const App = struct {
             root.addCssClass("onda-controls-hidden");
             root.setCanTarget(0);
             root.setCanFocus(0);
-            const area = self.surface.area.as(gtk.Widget);
-            if (area.hasFocus() == 0) _ = area.grabFocus();
+            if (!self.settings_visible) {
+                const area = self.surface.area.as(gtk.Widget);
+                if (area.hasFocus() == 0) _ = area.grabFocus();
+            }
         }
     }
 
@@ -520,13 +875,12 @@ pub const App = struct {
             .stop = onStopAction,
             .mute = onMuteAction,
             .fullscreen = onFullscreenAction,
-            .playlist_toggle = onPlaylistToggleAction,
-            .open_file = onOpenFileAction,
             .track_selected = onTrackSelectedAction,
             .volume_changed = onVolumeChangedAction,
             .seek_pressed = onSeekPressedAction,
             .seek_dragged = onSeekDraggedAction,
             .seek_released = onSeekReleasedAction,
+            .seek_cancelled = onSeekCancelledAction,
         };
     }
 
@@ -553,7 +907,27 @@ pub const App = struct {
 
     fn onStopAction(context: *anyopaque) void {
         const self = actionApp(context) orelse return;
-        self.runCommand(&.{"stop"});
+        self.stopPlayback();
+    }
+
+    fn stopPlayback(self: *App) void {
+        self.rememberStopResume();
+        self.runCommand(&.{ "stop", "keep-playlist" });
+    }
+
+    fn rememberStopResume(self: *App) void {
+        const index = self.cache.playlist.activeIndex() orelse return;
+        const entry = &self.cache.playlist.entries.items[index];
+        self.stop_resume_id = entry.id;
+        self.stop_resume_index = index;
+    }
+
+    fn stopResumeIndex(self: *App) ?usize {
+        const entries = self.cache.playlist.entries.items;
+        if (self.stop_resume_id) |id| return playlist.Mirror.indexOfId(entries, id);
+        const index = self.stop_resume_index orelse return null;
+        if (index < entries.len) return index;
+        return null;
     }
 
     fn onMuteAction(context: *anyopaque) void {
@@ -571,24 +945,529 @@ pub const App = struct {
         if (self.shutting_down) return;
         switch (action) {
             .quit => self.runCommand(&.{"quit"}),
-            .open => self.openFileChooser(),
-            .preferences => {},
+            .open => self.openFileChooser(.open),
+            .preferences => self.setSettingsVisible(!self.settings_visible),
         }
+    }
+
+    fn mprisHandlers(self: *App) mpris.Handlers {
+        return .{
+            .context = @ptrCast(self),
+            .action = onMprisAction,
+        };
+    }
+
+    fn onMprisAction(context: ?*anyopaque, action: mpris.Action) void {
+        const raw = context orelse return;
+        const self = actionApp(raw) orelse return;
+        switch (action) {
+            .next => self.runCommand(&.{"playlist-next"}),
+            .previous => self.runCommand(&.{"playlist-prev"}),
+            .pause => {
+                self.clearSettingsResumeIntent();
+                self.runCommand(&.{ "set", "pause", "yes" });
+            },
+            .play_pause => {
+                self.clearSettingsResumeIntent();
+                self.runCommand(&.{ "cycle", "pause" });
+            },
+            .stop => {
+                self.clearSettingsResumeIntent();
+                self.stopPlayback();
+            },
+            .play => {
+                self.clearSettingsResumeIntent();
+                if (self.cache.idle_active) {
+                    const entries = self.cache.playlist.entries.items;
+                    if (entries.len > 0) {
+                        const index = self.stopResumeIndex() orelse 0;
+                        var index_buffer: [24]u8 = undefined;
+                        const text = formatZ(&index_buffer, "{d}", .{index}) orelse return;
+                        self.runCommand(&.{ "playlist-play-index", text });
+                        self.stop_resume_id = null;
+                        self.stop_resume_index = null;
+                    }
+                } else if (self.cache.pause) {
+                    self.runCommand(&.{ "set", "pause", "no" });
+                }
+            },
+            .seek_relative => |offset_us| {
+                if (offset_us == 0) return;
+                const seconds = @as(f64, @floatFromInt(offset_us)) / 1_000_000.0;
+                var buffer: [64]u8 = undefined;
+                const text = formatZ(&buffer, "{d:.6}", .{seconds}) orelse return;
+                self.runCommand(&.{ "seek", text, "relative" });
+            },
+            .set_position => |request| {
+                if (request.position_us < 0) return;
+                var track_buffer: [96]u8 = undefined;
+                const current_track = mpris.currentTrackId(&track_buffer, &self.cache) orelse return;
+                if (!std.mem.eql(u8, request.track_id, current_track)) return;
+                const seconds = @as(f64, @floatFromInt(request.position_us)) / 1_000_000.0;
+                var buffer: [64]u8 = undefined;
+                const text = formatZ(&buffer, "{d:.6}", .{seconds}) orelse return;
+                self.runCommand(&.{ "seek", text, "absolute" });
+            },
+            .open_uri => |uri| {
+                if (uri.len == 0) return;
+                const file = self.allocator.dupeSentinel(u8, uri, 0) catch return;
+                defer self.allocator.free(file);
+                var files = [_][:0]const u8{file};
+                self.pending.accept(self.allocator, &files, self.pendingLoader()) catch |err| {
+                    std.log.err("failed to queue MPRIS URI: {s}", .{@errorName(err)});
+                    self.showToastFormatted("Open failed: {error}", @errorName(err));
+                };
+            },
+            .set_volume => |volume| {
+                if (!std.math.isFinite(volume)) return;
+                const percent = @max(0, volume * 100.0);
+                var buffer: [64]u8 = undefined;
+                const text = formatZ(&buffer, "{d:.2}", .{percent}) orelse return;
+                if (self.cache.mute and percent > 0) {
+                    self.runCommand(&.{ "set", "mute", "no" });
+                }
+                self.runCommand(&.{ "set", "volume", text });
+            },
+            .set_rate => |rate| {
+                if (!std.math.isFinite(rate) or rate <= 0) return;
+                var buffer: [64]u8 = undefined;
+                const text = formatZ(&buffer, "{d:.6}", .{rate}) orelse return;
+                self.runCommand(&.{ "set", "speed", text });
+            },
+            .set_loop_status => |loop_status| switch (loop_status) {
+                .none => {
+                    self.runCommand(&.{ "set", "loop-file", "no" });
+                    self.runCommand(&.{ "set", "loop-playlist", "no" });
+                },
+                .track => {
+                    self.runCommand(&.{ "set", "loop-file", "inf" });
+                    self.runCommand(&.{ "set", "loop-playlist", "no" });
+                },
+                .playlist => {
+                    self.runCommand(&.{ "set", "loop-playlist", "inf" });
+                    self.runCommand(&.{ "set", "loop-file", "no" });
+                },
+            },
+            .set_shuffle => |shuffle| {
+                if (self.cache.shuffle == shuffle) return;
+                if (shuffle) {
+                    self.runCommand(&.{ "set", "shuffle", "yes" });
+                    self.runCommand(&.{"playlist-shuffle"});
+                } else {
+                    self.runCommand(&.{ "set", "shuffle", "no" });
+                }
+            },
+            .set_fullscreen => |fullscreen| {
+                self.runCommand(&.{ "set", "fullscreen", if (fullscreen) "yes" else "no" });
+            },
+            .raise => self.showWindow(),
+            .quit => self.gtk_app.as(gio.Application).quit(),
+        }
+    }
+
+    fn topBarHandlers(self: *App) top_bar.Handlers {
+        return .{
+            .context = @ptrCast(self),
+            .open_file = onOpenFileAction,
+            .playlist_toggle = onPlaylistToggleAction,
+            .preferences_toggle = onSettingsToggle,
+        };
+    }
+
+    fn settingsScreenHandlers(self: *App) settings_screen.Handlers {
+        return .{
+            .context = @ptrCast(self),
+            .close = onSettingsClose,
+            .save = onSettingsSave,
+        };
+    }
+
+    fn onSettingsToggle(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.setSettingsVisible(!self.settings_visible);
+    }
+
+    fn onSettingsClose(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.setSettingsVisible(false);
+    }
+
+    fn clearSettingsResumeIntent(self: *App) void {
+        if (self.settings_visible) self.settings_resume_playback = false;
+    }
+
+    fn setSettingsVisible(self: *App, visible: bool) void {
+        if (self.shutting_down or !self.ui_initialized) return;
+        if (self.settings_visible == visible) return;
+        self.settings_visible = visible;
+        self.settings_screen.setVisible(visible);
+        self.input.setKeyForwardingEnabled(!visible);
+        self.top_bar.setPreferencesOpen(visible);
+        self.top_bar.setPlaylistOpen(self.playlist_visible and !visible);
+        self.top_bar.setPinnedVisible(visible);
+        if (visible) {
+            self.reloadSettingsScreen();
+            self.controls_hovered = false;
+            self.panel_hovered = false;
+            self.suppress_pause_feedback_events = 0;
+            self.settings_resume_playback = !self.cache.pause and !self.cache.idle_active;
+            if (self.settings_resume_playback) {
+                self.suppress_pause_feedback_events +|= 1;
+                self.runCommand(&.{ "set", "pause", "yes" });
+            }
+            self.playlist_panel.setVisible(false);
+            self.control_bar.closeMenus();
+            self.applyControlsVisibility();
+            self.settings_screen.focusInitial();
+            self.syncCursor(monotonicMs());
+        } else {
+            if (self.settings_resume_playback) {
+                self.settings_resume_playback = false;
+                if (self.cache.pause) self.suppress_pause_feedback_events +|= 1;
+                self.runCommand(&.{ "set", "pause", "no" });
+            }
+            self.playlist_panel.setVisible(self.playlist_visible);
+            self.showControlsActivity();
+            self.applyControlsVisibility();
+            self.refreshPointerOverControls();
+            const area = self.surface.area.as(gtk.Widget);
+            _ = area.grabFocus();
+        }
+    }
+
+    fn reloadSettingsScreen(self: *App) void {
+        if (!self.ui_initialized) return;
+        var effective = settings_model.loadEffective(self.allocator, &self.player, .{
+            .start_paused = self.preferences.playback.start_paused,
+            .start_fullscreen = self.preferences.interface.start_fullscreen,
+        });
+        defer effective.deinit(self.allocator);
+        self.settings_screen.reload(&self.preferences, &effective);
+    }
+
+    fn showOptionError(
+        screen: *settings_screen.SettingsScreen,
+        template: [:0]const u8,
+        name: []const u8,
+    ) void {
+        var buffer: [512]u8 = undefined;
+        const text = i18n.format(
+            &buffer,
+            template,
+            &.{.{ .name = "option", .value = name }},
+        ) catch i18n.tr("The operation failed.");
+        screen.showError(text);
+    }
+
+    fn showReservedOptionError(screen: *settings_screen.SettingsScreen, name: []const u8) void {
+        showOptionError(screen, "Option '{option}' is reserved and cannot be overridden.", name);
+    }
+
+    fn showConflictingOptionError(screen: *settings_screen.SettingsScreen, name: []const u8) void {
+        showOptionError(
+            screen,
+            "Option '{option}' is managed by Settings and cannot also appear in custom options.",
+            name,
+        );
+    }
+
+    fn showDuplicateOptionError(screen: *settings_screen.SettingsScreen, name: []const u8) void {
+        showOptionError(screen, "Option '{option}' is listed more than once.", name);
+    }
+
+    fn rollbackAppliedOptions(self: *App, applied: *std.ArrayList(AppliedOption)) void {
+        var index = applied.items.len;
+        while (index > 0) {
+            index -= 1;
+            const entry = applied.items[index];
+            if (entry.previous) |previous| {
+                switch (self.player.applyRuntimeOption(entry.name, previous)) {
+                    .applied, .requires_restart => {},
+                    .rejected => |err| std.log.warn(
+                        "failed to roll back option '{s}': {s}",
+                        .{ entry.name, @errorName(err) },
+                    ),
+                }
+            }
+        }
+    }
+
+    fn freeAppliedOptions(self: *App, applied: *std.ArrayList(AppliedOption)) void {
+        for (applied.items) |entry| {
+            if (entry.previous) |previous| self.allocator.free(previous);
+        }
+        applied.deinit(self.allocator);
+        applied.* = .empty;
+    }
+
+    fn applySettingsOption(
+        self: *App,
+        screen: *settings_screen.SettingsScreen,
+        name: [:0]const u8,
+        value: [:0]const u8,
+        restart_needed: *bool,
+        applied: *std.ArrayList(AppliedOption),
+    ) bool {
+        // "Start paused" is a next-start preference. Its mpv property mirrors
+        // the current playback state, so applying it here would pause or
+        // unpause the video that was playing when settings opened.
+        if (settings_model.isStartupOnlyOption(name)) {
+            restart_needed.* = true;
+            return true;
+        }
+        const previous = self.player.getPropertyString(name) catch null;
+        switch (self.player.applyRuntimeOption(name, value)) {
+            .applied => {
+                applied.append(self.allocator, .{ .name = name, .previous = previous }) catch {
+                    if (previous) |old| {
+                        _ = self.player.applyRuntimeOption(name, old);
+                        self.allocator.free(old);
+                    }
+                    screen.showError(i18n.tr("Out of memory."));
+                    return false;
+                };
+                return true;
+            },
+            .requires_restart => {
+                if (previous) |old| self.allocator.free(old);
+                restart_needed.* = true;
+                return true;
+            },
+            .rejected => |err| {
+                if (previous) |old| self.allocator.free(old);
+                var buffer: [512]u8 = undefined;
+                const text = i18n.format(
+                    &buffer,
+                    "Option '{option}' was rejected: {error}",
+                    &.{ .{ .name = "option", .value = name }, .{ .name = "error", .value = @errorName(err) } },
+                ) catch i18n.tr("The operation failed.");
+                screen.showError(text);
+                return false;
+            },
+        }
+    }
+
+    fn collectSettingsError(err: settings_model.SetError, invalid_message: [:0]const u8) [:0]const u8 {
+        return switch (err) {
+            error.OutOfMemory => i18n.tr("Out of memory."),
+            error.InvalidValue => invalid_message,
+        };
+    }
+
+    fn onSettingsSave(context: *anyopaque, screen: *settings_screen.SettingsScreen) void {
+        const self = actionApp(context) orelse return;
+        if (self.shutting_down) return;
+        var next: preferences.Preferences = .{};
+        defer next.deinit(self.allocator);
+        screen.collectPlayback(&next.playback) catch |err| {
+            screen.showError(collectSettingsError(err, i18n.tr("Playback settings contain an invalid value.")));
+            return;
+        };
+        screen.collectVideo(&next.video) catch |err| {
+            screen.showError(collectSettingsError(err, i18n.tr("Video settings contain an invalid value.")));
+            return;
+        };
+        screen.collectAudio(&next.audio) catch |err| {
+            screen.showError(collectSettingsError(err, i18n.tr("Audio settings contain an invalid value; language lists are limited to 256 bytes.")));
+            return;
+        };
+        screen.collectSubtitles(&next.subtitles) catch |err| {
+            screen.showError(collectSettingsError(err, i18n.tr("Subtitle settings contain an invalid value; language lists are limited to 256 bytes.")));
+            return;
+        };
+        screen.collectInterface(&next.interface) catch |err| {
+            screen.showError(collectSettingsError(err, i18n.tr("Interface settings contain an invalid value.")));
+            return;
+        };
+        screen.collectOptions(self.allocator, &next.mpv_options) catch |err| {
+            screen.showError(collectSettingsError(err, i18n.tr("Unable to read custom options.")));
+            return;
+        };
+        preferences.validatePreferences(&next) catch |err| {
+            switch (err) {
+                error.ConflictingOption => {
+                    if (preferences.conflictingOptionName(&next)) |name| {
+                        showConflictingOptionError(screen, name);
+                    } else {
+                        screen.showError(preferencesErrorText(err));
+                    }
+                },
+                error.DuplicateOption => {
+                    if (preferences.duplicateOptionName(next.mpv_options.items)) |name| {
+                        showDuplicateOptionError(screen, name);
+                    } else {
+                        screen.showError(preferencesErrorText(err));
+                    }
+                },
+                error.ReservedOption => {
+                    if (preferences.reservedOptionName(next.mpv_options.items)) |name| {
+                        showReservedOptionError(screen, name);
+                    } else {
+                        screen.showError(preferencesErrorText(err));
+                    }
+                },
+                else => screen.showError(preferencesErrorText(err)),
+            }
+            return;
+        };
+        for (next.mpv_options.items) |option| {
+            if (player.isReservedOption(option.name)) {
+                showReservedOptionError(screen, option.name);
+                return;
+            }
+        }
+
+        var old_typed_options: std.ArrayList(settings_model.MpvOption) = .empty;
+        defer settings_model.deinitMpvOptions(self.allocator, &old_typed_options);
+        self.preferences.playback.appendOptions(self.allocator, &old_typed_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
+        self.preferences.video.appendOptions(self.allocator, &old_typed_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
+        self.preferences.audio.appendOptions(self.allocator, &old_typed_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
+        self.preferences.subtitles.appendOptions(self.allocator, &old_typed_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
+        self.preferences.interface.appendOptions(self.allocator, &old_typed_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
+        var new_typed_options: std.ArrayList(settings_model.MpvOption) = .empty;
+        defer settings_model.deinitMpvOptions(self.allocator, &new_typed_options);
+        next.playback.appendOptions(self.allocator, &new_typed_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
+        next.video.appendOptions(self.allocator, &new_typed_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
+        next.audio.appendOptions(self.allocator, &new_typed_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
+        next.subtitles.appendOptions(self.allocator, &new_typed_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
+        next.interface.appendOptions(self.allocator, &new_typed_options) catch {
+            screen.showError(i18n.tr("Out of memory."));
+            return;
+        };
+
+        var applied_options: std.ArrayList(AppliedOption) = .empty;
+        defer self.freeAppliedOptions(&applied_options);
+        var restart_needed = false;
+        for (new_typed_options.items) |option| {
+            if (typedOptionUnchanged(old_typed_options.items, option)) continue;
+            if (!self.applySettingsOption(screen, option.name, option.value, &restart_needed, &applied_options)) {
+                self.rollbackAppliedOptions(&applied_options);
+                return;
+            }
+        }
+        for (old_typed_options.items) |option| {
+            if (typedOptionPresent(new_typed_options.items, option.name)) continue;
+            const default_value = settings_model.defaultValueForOption(option.name) orelse continue;
+            const formatted = settings_model.formatValue(self.allocator, default_value) catch {
+                screen.showError(i18n.tr("Out of memory."));
+                self.rollbackAppliedOptions(&applied_options);
+                return;
+            };
+            const applied = self.applySettingsOption(screen, option.name, formatted, &restart_needed, &applied_options);
+            self.allocator.free(formatted);
+            if (!applied) {
+                self.rollbackAppliedOptions(&applied_options);
+                return;
+            }
+        }
+        for (self.preferences.mpv_options.items) |option| {
+            if (optionPresent(next.mpv_options.items, option.name)) continue;
+            restart_needed = true;
+        }
+        for (next.mpv_options.items) |option| {
+            if (preferencesOptionUnchanged(self.preferences.mpv_options.items, option)) continue;
+            if (!self.applySettingsOption(screen, option.name, option.value, &restart_needed, &applied_options)) {
+                self.rollbackAppliedOptions(&applied_options);
+                return;
+            }
+        }
+
+        const paths = self.preferences_paths orelse {
+            screen.showError(i18n.tr("Preferences storage is unavailable."));
+            self.rollbackAppliedOptions(&applied_options);
+            return;
+        };
+        preferences.save(self.allocator, paths, &next) catch |err| {
+            std.log.err("failed to save preferences: {s}", .{@errorName(err)});
+            var buffer: [256]u8 = undefined;
+            const text = i18n.format(
+                &buffer,
+                "Unable to save preferences: {error}",
+                &.{.{ .name = "error", .value = @errorName(err) }},
+            ) catch i18n.tr("The operation failed.");
+            screen.showError(text);
+            self.rollbackAppliedOptions(&applied_options);
+            return;
+        };
+        self.preferences.deinit(self.allocator);
+        self.preferences = next;
+        next = .{};
+        self.syncAppearance();
+        self.setSettingsVisible(false);
+        self.toast.show(
+            if (restart_needed)
+                i18n.tr("Preferences saved; some options apply after restart")
+            else
+                i18n.tr("Preferences saved"),
+            monotonicMs(),
+        );
+    }
+
+    fn preferencesErrorText(err: preferences.ParseError) [:0]const u8 {
+        return switch (err) {
+            error.OutOfMemory => i18n.tr("Out of memory."),
+            error.FileTooLarge => i18n.tr("Preferences are too large."),
+            error.InvalidJson => i18n.tr("Invalid preferences file."),
+            error.UnsupportedVersion => i18n.tr("Unsupported preferences version."),
+            error.TooManyOptions => i18n.tr("Too many custom options."),
+            error.InvalidOptionName => i18n.tr("Option names must be 1 to 64 bytes using only letters, digits, '.', '_' or '-'."),
+            error.InvalidOptionValue => i18n.tr("Option values must be non-empty single-line text up to 512 bytes."),
+            error.DuplicateOption => i18n.tr("Each option may only be listed once."),
+            error.ReservedOption => i18n.tr("Reserved options cannot be overridden."),
+            error.InvalidSettingValue => i18n.tr("A setting value is invalid."),
+            error.ConflictingOption => i18n.tr("An option managed by Settings cannot also appear in custom options."),
+        };
     }
 
     fn onOpenFileAction(context: *anyopaque) void {
         const self = actionApp(context) orelse return;
-        self.openFileChooser();
+        self.openFileChooser(.open);
     }
 
-    fn openFileChooser(self: *App) void {
-        if (self.shutting_down or !self.ui_initialized or self.file_chooser != null) return;
+    fn onPlaylistAddFiles(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.openFileChooser(.append);
+    }
+
+    fn openFileChooser(self: *App, mode: FileChooserMode) void {
+        if (self.shutting_down or !self.ui_initialized) return;
+        if (self.settings_visible) self.setSettingsVisible(false);
+        if (self.file_chooser != null) return;
         const window = self.window orelse return;
+        const title = if (mode == .append) i18n.tr("Add to Playlist") else i18n.tr("Open File");
+        const accept = if (mode == .append) i18n.tr("Add") else i18n.tr("Open");
         const dialog = gtk.FileChooserNative.new(
-            i18n.tr("Open File").ptr,
+            title.ptr,
             window,
             .open,
-            i18n.tr("Open").ptr,
+            accept.ptr,
             i18n.tr("Cancel").ptr,
         );
         const chooser: *gtk.FileChooser = dialog.as(gtk.FileChooser);
@@ -598,22 +1477,24 @@ pub const App = struct {
         native.setTransientFor(window);
         _ = gtk.NativeDialog.signals.response.connect(native, *App, onFileChooserResponse, self, .{});
         self.file_chooser = dialog;
+        self.file_chooser_mode = mode;
         native.show();
     }
 
     fn onFileChooserResponse(_: *gtk.NativeDialog, response_id: c_int, self: *App) callconv(.c) void {
         const dialog = self.file_chooser orelse return;
+        const mode = self.file_chooser_mode;
         self.file_chooser = null;
         if (!self.shutting_down and response_id == @backingInt(gtk.ResponseType.accept)) {
             const chooser: *gtk.FileChooser = dialog.as(gtk.FileChooser);
             const model = chooser.getFiles();
-            self.acceptChooserFiles(model);
+            self.acceptChooserFiles(model, mode);
             model.unref();
         }
         dialog.unref();
     }
 
-    fn acceptChooserFiles(self: *App, model: *gio.ListModel) void {
+    fn acceptChooserFiles(self: *App, model: *gio.ListModel, mode: FileChooserMode) void {
         const count = model.getNItems();
         if (count == 0) return;
         var files: std.ArrayList([:0]u8) = .empty;
@@ -634,10 +1515,17 @@ pub const App = struct {
             };
         }
         if (files.items.len == 0) return;
-        self.acceptFiles(files.items) catch |err| {
-            std.log.err("failed to queue chooser files: {s}", .{@errorName(err)});
-            self.showToastFormatted("Open failed: {error}", @errorName(err));
-        };
+        if (mode == .append) {
+            self.acceptAppendFiles(files.items) catch |err| {
+                std.log.err("failed to queue playlist files: {s}", .{@errorName(err)});
+                self.showToastFormatted("Add failed: {error}", @errorName(err));
+            };
+        } else {
+            self.acceptFiles(files.items) catch |err| {
+                std.log.err("failed to queue chooser files: {s}", .{@errorName(err)});
+                self.showToastFormatted("Open failed: {error}", @errorName(err));
+            };
+        }
     }
 
     fn fileIdentifier(self: *App, file: *gio.File) !?[:0]u8 {
@@ -723,12 +1611,20 @@ pub const App = struct {
         return .{
             .context = @ptrCast(self),
             .play_index = onPlaylistPlayIndex,
+            .move = onPlaylistMove,
+            .remove = onPlaylistRemove,
+            .add_files = onPlaylistAddFiles,
             .close = onPlaylistClose,
         };
     }
 
     fn onPlaylistToggleAction(context: *anyopaque) void {
         const self = actionApp(context) orelse return;
+        if (self.settings_visible) {
+            self.setSettingsVisible(false);
+            self.setPlaylistVisible(true);
+            return;
+        }
         self.setPlaylistVisible(!self.playlist_visible);
     }
 
@@ -745,18 +1641,43 @@ pub const App = struct {
         self.showControlsActivity();
     }
 
+    fn onPlaylistMove(context: *anyopaque, from: u32, to: u32) bool {
+        const self = actionApp(context) orelse return false;
+        const count = self.cache.playlist.entries.items.len;
+        const target = playlist.moveTarget(from, to, count) orelse return false;
+        var from_buffer: [24]u8 = undefined;
+        var target_buffer: [24]u8 = undefined;
+        const from_text = formatZ(&from_buffer, "{d}", .{from}) orelse return false;
+        const target_text = formatZ(&target_buffer, "{d}", .{target}) orelse return false;
+        self.player.command(&.{ "playlist-move", from_text, target_text }) catch |err| {
+            self.reportCommandFailure(err);
+            return false;
+        };
+        self.showControlsActivity();
+        return true;
+    }
+
+    fn onPlaylistRemove(context: *anyopaque, index: u32) void {
+        const self = actionApp(context) orelse return;
+        if (index >= self.cache.playlist.entries.items.len) return;
+        var buffer: [24]u8 = undefined;
+        const text = formatZ(&buffer, "{d}", .{index}) orelse return;
+        self.runCommand(&.{ "playlist-remove", text });
+        self.showControlsActivity();
+    }
+
     fn setPlaylistVisible(self: *App, visible: bool) void {
         if (self.shutting_down or !self.ui_initialized) return;
         if (self.playlist_visible != visible) {
             self.playlist_visible = visible;
-            self.playlist_panel.setVisible(visible);
+            self.playlist_panel.setVisible(visible and !self.settings_visible);
             if (!visible) {
                 self.panel_hovered = false;
                 self.refreshPointerOverControls();
             }
         }
-        self.control_bar.setPlaylistOpen(visible);
-        if (visible) {
+        self.top_bar.setPlaylistOpen(visible and !self.settings_visible);
+        if (visible and !self.settings_visible) {
             self.showControlsActivity();
             self.syncCursor(monotonicMs());
         }
@@ -844,6 +1765,16 @@ pub const App = struct {
         }
     }
 
+    fn onSeekCancelledAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        if (!self.seekbar.dragging) return;
+        self.seekbar.cancelDrag();
+        self.seek_latched = false;
+        self.seek_restarted = false;
+        self.control_bar.updateSeekView(self.seekbar.view());
+        self.showControlsActivity();
+    }
+
     fn formatZ(buffer: []u8, comptime fmt: []const u8, args: anytype) ?[:0]const u8 {
         if (buffer.len == 0) return null;
         const writable = buffer[0 .. buffer.len - 1];
@@ -856,17 +1787,25 @@ pub const App = struct {
         try self.pending.accept(self.allocator, files, self.pendingLoader());
     }
 
+    fn acceptAppendFiles(self: *App, files: []const [:0]u8) !void {
+        try self.pending.acceptAppendPlay(self.allocator, files, self.pendingLoader());
+    }
+
     fn pendingLoader(self: *App) pending.Loader {
         return .{ .context = @ptrCast(self), .callback = onPendingLoad };
     }
 
-    fn onPendingLoad(context: ?*anyopaque, file: [:0]const u8, replace: bool) void {
+    fn onPendingLoad(context: ?*anyopaque, file: [:0]const u8, action: pending.Action) void {
         const self: *App = @ptrCast(@alignCast(context orelse return));
-        self.loadFile(file, replace);
+        self.loadFile(file, action);
     }
 
-    fn loadFile(self: *App, file: [:0]const u8, replace: bool) void {
-        const action: [:0]const u8 = if (replace) "replace" else "append";
+    fn loadFile(self: *App, file: [:0]const u8, action_kind: pending.Action) void {
+        const action: [:0]const u8 = switch (action_kind) {
+            .replace => "replace",
+            .append => "append",
+            .append_play => "append+play",
+        };
         self.player.command(&.{ "loadfile", file, action }) catch |err| {
             std.log.err("loadfile failed for {s}: {s}", .{ file, @errorName(err) });
             self.showToastFormatted("Load failed: {error}", @errorName(err));
@@ -898,12 +1837,20 @@ pub const App = struct {
         }
         if (self.shutting_down) return;
 
+        const change = events.propertyChange(event);
+        const relevant_mpris_event = id == mpv.MPV_EVENT_START_FILE or id == mpv.MPV_EVENT_END_FILE or id == mpv.MPV_EVENT_IDLE;
+        const relevant_mpris_property = if (change) |prop| mpris.propertyAffectsSnapshot(prop.name) else false;
+        const was_seeking = self.cache.seeking;
         self.cache.applyEvent(self.allocator, event) catch |err| {
             std.log.err("state update failed: {s}", .{@errorName(err)});
         };
+        if (relevant_mpris_event or relevant_mpris_property) self.mpris.sync();
+        if (was_seeking and !self.cache.seeking and id == mpv.MPV_EVENT_PLAYBACK_RESTART) {
+            const position = self.player.getPropertyDouble("time-pos") catch self.cache.time_pos;
+            self.mpris.emitSeeked(mpris.positionMicros(position));
+        }
         if (id == mpv.MPV_EVENT_VIDEO_RECONFIG) self.applyVideoSizing();
 
-        const change = events.propertyChange(event);
         if (id == mpv.MPV_EVENT_SEEK) {
             self.seek_restarted = false;
         }
@@ -919,6 +1866,10 @@ pub const App = struct {
             self.seek_restarted = false;
             self.applied_video_width = null;
             self.applied_video_height = null;
+        }
+        if (id == mpv.MPV_EVENT_START_FILE) {
+            self.stop_resume_id = null;
+            self.stop_resume_index = null;
         }
         if (self.ui_initialized) {
             if (id == mpv.MPV_EVENT_START_FILE) {
@@ -942,7 +1893,20 @@ pub const App = struct {
             }
             if (self.ui_initialized) {
                 if (self.feedback.observeProperty(prop.name, self.feedbackSnapshot())) |feedback_event| {
-                    self.showFeedback(feedback_event);
+                    var show_feedback = true;
+                    switch (feedback_event) {
+                        .pause => {
+                            if (self.settings_visible) {
+                                show_feedback = false;
+                                if (self.suppress_pause_feedback_events > 0) self.suppress_pause_feedback_events -= 1;
+                            } else if (self.suppress_pause_feedback_events > 0) {
+                                self.suppress_pause_feedback_events -= 1;
+                                show_feedback = false;
+                            }
+                        },
+                        else => {},
+                    }
+                    if (show_feedback) self.showFeedback(feedback_event);
                 }
             }
         }
@@ -1014,7 +1978,67 @@ pub const App = struct {
         return 1;
     }
 
+    fn onWindowNotify(_: *gobject.Object, pspec: *gobject.ParamSpec, self: *App) callconv(.c) void {
+        if (self.shutting_down) return;
+        const name = std.mem.span(pspec.f_name orelse return);
+        if (!std.mem.eql(u8, name, gtk.Window.properties.fullscreened.name)) return;
+        self.syncFullscreenChrome();
+        if (self.ui_initialized) self.applyControlsVisibility();
+    }
+
+    fn onWindowKeyPressed(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, modifiers: gdk.ModifierType, self: *App) callconv(.c) c_int {
+        if (self.shutting_down or !self.settings_visible) return 0;
+        if (keyval != gdk.KEY_Escape) return 0;
+        if (modifiers.control_mask or modifiers.alt_mask or modifiers.meta_mask or modifiers.super_mask) return 0;
+        self.setSettingsVisible(false);
+        return 1;
+    }
+
+    fn onWindowRealize(_: *gtk.Widget, self: *App) callconv(.c) void {
+        if (self.shutting_down) return;
+        const window = self.window orelse return;
+        const native_surface = window.as(gtk.Native).getSurface() orelse return;
+        self.clearWindowControls();
+        self.window_surface = native_surface;
+        self.applyWindowControls(native_surface);
+        self.window_capabilities_handler = gobject.Object.signals.notify.connect(
+            native_surface.as(gobject.Object),
+            *App,
+            onWindowCapabilities,
+            self,
+            .{ .detail = "capabilities" },
+        );
+    }
+
+    fn onWindowCapabilities(_: *gobject.Object, _: *gobject.ParamSpec, self: *App) callconv(.c) void {
+        if (self.window_surface) |native_surface| self.applyWindowControls(native_surface);
+    }
+
+    fn applyWindowControls(self: *App, native_surface: *gdk.Surface) void {
+        const header = self.top_bar.titlebar orelse return;
+        window_controls.apply(header, native_surface);
+    }
+
+    fn clearWindowControls(self: *App) void {
+        if (self.window_capabilities_handler != 0) {
+            if (self.window_surface) |native_surface|
+                gobject.signalHandlerDisconnect(native_surface.as(gobject.Object), self.window_capabilities_handler);
+            self.window_capabilities_handler = 0;
+        }
+        self.window_surface = null;
+    }
+
+    fn onWindowUnrealize(_: *gtk.Widget, self: *App) callconv(.c) void {
+        // The unrealize signal runs before GTK destroys the GdkSurface in the
+        // class closure, so the capability handler can still be detached here.
+        self.clearWindowControls();
+    }
+
     fn onWindowDestroy(_: *gtk.Widget, self: *App) callconv(.c) void {
+        // The surface owns the capability handler; do not disconnect from a
+        // possibly-disposed surface during destroy.
+        self.window_capabilities_handler = 0;
+        self.window_surface = null;
         self.window = null;
     }
 
@@ -1027,17 +2051,42 @@ pub const App = struct {
     fn applyFullscreen(self: *App, fullscreen: bool) void {
         const window = self.window orelse return;
         if (fullscreen) window.fullscreen() else window.unfullscreen();
-        if (self.controls_hovered or self.panel_hovered) {
+        self.syncFullscreenChrome();
+        const had_top_bar_pointer = self.top_bar_hovered;
+        self.top_bar_hovered = false;
+        if (self.controls_hovered or self.panel_hovered or had_top_bar_pointer) {
             self.setPointerSuppressed(true);
         }
+        if (fullscreen) self.showControlsActivity();
+        self.refreshPointerOverControls();
+        self.applyControlsVisibility();
+    }
+
+    fn syncFullscreenChrome(self: *App) void {
+        const fullscreen = if (self.window) |window| window.isFullscreen() != 0 else self.cache.fullscreen;
+        self.top_bar.setFullscreen(fullscreen);
+        const fullscreen_inset = if (fullscreen) self.top_bar.height() else 0;
+        self.playlist_panel.setTopMargin(16 + fullscreen_inset);
+        self.settings_screen.setTopMargin(fullscreen_inset);
+        self.toast.setTopMargin(24 + fullscreen_inset);
+    }
+
+    fn minimumWindowSize(self: *App) window_sizing.Size {
+        const bar = self.control_bar.minimumSize();
+        const header = self.top_bar.minimumSize();
+        return .{
+            .width = @max(bar.width, header.width),
+            .height = bar.height + header.height,
+        };
     }
 
     fn updateMinimumWindowSize(self: *App) void {
         const window = self.window orelse return;
-        const minimum = self.control_bar.minimumSize();
+        const bar = self.control_bar.minimumSize();
+        const minimum = self.minimumWindowSize();
         self.min_window_size = minimum;
         window.as(gtk.Widget).setSizeRequest(minimum.width, minimum.height);
-        self.playlist_panel.setBottomMargin(minimum.height + 8);
+        self.playlist_panel.setBottomMargin(bar.height + 8);
     }
 
     fn applyWindowScale(self: *App) void {
@@ -1054,7 +2103,7 @@ pub const App = struct {
         const video_width = self.player.getPropertyInt64("dwidth") catch return orelse return;
         const video_height = self.player.getPropertyInt64("dheight") catch return orelse return;
         const size = window_bridge.scaledSize(video_width, video_height, scale) orelse return;
-        window.setDefaultSize(size.width, size.height);
+        window.setDefaultSize(size.width, size.height + self.top_bar.height());
         self.applied_window_scale = scale;
     }
 
@@ -1079,8 +2128,11 @@ pub const App = struct {
         const minimum = if (self.min_window_size.width > 0 and self.min_window_size.height > 0)
             self.min_window_size
         else
-            self.control_bar.minimumSize();
-        const target = window_sizing.atLeast(base, minimum);
+            self.minimumWindowSize();
+        const target = window_sizing.atLeast(.{
+            .width = base.width,
+            .height = base.height + self.top_bar.height(),
+        }, minimum);
         window.setDefaultSize(target.width, target.height);
         self.applied_video_width = video_width;
         self.applied_video_height = video_height;
@@ -1171,6 +2223,7 @@ pub const App = struct {
 
     fn onSurfaceContext(context: ?*anyopaque, ready: bool, detail: []const u8) void {
         const self: *App = @ptrCast(@alignCast(context orelse return));
+        if (self.shutting_down) return;
         self.surface_ready = ready;
         self.context_failed = !ready;
         self.pending.release(self.allocator, self.pendingLoader());
@@ -1205,3 +2258,35 @@ pub const App = struct {
         self.status_overlay.showFailure(title, detail);
     }
 };
+
+fn typedOptionPresent(options: []const settings_model.MpvOption, name: []const u8) bool {
+    for (options) |option| {
+        if (std.mem.eql(u8, option.name, name)) return true;
+    }
+    return false;
+}
+
+fn typedOptionUnchanged(old_options: []const settings_model.MpvOption, new_option: settings_model.MpvOption) bool {
+    for (old_options) |old_option| {
+        if (std.mem.eql(u8, old_option.name, new_option.name)) {
+            return std.mem.eql(u8, old_option.value, new_option.value);
+        }
+    }
+    return false;
+}
+
+fn optionPresent(options: []const preferences.Option, name: []const u8) bool {
+    for (options) |option| {
+        if (std.mem.eql(u8, option.name, name)) return true;
+    }
+    return false;
+}
+
+fn preferencesOptionUnchanged(old_options: []const preferences.Option, new_option: preferences.Option) bool {
+    for (old_options) |old_option| {
+        if (std.mem.eql(u8, old_option.name, new_option.name)) {
+            return std.mem.eql(u8, old_option.value, new_option.value);
+        }
+    }
+    return false;
+}
