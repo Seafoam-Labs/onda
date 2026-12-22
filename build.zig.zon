@@ -3,7 +3,7 @@
 .{
     .name = .onda,
     .fingerprint = 0x3b6c210e8e321577,
-    .version = "0.0.0",
+    .version = "0.1.0",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .gobject = .{
