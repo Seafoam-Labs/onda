@@ -74,6 +74,12 @@ pub const TrackMenu = struct {
     pub fn shutdown(self: *TrackMenu) void {
         self.shutting_down = true;
         self.close();
+        if (self.popover) |popover| {
+            popover.as(gtk.Widget).unparent();
+            self.popover = null;
+        }
+        self.content = null;
+        self.button = null;
     }
 
     pub fn isOpen(self: *const TrackMenu) bool {

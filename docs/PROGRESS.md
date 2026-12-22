@@ -5,6 +5,45 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Settings, preferences and MPRIS hardening, December 22, 2026
+
+- `src/controller/settings.zig`: startup-only `pause`/`fullscreen` effective
+  values now come from the saved preference override (or the catalog default),
+  not the transient live mpv property; added `StartupBaselines` and a unit
+  test.
+- `src/player/player.zig`: restart-only options are classified before the live
+  `mpv_set_property_string` call, so saving one cannot mutate the running
+  player before the restart notice is chosen.
+- `src/controller/preferences.zig`: preference reads now reject non-regular
+  files, cap reads by `max_file_bytes` while the file is growing, distinguish
+  not-found from other I/O failures, and preserve `OutOfMemory` from read and
+  parse instead of treating it as invalid content. `LoadResult` reports
+  `ReadProblem` (`io`, `too_large`, `not_regular`).
+- `src/app.zig`: OOM while loading preferences aborts startup with cleanup;
+  unreadable preference files use distinct notices, and MPRIS pause/play/
+  play-pause/stop clears the settings-open resume intent so closing Settings
+  cannot resume playback the user explicitly paused remotely.
+- `src/ui/settings_screen.zig`: flag rows now have the same clear-override
+  action as other mpv-backed controls; text entries enforce the byte limits for
+  language lists and custom option names/values instead of relying on
+  `GtkEntry:max-length` characters. `GtkDropDown` keeps ownership of its
+  `GtkStringList` model (the constructor takes a full reference); an attempted
+  manual unref was removed after it caused a shutdown use-after-free.
+- `src/ui/track_menu.zig`: shutdown now unparents each menu popover from its
+  button before window destruction, removing the “Finalizing GtkButton ... but
+  it still has children left: GtkPopover” warnings from the audio and subtitle
+  menus.
+- Checks actually run:
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **121/121** (new startup-baseline, UTF-8 entry
+    limit, non-regular/oversized preference, and OOM propagation checks).
+  - `zig build -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass.
+  - `zig fmt --check src`: clean.
+- Not run: live GUI checks for flag clearing, byte-limited paste/typing, and
+  the new unreadable-preferences notices; left for the manual release smoke
+  pass per the maintainer's request.
+
 ## Window and input lifecycle hardening, December 22, 2026
 
 - `src/app.zig`:

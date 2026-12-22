@@ -336,6 +336,7 @@ pub const Player = struct {
     /// options and rejected values are returned as errors.
     pub fn applyRuntimeOption(self: *Player, name: [:0]const u8, value: [:0]const u8) RuntimeOptionResult {
         if (isReservedOption(name)) return .{ .rejected = error.InvalidParameter };
+        if (isRestartOnlyOption(name)) return .requires_restart;
         const handle = self.activeHandle() catch |err| return .{ .rejected = err };
         const code = mpv.mpv_set_property_string(handle, name.ptr, value.ptr);
         if (errorFromCode(code)) |err| {
@@ -350,7 +351,6 @@ pub const Player = struct {
             }
             return .{ .rejected = err };
         }
-        if (isRestartOnlyOption(name)) return .requires_restart;
         return .applied;
     }
 

@@ -727,13 +727,14 @@ pub const SettingsScreen = struct {
                 pearl.widgets.name(toggle.as(gtk.Widget), title.ptr);
                 control = .{ .flag = toggle };
                 control_row.append(toggle.as(gtk.Widget));
+                reset = self.appendClearButton(control_row);
             },
             .choice => {
                 const model = gtk.StringList.new(null);
                 for (spec.choices) |choice| {
                     model.append(choiceLabel(spec.id, choice.value).ptr);
                 }
-                const dropdown = gtk.DropDown.new(model.as(gio.ListModel), null);
+                const dropdown = stringDropDown(model);
                 dropdown.as(gtk.Widget).setHalign(.end);
                 dropdown.as(gtk.Widget).setValign(.center);
                 pearl.widgets.name(dropdown.as(gtk.Widget), title.ptr);
@@ -785,6 +786,7 @@ pub const SettingsScreen = struct {
                 entry_widget.setHalign(.end);
                 entry_widget.setValign(.center);
                 entry.setMaxLength(@intCast(settings.max_language_list));
+                attachEntryByteLimit(self.allocator, entry, settings.max_language_list);
                 entry.setPlaceholderText(i18n.tr("eng,jpn").ptr);
                 pearl.widgets.name(entry_widget, title.ptr);
                 control = .{ .text = entry };
@@ -1123,6 +1125,7 @@ pub const SettingsScreen = struct {
         name.as(gtk.Widget).setHexpand(1);
         name.as(gtk.Widget).setSizeRequest(160, -1);
         name.setMaxLength(@intCast(preferences.max_option_name));
+        attachEntryByteLimit(self.allocator, name, preferences.max_option_name);
         name.setPlaceholderText(name_text_label.ptr);
         pearl.widgets.name(name.as(gtk.Widget), name_text_label.ptr);
         name.as(gtk.Editable).setText(name_text.ptr);
@@ -1131,6 +1134,7 @@ pub const SettingsScreen = struct {
         const value = gtk.Entry.new();
         value.as(gtk.Widget).setHexpand(1);
         value.setMaxLength(@intCast(preferences.max_option_value));
+        attachEntryByteLimit(self.allocator, value, preferences.max_option_value);
         value.setPlaceholderText(value_text_label.ptr);
         pearl.widgets.name(value.as(gtk.Widget), value_text_label.ptr);
         value.as(gtk.Editable).setText(value_text.ptr);
@@ -1250,6 +1254,43 @@ pub const SettingsScreen = struct {
     }
 };
 
+const EntryByteLimit = struct {
+    allocator: std.mem.Allocator,
+    max_bytes: usize,
+    adjusting: bool = false,
+};
+
+fn attachEntryByteLimit(allocator: std.mem.Allocator, entry: *gtk.Entry, max_bytes: usize) void {
+    const limit = allocator.create(EntryByteLimit) catch return;
+    limit.* = .{ .allocator = allocator, .max_bytes = max_bytes };
+    _ = gtk.Editable.signals.changed.connect(entry.as(gtk.Editable), *EntryByteLimit, onEntryByteLimitChanged, limit, .{
+        .destroyData = destroyEntryByteLimit,
+    });
+}
+
+fn destroyEntryByteLimit(limit: *EntryByteLimit) callconv(.c) void {
+    limit.allocator.destroy(limit);
+}
+
+fn onEntryByteLimitChanged(editable: *gtk.Editable, limit: *EntryByteLimit) callconv(.c) void {
+    if (limit.adjusting) return;
+    const text = std.mem.span(editable.getText());
+    if (text.len <= limit.max_bytes) return;
+    const end = utf8PrefixLen(text, limit.max_bytes);
+    const truncated = limit.allocator.dupeSentinel(u8, text[0..end], 0) catch return;
+    defer limit.allocator.free(truncated);
+    limit.adjusting = true;
+    editable.setText(truncated.ptr);
+    limit.adjusting = false;
+}
+
+fn utf8PrefixLen(text: []const u8, max_bytes: usize) usize {
+    if (text.len <= max_bytes) return text.len;
+    var end = max_bytes;
+    while (end > 0 and !std.unicode.utf8ValidateSlice(text[0..end])) end -= 1;
+    return end;
+}
+
 fn collectRows(allocator: std.mem.Allocator, rows: []const SettingsScreen.SettingRow, out: anytype) settings.SetError!void {
     for (rows) |*row| {
         const current = try readSettingRow(row);
@@ -1353,10 +1394,15 @@ fn readSettingRow(row: *const SettingsScreen.SettingRow) settings.SetError!setti
     };
 }
 
+fn stringDropDown(model: *gtk.StringList) *gtk.DropDown {
+    // gtk_drop_down_new takes ownership of the model reference.
+    return gtk.DropDown.new(model.as(gio.ListModel), null);
+}
+
 fn buildMenuDropDown(labels: []const [:0]const u8) *gtk.DropDown {
     const model = gtk.StringList.new(null);
     for (labels) |label| model.append(label.ptr);
-    return gtk.DropDown.new(model.as(gio.ListModel), null);
+    return stringDropDown(model);
 }
 
 fn themeModeIndex(mode: appearance.ThemeMode) usize {
@@ -1384,6 +1430,14 @@ fn formatNumber(buffer: []u8, spec: *const settings.OptionSpec, value: f64) ?[:0
     };
     writable[written.len] = 0;
     return writable[0..written.len :0];
+}
+
+test "entry byte limit truncates at a UTF-8 boundary" {
+    const text = "aé";
+    try std.testing.expectEqual(@as(usize, 0), utf8PrefixLen(text, 0));
+    try std.testing.expectEqual(@as(usize, 1), utf8PrefixLen(text, 1));
+    try std.testing.expectEqual(@as(usize, 1), utf8PrefixLen(text, 2));
+    try std.testing.expectEqual(@as(usize, 3), utf8PrefixLen(text, 3));
 }
 
 test "settings screen declarations compile" {

@@ -1264,6 +1264,16 @@ pub const Effective = struct {
     }
 };
 
+pub const StartupBaselines = struct {
+    start_paused: ?bool = null,
+    start_fullscreen: ?bool = null,
+};
+
+pub fn applyStartupBaselines(effective: *Effective, baselines: StartupBaselines) void {
+    effective.playback.start_paused = baselines.start_paused;
+    effective.interface.start_fullscreen = baselines.start_fullscreen;
+}
+
 fn loadChoiceSpec(
     allocator: Allocator,
     player_ref: *player.Player,
@@ -1311,9 +1321,6 @@ fn loadEffectiveSpec(
                 .playback_keep_open_pause, .playback_shuffle => {
                     result.playback.setValue(allocator, spec.id, .{ .flag = enabled }) catch {};
                 },
-                // Start paused/fullscreen are startup preferences. Their mpv
-                // properties mirror transient playback/window state, so use
-                // the catalog default as the effective baseline instead.
                 .playback_start_paused, .interface_start_fullscreen => {},
                 .video_interpolation => {
                     result.video.setValue(allocator, spec.id, .{ .flag = enabled }) catch {};
@@ -1369,13 +1376,14 @@ fn loadEffectiveSpec(
     }
 }
 
-pub fn loadEffective(allocator: Allocator, player_ref: *player.Player) Effective {
+pub fn loadEffective(allocator: Allocator, player_ref: *player.Player, baselines: StartupBaselines) Effective {
     var result: Effective = .{};
     for (&playback_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
     for (&video_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
     for (&audio_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
     for (&subtitles_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
     for (&interface_specs) |*spec| loadEffectiveSpec(allocator, player_ref, spec, &result);
+    applyStartupBaselines(&result, baselines);
     return result;
 }
 
@@ -1402,6 +1410,17 @@ test "start paused is a startup-only option" {
     try std.testing.expect(isStartupOnlyOption("pause"));
     try std.testing.expect(!isStartupOnlyOption("keep-open"));
     try std.testing.expect(!isStartupOnlyOption("fullscreen"));
+}
+
+test "startup baselines seed next-start play and window state" {
+    var effective: Effective = .{};
+    defer effective.deinit(std.testing.allocator);
+    applyStartupBaselines(&effective, .{ .start_paused = true, .start_fullscreen = false });
+    try std.testing.expectEqual(@as(?bool, true), effective.playback.start_paused);
+    try std.testing.expectEqual(@as(?bool, false), effective.interface.start_fullscreen);
+    applyStartupBaselines(&effective, .{});
+    try std.testing.expect(effective.playback.start_paused == null);
+    try std.testing.expect(effective.interface.start_fullscreen == null);
 }
 
 test "playback catalog maps typed values to mpv options" {

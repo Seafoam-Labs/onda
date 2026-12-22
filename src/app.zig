@@ -88,6 +88,7 @@ pub const App = struct {
     preferences_paths: ?preferences.Paths = null,
     preferences_recovered: bool = false,
     preferences_reset: bool = false,
+    preferences_unreadable: bool = false,
     option_issues: std.ArrayList(player.OptionIssue) = .empty,
     option_issues_reported: bool = false,
     settings_screen: settings_screen.SettingsScreen = .{},
@@ -150,10 +151,19 @@ pub const App = struct {
             return err;
         };
         self.preferences_paths = paths;
-        const loaded = preferences.load(self.allocator, paths);
+        const loaded = preferences.load(self.allocator, paths) catch |err| {
+            var cleanup_paths = paths;
+            cleanup_paths.deinit(self.allocator);
+            self.preferences_paths = null;
+            self.overlay_style.deinit();
+            self.style.deinit();
+            self.gtk_app.unref();
+            return err;
+        };
         self.preferences = loaded.preferences;
         self.preferences_recovered = loaded.source == .last_good;
         self.preferences_reset = loaded.source == .defaults and loaded.replaced_invalid;
+        self.preferences_unreadable = loaded.read_problem != null;
 
         var typed_pairs: std.ArrayList(settings_model.MpvOption) = .empty;
         defer settings_model.deinitMpvOptions(self.allocator, &typed_pairs);
@@ -534,7 +544,10 @@ pub const App = struct {
         panel_widget.addController(panel_motion.as(gtk.EventController));
         overlay.addOverlay(panel_widget);
         overlay.setMeasureOverlay(panel_widget, 0);
-        var initial_effective = settings_model.loadEffective(self.allocator, &self.player);
+        var initial_effective = settings_model.loadEffective(self.allocator, &self.player, .{
+            .start_paused = self.preferences.playback.start_paused,
+            .start_fullscreen = self.preferences.interface.start_fullscreen,
+        });
         defer initial_effective.deinit(self.allocator);
         self.settings_screen.init(
             self.allocator,
@@ -607,13 +620,17 @@ pub const App = struct {
         if (!self.ui_initialized) return;
         const reset = self.preferences_reset;
         const recovered = self.preferences_recovered;
+        const unreadable = self.preferences_unreadable;
         self.preferences_reset = false;
         self.preferences_recovered = false;
+        self.preferences_unreadable = false;
         if (self.option_issues.items.len > 0 and !self.option_issues_reported) {
             self.option_issues_reported = true;
             const issue = self.option_issues.items[0];
             var buffer: [768]u8 = undefined;
-            const template: [:0]const u8 = if (reset)
+            const template: [:0]const u8 = if (unreadable)
+                "Preferences could not be read; option '{option}' rejected: {error}"
+            else if (reset)
                 "Preferences reset; option '{option}' rejected: {error}"
             else if (recovered)
                 "Preferences recovered; option '{option}' rejected: {error}"
@@ -628,11 +645,23 @@ pub const App = struct {
             return;
         }
         if (reset) {
-            self.toast.show(i18n.tr("Preferences reset to defaults due to invalid configuration"), monotonicMs());
+            self.toast.show(
+                if (unreadable)
+                    i18n.tr("Preferences could not be read; using defaults")
+                else
+                    i18n.tr("Preferences reset to defaults due to invalid configuration"),
+                monotonicMs(),
+            );
             return;
         }
         if (recovered) {
-            self.toast.show(i18n.tr("Preferences recovered from last saved copy"), monotonicMs());
+            self.toast.show(
+                if (unreadable)
+                    i18n.tr("Preferences could not be read; using the last saved copy")
+                else
+                    i18n.tr("Preferences recovered from last saved copy"),
+                monotonicMs(),
+            );
         }
     }
 
@@ -912,10 +941,20 @@ pub const App = struct {
         switch (action) {
             .next => self.runCommand(&.{"playlist-next"}),
             .previous => self.runCommand(&.{"playlist-prev"}),
-            .pause => self.runCommand(&.{ "set", "pause", "yes" }),
-            .play_pause => self.runCommand(&.{ "cycle", "pause" }),
-            .stop => self.runCommand(&.{"stop"}),
+            .pause => {
+                self.clearSettingsResumeIntent();
+                self.runCommand(&.{ "set", "pause", "yes" });
+            },
+            .play_pause => {
+                self.clearSettingsResumeIntent();
+                self.runCommand(&.{ "cycle", "pause" });
+            },
+            .stop => {
+                self.clearSettingsResumeIntent();
+                self.runCommand(&.{"stop"});
+            },
             .play => {
+                self.clearSettingsResumeIntent();
                 if (self.cache.idle_active) {
                     if (self.cache.playlist.entries.items.len > 0) {
                         self.runCommand(&.{ "playlist-play-index", "0" });
@@ -1022,6 +1061,10 @@ pub const App = struct {
         self.setSettingsVisible(false);
     }
 
+    fn clearSettingsResumeIntent(self: *App) void {
+        if (self.settings_visible) self.settings_resume_playback = false;
+    }
+
     fn setSettingsVisible(self: *App, visible: bool) void {
         if (self.shutting_down or !self.ui_initialized) return;
         if (self.settings_visible == visible) return;
@@ -1063,7 +1106,10 @@ pub const App = struct {
 
     fn reloadSettingsScreen(self: *App) void {
         if (!self.ui_initialized) return;
-        var effective = settings_model.loadEffective(self.allocator, &self.player);
+        var effective = settings_model.loadEffective(self.allocator, &self.player, .{
+            .start_paused = self.preferences.playback.start_paused,
+            .start_fullscreen = self.preferences.interface.start_fullscreen,
+        });
         defer effective.deinit(self.allocator);
         self.settings_screen.reload(&self.preferences, &effective);
     }

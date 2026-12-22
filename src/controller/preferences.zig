@@ -414,37 +414,65 @@ pub const Paths = struct {
 
 pub const LoadSource = enum { defaults, main, last_good };
 
+pub const ReadProblem = enum { io, too_large, not_regular };
+
 pub const LoadResult = struct {
     preferences: Preferences,
     source: LoadSource,
     replaced_invalid: bool = false,
+    read_problem: ?ReadProblem = null,
 };
 
-fn readFileBounded(allocator: std.mem.Allocator, path: [:0]const u8) !?[]u8 {
+const ReadError = error{ OutOfMemory, ReadFailed, FileTooLarge, NotRegular };
+
+fn readProblem(err: ReadError) ReadProblem {
+    return switch (err) {
+        error.OutOfMemory => unreachable,
+        error.ReadFailed => .io,
+        error.FileTooLarge => .too_large,
+        error.NotRegular => .not_regular,
+    };
+}
+
+fn readFileBounded(allocator: std.mem.Allocator, path: [:0]const u8) ReadError!?[]u8 {
     const file = gio.File.newForPath(path.ptr);
     defer file.unref();
-    if (file.queryExists(null) == 0) return null;
 
     var err: ?*glib.Error = null;
-    const info = file.queryInfo("standard::size", .{}, null, &err) orelse {
-        if (err) |e| e.free();
+    const info = file.queryInfo("standard::type,standard::size", .{}, null, &err) orelse {
+        const problem = err orelse return error.ReadFailed;
+        defer problem.free();
+        if (glib.Error.matches(problem, gio.ioErrorQuark(), @backingInt(gio.IOErrorEnum.not_found)) != 0) return null;
         return error.ReadFailed;
     };
     defer info.unref();
     if (err) |e| e.free();
+    if (info.getFileType() != .regular) return error.NotRegular;
     const size = info.getSize();
     if (size < 0) return error.ReadFailed;
     if (size > max_file_bytes) return error.FileTooLarge;
 
-    var contents: [*]u8 = undefined;
-    var length: usize = 0;
-    if (glib.fileGetContents(path.ptr, &contents, &length, &err) == 0) {
+    err = null;
+    const stream = file.read(null, &err) orelse {
         if (err) |e| e.free();
         return error.ReadFailed;
+    };
+    defer stream.unref();
+
+    var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(allocator);
+    var buffer: [4096]u8 = undefined;
+    while (true) {
+        err = null;
+        const read = stream.as(gio.InputStream).read(&buffer, buffer.len, null, &err);
+        if (err) |e| e.free();
+        if (read < 0) return error.ReadFailed;
+        const count: usize = @intCast(read);
+        if (count == 0) break;
+        if (count > max_file_bytes - bytes.items.len) return error.FileTooLarge;
+        try bytes.appendSlice(allocator, buffer[0..count]);
     }
-    defer glib.free(@ptrCast(contents));
-    if (length > max_file_bytes) return error.FileTooLarge;
-    return try allocator.dupe(u8, contents[0..length]);
+    return try bytes.toOwnedSlice(allocator);
 }
 
 fn writeAtomic(path: [:0]const u8, bytes: []const u8) !void {
@@ -464,20 +492,24 @@ fn writeAtomic(path: [:0]const u8, bytes: []const u8) !void {
     if (err) |e| e.free();
 }
 
-pub fn load(allocator: std.mem.Allocator, paths: Paths) LoadResult {
+pub fn load(allocator: std.mem.Allocator, paths: Paths) error{OutOfMemory}!LoadResult {
     var replaced_invalid = false;
+    var problem: ?ReadProblem = null;
     if (readFileBounded(allocator, paths.main)) |maybe_bytes| {
         if (maybe_bytes) |bytes| {
             defer allocator.free(bytes);
             if (parse(allocator, bytes)) |prefs| {
                 return .{ .preferences = prefs, .source = .main };
-            } else |_| {
+            } else |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
                 replaced_invalid = true;
             }
         } else {
             return .{ .preferences = .{}, .source = .defaults };
         }
-    } else |_| {
+    } else |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        problem = readProblem(err);
         replaced_invalid = true;
     }
 
@@ -485,12 +517,18 @@ pub fn load(allocator: std.mem.Allocator, paths: Paths) LoadResult {
         if (maybe_bytes) |bytes| {
             defer allocator.free(bytes);
             if (parse(allocator, bytes)) |prefs| {
-                return .{ .preferences = prefs, .source = .last_good, .replaced_invalid = replaced_invalid };
-            } else |_| {}
+                return .{ .preferences = prefs, .source = .last_good, .replaced_invalid = replaced_invalid, .read_problem = problem };
+            } else |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+            }
         }
-    } else |_| {}
+    } else |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        if (problem == null) problem = readProblem(err);
+        replaced_invalid = true;
+    }
 
-    return .{ .preferences = .{}, .source = .defaults, .replaced_invalid = replaced_invalid };
+    return .{ .preferences = .{}, .source = .defaults, .replaced_invalid = replaced_invalid, .read_problem = problem };
 }
 
 pub fn save(allocator: std.mem.Allocator, paths: Paths, prefs: *const Preferences) !void {
@@ -826,7 +864,7 @@ test "preferences storage persists, recovers last-good, and falls back to defaul
         paths.deinit(allocator);
     }
 
-    const empty = load(allocator, paths);
+    const empty = try load(allocator, paths);
     try std.testing.expectEqual(LoadSource.defaults, empty.source);
     try std.testing.expect(!empty.replaced_invalid);
     var empty_prefs = empty.preferences;
@@ -841,28 +879,65 @@ test "preferences storage persists, recovers last-good, and falls back to defaul
     });
     try save(allocator, paths, &prefs);
 
-    var loaded = load(allocator, paths);
+    var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = 0 });
+    try std.testing.expectError(error.OutOfMemory, load(failing.allocator(), paths));
+
+    var loaded = try load(allocator, paths);
     defer loaded.preferences.deinit(allocator);
     try std.testing.expectEqual(LoadSource.main, loaded.source);
     try std.testing.expectEqualStrings("1.25", loaded.preferences.mpv_options.items[0].value);
 
     _ = glib.remove(paths.main.ptr);
-    var missing_main = load(allocator, paths);
+    var missing_main = try load(allocator, paths);
     defer missing_main.preferences.deinit(allocator);
     try std.testing.expectEqual(LoadSource.defaults, missing_main.source);
     try std.testing.expect(!missing_main.replaced_invalid);
     try save(allocator, paths, &prefs);
 
     try writeAtomic(paths.main, "{bad json");
-    var recovered = load(allocator, paths);
+    var recovered = try load(allocator, paths);
     defer recovered.preferences.deinit(allocator);
     try std.testing.expectEqual(LoadSource.last_good, recovered.source);
     try std.testing.expect(recovered.replaced_invalid);
     try std.testing.expectEqualStrings("1.25", recovered.preferences.mpv_options.items[0].value);
 
     _ = glib.remove(paths.last_good.ptr);
-    var reset = load(allocator, paths);
+    var reset = try load(allocator, paths);
     defer reset.preferences.deinit(allocator);
     try std.testing.expectEqual(LoadSource.defaults, reset.source);
     try std.testing.expect(reset.replaced_invalid);
+}
+
+test "preferences reject non-regular and oversized files" {
+    const allocator = std.testing.allocator;
+    const dir_ptr = glib.Dir.makeTmp(null, null) orelse return error.SkipZigTest;
+    defer {
+        _ = glib.rmdir(dir_ptr);
+        glib.free(@ptrCast(dir_ptr));
+    }
+    var paths = try Paths.initDir(allocator, std.mem.span(dir_ptr));
+    defer {
+        _ = glib.rmdir(paths.main.ptr);
+        _ = glib.remove(paths.main.ptr);
+        _ = glib.remove(paths.last_good.ptr);
+        paths.deinit(allocator);
+    }
+
+    try std.testing.expectEqual(@as(c_int, 0), glib.mkdirWithParents(paths.main.ptr, 0o700));
+    var directory = try load(allocator, paths);
+    defer directory.preferences.deinit(allocator);
+    try std.testing.expectEqual(LoadSource.defaults, directory.source);
+    try std.testing.expect(directory.replaced_invalid);
+    try std.testing.expectEqual(ReadProblem.not_regular, directory.read_problem.?);
+
+    _ = glib.rmdir(paths.main.ptr);
+    const oversized = try allocator.alloc(u8, max_file_bytes + 1);
+    defer allocator.free(oversized);
+    @memset(oversized, ' ');
+    try writeAtomic(paths.main, oversized);
+    var large = try load(allocator, paths);
+    defer large.preferences.deinit(allocator);
+    try std.testing.expectEqual(LoadSource.defaults, large.source);
+    try std.testing.expect(large.replaced_invalid);
+    try std.testing.expectEqual(ReadProblem.too_large, large.read_problem.?);
 }
