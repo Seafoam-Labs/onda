@@ -5,6 +5,31 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Window and input lifecycle hardening, December 22, 2026
+
+- `src/app.zig`:
+  - Disconnect the `GdkSurface` capabilities handler on window `unrealize`,
+    before GTK destroys the surface; `realize` reconnects it.
+  - Added a window-level capture key controller so Escape closes settings even
+    when focus is on the video area or the fullscreen top bar. Modified Escape
+    combinations still pass through.
+  - Guarded `showWindow`, `onActivate`, `onCommandLine` and `onSurfaceContext`
+    with `shutting_down`.
+  - Included a hovered fullscreen top bar in the pointer-suppression decision
+    when entering or leaving fullscreen.
+- `src/ui/top_bar.zig`: pointer suppression now disables the fullscreen
+  overlay's targetability/focus alongside the control bar and playlist panel,
+  and restores it on the next real pointer motion.
+- `src/ui/control_bar.zig`, `src/controller/seekbar.zig`: handle
+  `GtkGesture::cancel`; a cancelled seek drag is abandoned without issuing a
+  seek and reverts the display to the last observed playback position.
+- Checks actually run:
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **118/118** (new seek-cancel test).
+  - `zig build -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass.
+  - `zig fmt --check src`: clean.
+
 ## MPRIS loop-playlist force mapping, December 21, 2026
 
 - `src/mpris.zig`: `loopValueInfinite()` now recognizes mpv's `force` endless

@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const gtk = @import("gtk4");
+const gdk = @import("gdk4");
 const gobject = @import("gobject2");
 const graphene = @import("graphene1");
 const pearl = @import("pearl");
@@ -25,6 +26,7 @@ pub const Handlers = struct {
     seek_pressed: *const fn (context: *anyopaque, fraction: f64) bool,
     seek_dragged: *const fn (context: *anyopaque, fraction: f64) void,
     seek_released: *const fn (context: *anyopaque) void,
+    seek_cancelled: *const fn (context: *anyopaque) void,
 };
 
 pub const ControlBar = struct {
@@ -110,6 +112,7 @@ pub const ControlBar = struct {
         click.as(gtk.EventController).setPropagationPhase(.capture);
         _ = gtk.GestureClick.signals.pressed.connect(click, *ControlBar, onSeekPressed, self, .{});
         _ = gtk.GestureClick.signals.released.connect(click, *ControlBar, onSeekReleased, self, .{});
+        _ = gtk.Gesture.signals.cancel.connect(click.as(gtk.Gesture), *ControlBar, onSeekCancelled, self, .{});
         scale_widget.addController(click.as(gtk.EventController));
         const motion = gtk.EventControllerMotion.new();
         _ = gtk.EventControllerMotion.signals.motion.connect(motion, *ControlBar, onSeekMotion, self, .{});
@@ -465,6 +468,12 @@ pub const ControlBar = struct {
         if (self.shutting_down or !self.seek_view.dragging) return;
         self.seek_hover_fraction = null;
         self.handlers.seek_released(self.handlers.context);
+    }
+
+    fn onSeekCancelled(_: *gtk.Gesture, _: ?*gdk.EventSequence, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down or !self.seek_view.dragging) return;
+        self.seek_hover_fraction = null;
+        self.handlers.seek_cancelled(self.handlers.context);
     }
 
     fn onPreviousClicked(_: *gtk.Button, self: *ControlBar) callconv(.c) void {

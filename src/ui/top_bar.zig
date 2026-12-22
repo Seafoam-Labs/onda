@@ -32,6 +32,7 @@ pub const TopBar = struct {
     overlay_allowed: bool = false,
     controls_visible: bool = true,
     pinned_visible: bool = false,
+    pointer_suppressed: bool = false,
     shutting_down: bool = false,
 
     pub fn init(self: *TopBar, handlers: Handlers) void {
@@ -183,19 +184,24 @@ pub const TopBar = struct {
         self.updateOverlay();
     }
 
+    pub fn setPointerSuppressed(self: *TopBar, suppressed: bool) void {
+        if (self.pointer_suppressed == suppressed) return;
+        self.pointer_suppressed = suppressed;
+        self.updateOverlay();
+    }
+
     fn updateOverlay(self: *TopBar) void {
         const overlay = self.overlay orelse return;
         const widget = overlay.as(gtk.Widget);
         const show = self.overlay_allowed and (self.controls_visible or self.pinned_visible);
         if (show) {
             widget.removeCssClass("onda-topbar-hidden");
-            widget.setCanTarget(1);
-            widget.setCanFocus(1);
         } else {
             widget.addCssClass("onda-topbar-hidden");
-            widget.setCanTarget(0);
-            widget.setCanFocus(0);
         }
+        const interactive = show and !self.pointer_suppressed;
+        widget.setCanTarget(@intFromBool(interactive));
+        widget.setCanFocus(@intFromBool(interactive));
     }
 
     fn onOpenClicked(_: *gtk.Button, self: *TopBar) callconv(.c) void {

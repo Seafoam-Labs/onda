@@ -213,6 +213,15 @@ pub const Seekbar = struct {
         self.display_eof = self.eof_reached;
         return fraction;
     }
+
+    pub fn cancelDrag(self: *Seekbar) void {
+        if (!self.dragging) return;
+        self.dragging = false;
+        self.drag_fraction = 0;
+        self.pending_update = false;
+        self.last_publish_ms = null;
+        self.applyView(self.candidate());
+    }
 };
 
 test "time formatting handles minutes, hours and invalid values" {
@@ -270,6 +279,21 @@ test "seekbar drag latch suppresses observed updates and returns release fractio
     try std.testing.expect(bar.sync(15, 30, true, false, 600));
     try std.testing.expectEqual(@as(f64, 0.5), bar.view().fraction);
     try std.testing.expectEqual(@as(?f64, 15.0), bar.timeForFraction(0.5));
+    try std.testing.expect(bar.endDrag() == null);
+}
+
+test "seekbar cancel drag reverts to the last observed position" {
+    var bar: Seekbar = .{};
+    _ = bar.sync(3, 30, true, false, 0);
+    try std.testing.expect(bar.beginDrag());
+    bar.dragTo(0.75);
+    try std.testing.expectEqual(@as(f64, 0.75), bar.view().fraction);
+    try std.testing.expect(!bar.sync(12, 30, true, false, 500));
+    try std.testing.expectEqual(@as(f64, 0.75), bar.view().fraction);
+    bar.cancelDrag();
+    try std.testing.expect(!bar.view().dragging);
+    try std.testing.expectEqual(@as(f64, 0.4), bar.view().fraction);
+    try std.testing.expectEqual(@as(?f64, 12), bar.view().time_pos);
     try std.testing.expect(bar.endDrag() == null);
 }
 

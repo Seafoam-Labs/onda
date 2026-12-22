@@ -358,6 +358,7 @@ pub const App = struct {
     }
 
     fn onActivate(_: *gio.Application, self: *App) callconv(.c) void {
+        if (self.shutting_down) return;
         self.showWindow();
     }
 
@@ -440,6 +441,7 @@ pub const App = struct {
     }
 
     fn onCommandLine(_: *gio.Application, command_line: *gio.ApplicationCommandLine, self: *App) callconv(.c) c_int {
+        if (self.shutting_down) return 1;
         var argc: c_int = 0;
         const raw_args = command_line.getArguments(&argc);
         defer glib.strfreev(@ptrCast(raw_args));
@@ -478,6 +480,7 @@ pub const App = struct {
     }
 
     fn showWindow(self: *App) void {
+        if (self.shutting_down) return;
         if (self.window) |window| {
             window.present();
             return;
@@ -495,6 +498,7 @@ pub const App = struct {
         }
         _ = gobject.Object.signals.notify.connect(window.as(gobject.Object), *App, onWindowNotify, self, .{});
         _ = gtk.Widget.signals.realize.connect(window.as(gtk.Widget), *App, onWindowRealize, self, .{});
+        _ = gtk.Widget.signals.unrealize.connect(window.as(gtk.Widget), *App, onWindowUnrealize, self, .{});
         _ = gtk.Widget.signals.destroy.connect(window.as(gtk.Widget), *App, onWindowDestroy, self, .{});
         _ = gtk.Window.signals.close_request.connect(window, *App, onCloseRequest, self, .{});
 
@@ -505,6 +509,13 @@ pub const App = struct {
         self.input.setActivityHandler(.{ .context = @ptrCast(self), .callback = onInputActivity });
         self.input.setPointerActivityHandler(.{ .context = @ptrCast(self), .callback = onInputPointerActivity });
         self.input.setReservedHandler(.{ .context = @ptrCast(self), .callback = onReservedAction });
+        // Settings consumes Escape through its own focus subtree; the window
+        // controller keeps Escape working when focus moves to the video or the
+        // fullscreen top bar.
+        const settings_escape = gtk.EventControllerKey.new();
+        settings_escape.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.EventControllerKey.signals.key_pressed.connect(settings_escape, *App, onWindowKeyPressed, self, .{});
+        window.as(gtk.Widget).addController(settings_escape.as(gtk.EventController));
         overlay.setChild(area.as(gtk.Widget));
         const bar_widget = self.control_bar.init(self.allocator, self.controlBarHandlers());
         const bar_motion = gtk.EventControllerMotion.new();
@@ -672,6 +683,7 @@ pub const App = struct {
     fn setPointerSuppressed(self: *App, suppressed: bool) void {
         self.control_bar.setPointerSuppressed(suppressed);
         self.playlist_panel.setPointerSuppressed(suppressed);
+        self.top_bar.setPointerSuppressed(suppressed);
     }
 
     fn onOverlayPointerPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *App) callconv(.c) void {
@@ -837,6 +849,7 @@ pub const App = struct {
             .seek_pressed = onSeekPressedAction,
             .seek_dragged = onSeekDraggedAction,
             .seek_released = onSeekReleasedAction,
+            .seek_cancelled = onSeekCancelledAction,
         };
     }
 
@@ -1675,6 +1688,16 @@ pub const App = struct {
         }
     }
 
+    fn onSeekCancelledAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        if (!self.seekbar.dragging) return;
+        self.seekbar.cancelDrag();
+        self.seek_latched = false;
+        self.seek_restarted = false;
+        self.control_bar.updateSeekView(self.seekbar.view());
+        self.showControlsActivity();
+    }
+
     fn formatZ(buffer: []u8, comptime fmt: []const u8, args: anytype) ?[:0]const u8 {
         if (buffer.len == 0) return null;
         const writable = buffer[0 .. buffer.len - 1];
@@ -1882,7 +1905,16 @@ pub const App = struct {
         if (self.ui_initialized) self.applyControlsVisibility();
     }
 
+    fn onWindowKeyPressed(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, modifiers: gdk.ModifierType, self: *App) callconv(.c) c_int {
+        if (self.shutting_down or !self.settings_visible) return 0;
+        if (keyval != gdk.KEY_Escape) return 0;
+        if (modifiers.control_mask or modifiers.alt_mask or modifiers.meta_mask or modifiers.super_mask) return 0;
+        self.setSettingsVisible(false);
+        return 1;
+    }
+
     fn onWindowRealize(_: *gtk.Widget, self: *App) callconv(.c) void {
+        if (self.shutting_down) return;
         const window = self.window orelse return;
         const native_surface = window.as(gtk.Native).getSurface() orelse return;
         self.clearWindowControls();
@@ -1915,6 +1947,12 @@ pub const App = struct {
         self.window_surface = null;
     }
 
+    fn onWindowUnrealize(_: *gtk.Widget, self: *App) callconv(.c) void {
+        // The unrealize signal runs before GTK destroys the GdkSurface in the
+        // class closure, so the capability handler can still be detached here.
+        self.clearWindowControls();
+    }
+
     fn onWindowDestroy(_: *gtk.Widget, self: *App) callconv(.c) void {
         // The surface owns the capability handler; do not disconnect from a
         // possibly-disposed surface during destroy.
@@ -1933,8 +1971,9 @@ pub const App = struct {
         const window = self.window orelse return;
         if (fullscreen) window.fullscreen() else window.unfullscreen();
         self.syncFullscreenChrome();
+        const had_top_bar_pointer = self.top_bar_hovered;
         self.top_bar_hovered = false;
-        if (self.controls_hovered or self.panel_hovered) {
+        if (self.controls_hovered or self.panel_hovered or had_top_bar_pointer) {
             self.setPointerSuppressed(true);
         }
         if (fullscreen) self.showControlsActivity();
@@ -2103,6 +2142,7 @@ pub const App = struct {
 
     fn onSurfaceContext(context: ?*anyopaque, ready: bool, detail: []const u8) void {
         const self: *App = @ptrCast(@alignCast(context orelse return));
+        if (self.shutting_down) return;
         self.surface_ready = ready;
         self.context_failed = !ready;
         self.pending.release(self.allocator, self.pendingLoader());
