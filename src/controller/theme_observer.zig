@@ -5,6 +5,7 @@ const gio = @import("gio2");
 const glib = @import("glib2");
 const gobject = @import("gobject2");
 const appearance = @import("appearance.zig");
+const bounded_file = @import("bounded_file.zig");
 
 pub const Callbacks = struct {
     context: *anyopaque,
@@ -15,6 +16,8 @@ const PortalReadKind = enum { color_scheme, reduced_motion };
 const PortalReadSlot = struct {
     observer: *ThemeObserver,
     kind: PortalReadKind,
+    generation: u64 = 0,
+    issued: u64 = 0,
 };
 
 /// Observes Pearl's published palette file and the desktop portal appearance
@@ -186,33 +189,18 @@ pub const ThemeObserver = struct {
 
     fn refreshPublished(self: *ThemeObserver) bool {
         const path = self.appearance_path orelse return false;
-        const file = gio.File.newForPath(path.ptr);
-        defer file.unref();
         var next = self.palette;
-        if (file.queryExists(null) == 0) {
-            next = null;
-        } else {
-            var err: ?*glib.Error = null;
-            const info = file.queryInfo("standard::size", .{}, null, &err) orelse {
-                if (err) |e| e.free();
-                return false;
-            };
-            defer info.unref();
-            if (err) |e| e.free();
-            const size = info.getSize();
-            if (size < 0 or size > appearance.max_published_bytes) return false;
-
-            var contents: [*]u8 = undefined;
-            var length: usize = 0;
-            if (glib.fileGetContents(path.ptr, &contents, &length, &err) == 0) {
-                if (err) |e| e.free();
-                return false;
+        if (bounded_file.readBounded(self.allocator, path, appearance.max_published_bytes)) |maybe_bytes| {
+            if (maybe_bytes) |bytes| {
+                defer self.allocator.free(bytes);
+                if (appearance.parsePublished(self.allocator, bytes)) |palette| {
+                    next = palette;
+                } else |_| {}
+            } else {
+                next = null;
             }
-            defer glib.free(@ptrCast(contents));
-            if (length > appearance.max_published_bytes) return false;
-            if (appearance.parsePublished(self.allocator, contents[0..length])) |palette| {
-                next = palette;
-            } else |_| {}
+        } else |_| {
+            return false;
         }
         const changed = !appearance.paletteEql(self.palette, next);
         self.palette = next;
@@ -238,6 +226,7 @@ pub const ThemeObserver = struct {
             return;
         };
         defer glib.Variant.unref(parameters);
+        slot.issued = slot.generation;
         gio.DBusConnection.call(
             connection,
             "org.freedesktop.portal.Desktop",
@@ -275,6 +264,12 @@ pub const ThemeObserver = struct {
         defer glib.Variant.unref(key_value);
         if (!variantIsType(key_value, "s")) return;
         const key = std.mem.span(key_value.getString(null));
+
+        if (std.mem.eql(u8, key, "color-scheme")) {
+            self.portal_read_color.generation +%= 1;
+        } else if (std.mem.eql(u8, key, "reduced-motion")) {
+            self.portal_read_motion.generation +%= 1;
+        }
 
         const wrapped = parameters.getChildValue(2);
         defer glib.Variant.unref(wrapped);
@@ -346,7 +341,7 @@ fn onPortalReadReady(
     if (err) |e| e.free();
     const value_reply = reply orelse return;
     defer glib.Variant.unref(value_reply);
-    if (self.shutting_down or value_reply.nChildren() == 0) return;
+    if (self.shutting_down or slot.issued != slot.generation or value_reply.nChildren() == 0) return;
     const child = value_reply.getChildValue(0);
     defer glib.Variant.unref(child);
     const value = unwrapVariant(child) orelse return;

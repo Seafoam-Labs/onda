@@ -219,7 +219,14 @@ pub const PlaylistPanel = struct {
         store.removeAll();
         self.entry_ids.clearRetainingCapacity();
         for (mirror.entries.items) |*entry| {
-            const object = gtk.StringObject.new(entry.displayLabel().ptr);
+            const label = entry.displayLabel();
+            const repaired = if (std.unicode.utf8ValidateSlice(label))
+                null
+            else
+                glib.utf8MakeValid(label.ptr, @intCast(label.len));
+            defer if (repaired) |text| glib.free(@ptrCast(text));
+            const text: [*:0]const u8 = if (repaired) |value| value else label.ptr;
+            const object = gtk.StringObject.new(text);
             store.append(object.as(gobject.Object));
             object.unref();
             self.entry_ids.append(self.allocator, entry.id) catch |err| {

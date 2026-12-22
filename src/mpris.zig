@@ -14,6 +14,8 @@ pub const IDENTITY: [:0]const u8 = "onda";
 pub const DESKTOP_ENTRY: [:0]const u8 = "org.aqueous.Onda";
 pub const MIN_RATE: f64 = 0.01;
 pub const MAX_RATE: f64 = 100.0;
+pub const MAX_METADATA_TEXT_BYTES: usize = 1024;
+pub const MAX_ARTISTS: usize = 32;
 
 const uri_schemes = [_][:0]const u8{ "file", "http", "https" };
 
@@ -88,6 +90,11 @@ const introspection_xml: [:0]const u8 =
 pub const PlaybackStatus = enum { playing, paused, stopped };
 pub const LoopStatus = enum { none, track, playlist };
 
+pub const SetPosition = struct {
+    track_id: []const u8,
+    position_us: i64,
+};
+
 pub const Action = union(enum) {
     next,
     previous,
@@ -96,7 +103,7 @@ pub const Action = union(enum) {
     stop,
     play,
     seek_relative: i64,
-    set_position: i64,
+    set_position: SetPosition,
     open_uri: []const u8,
     set_volume: f64,
     set_rate: f64,
@@ -263,6 +270,11 @@ fn formatTrackId(buffer: []u8, entry: *const playlist.Entry, index: usize) ?[:0]
     return formatZ(buffer, "/org/aqueous/Onda/Track/Index_{d}", .{index});
 }
 
+pub fn currentTrackId(buffer: []u8, st: *const state.State) ?[:0]const u8 {
+    const index = st.playlist.activeIndex() orelse return null;
+    return formatTrackId(buffer, &st.playlist.entries.items[index], index);
+}
+
 pub const Snapshot = struct {
     playback_status: PlaybackStatus = .stopped,
     loop_status: LoopStatus = .none,
@@ -321,38 +333,45 @@ pub const Snapshot = struct {
             try appendArtists(allocator, &snapshot.artists, artist);
         }
         if (st.metadata.album) |album| {
-            if (album.len > 0 and validUtf8(album)) {
-                snapshot.album = try allocator.dupeSentinel(u8, album, 0);
-            }
+            snapshot.album = try copyValidText(allocator, album, MAX_METADATA_TEXT_BYTES);
         }
 
         return snapshot;
     }
 };
 
-fn copyValidText(allocator: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error!?[:0]u8 {
-    if (text.len == 0 or !validUtf8(text)) return null;
-    return try allocator.dupeSentinel(u8, text, 0);
+fn copyValidText(allocator: std.mem.Allocator, text: []const u8, max_bytes: usize) std.mem.Allocator.Error!?[:0]u8 {
+    if (text.len == 0 or !validUtf8(text) or max_bytes == 0) return null;
+    const end = utf8PrefixLen(text, max_bytes);
+    if (end == 0) return null;
+    return try allocator.dupeSentinel(u8, text[0..end], 0);
+}
+
+fn utf8PrefixLen(text: []const u8, max_bytes: usize) usize {
+    if (text.len <= max_bytes) return text.len;
+    var end = max_bytes;
+    while (end > 0 and !validUtf8(text[0..end])) end -= 1;
+    return end;
 }
 
 fn titleFromState(allocator: std.mem.Allocator, st: *const state.State, entry: ?*const playlist.Entry) std.mem.Allocator.Error!?[:0]u8 {
     if (st.metadata.title) |text| {
-        if (try copyValidText(allocator, text)) |title| return title;
+        if (try copyValidText(allocator, text, MAX_METADATA_TEXT_BYTES)) |title| return title;
     }
     if (entry) |current| {
         if (current.title) |text| {
-            if (try copyValidText(allocator, text)) |title| return title;
+            if (try copyValidText(allocator, text, MAX_METADATA_TEXT_BYTES)) |title| return title;
         }
     }
     if (st.media_title) |text| {
-        if (try copyValidText(allocator, text)) |title| return title;
+        if (try copyValidText(allocator, text, MAX_METADATA_TEXT_BYTES)) |title| return title;
     }
     if (entry) |current| {
         const label = current.displayLabel();
-        if (try copyValidText(allocator, label)) |title| return title;
+        if (try copyValidText(allocator, label, MAX_METADATA_TEXT_BYTES)) |title| return title;
     }
     if (st.filename) |text| {
-        if (try copyValidText(allocator, text)) |title| return title;
+        if (try copyValidText(allocator, text, MAX_METADATA_TEXT_BYTES)) |title| return title;
     }
     return null;
 }
@@ -360,9 +379,9 @@ fn titleFromState(allocator: std.mem.Allocator, st: *const state.State, entry: ?
 fn appendArtists(allocator: std.mem.Allocator, artists: *std.ArrayList([:0]u8), raw: []const u8) std.mem.Allocator.Error!void {
     var iterator = std.mem.splitScalar(u8, raw, ';');
     while (iterator.next()) |part| {
+        if (artists.items.len >= MAX_ARTISTS) return;
         const trimmed = std.mem.trim(u8, part, " \t\r\n");
-        if (trimmed.len == 0 or !validUtf8(trimmed)) continue;
-        const owned = try allocator.dupeSentinel(u8, trimmed, 0);
+        const owned = try copyValidText(allocator, trimmed, MAX_METADATA_TEXT_BYTES) orelse continue;
         errdefer allocator.free(owned);
         try artists.append(allocator, owned);
     }
@@ -417,7 +436,7 @@ const DictBuilder = struct {
 fn newStringArray(items: anytype) *glib.Variant {
     var valid_count: usize = 0;
     for (items) |item| {
-        if (validUtf8(item)) valid_count += 1;
+        if (validUtf8(item) and item.len <= MAX_METADATA_TEXT_BYTES) valid_count += 1;
     }
     const child_type = glib.VariantType.new("s");
     defer glib.VariantType.free(child_type);
@@ -428,7 +447,7 @@ fn newStringArray(items: anytype) *glib.Variant {
     defer std.heap.c_allocator.free(children);
     var index: usize = 0;
     for (items) |item| {
-        if (!validUtf8(item)) continue;
+        if (!validUtf8(item) or item.len > MAX_METADATA_TEXT_BYTES) continue;
         children[index] = glib.Variant.newString(item.ptr);
         index += 1;
     }
@@ -448,11 +467,11 @@ fn buildMetadata(snapshot: *const Snapshot) *glib.Variant {
         if (length >= 0) dict.add("mpris:length", glib.Variant.newInt64(length));
     }
     if (snapshot.title) |title| {
-        if (validUtf8(title)) dict.add("xesam:title", glib.Variant.newString(title.ptr));
+        if (validUtf8(title) and title.len <= MAX_METADATA_TEXT_BYTES) dict.add("xesam:title", glib.Variant.newString(title.ptr));
     }
     if (snapshot.artists.items.len > 0) dict.add("xesam:artist", newStringArray(snapshot.artists.items));
     if (snapshot.album) |album| {
-        if (validUtf8(album)) dict.add("xesam:album", glib.Variant.newString(album.ptr));
+        if (validUtf8(album) and album.len <= MAX_METADATA_TEXT_BYTES) dict.add("xesam:album", glib.Variant.newString(album.ptr));
     }
     return dict.finish();
 }
@@ -940,7 +959,7 @@ pub const Mpris = struct {
             if (self.snapshot.length_us) |length| {
                 if (position > length) return;
             }
-            self.dispatch(.{ .set_position = position });
+            self.dispatch(.{ .set_position = .{ .track_id = track_id, .position_us = position } });
             return;
         }
         if (std.mem.eql(u8, method_name, "OpenUri")) {
@@ -1269,6 +1288,47 @@ test "mpris snapshot skips non-UTF-8 metadata strings" {
     try std.testing.expect(snapshot.album == null);
     const metadata = buildMetadata(&snapshot);
     defer glib.Variant.unref(metadata);
+}
+
+test "mpris metadata caps preserve UTF-8 boundaries" {
+    const allocator = std.testing.allocator;
+    const capped = (try copyValidText(allocator, "aé", 2)).?;
+    defer allocator.free(capped);
+    try std.testing.expectEqualStrings("a", capped);
+
+    var st: state.State = .{};
+    defer st.deinit(allocator);
+    const long = try allocator.alloc(u8, MAX_METADATA_TEXT_BYTES + 10);
+    defer allocator.free(long);
+    @memset(long, 'x');
+    st.metadata.title = try allocator.dupeSentinel(u8, long, 0);
+    st.metadata.album = try allocator.dupeSentinel(u8, long, 0);
+
+    var snapshot = try Snapshot.fromState(allocator, &st);
+    defer snapshot.deinit(allocator);
+    try std.testing.expectEqual(MAX_METADATA_TEXT_BYTES, snapshot.title.?.len);
+    try std.testing.expectEqual(MAX_METADATA_TEXT_BYTES, snapshot.album.?.len);
+}
+
+test "mpris current track id follows the active playlist entry" {
+    const allocator = std.testing.allocator;
+    var st: state.State = .{};
+    defer st.deinit(allocator);
+    try st.playlist.entries.append(allocator, .{
+        .filename = try allocator.dupeSentinel(u8, "/music/first.flac", 0),
+        .id = 7,
+    });
+    try st.playlist.entries.append(allocator, .{
+        .filename = try allocator.dupeSentinel(u8, "/music/second.flac", 0),
+    });
+
+    var buffer: [96]u8 = undefined;
+    st.playlist.pos = 0;
+    try std.testing.expectEqualStrings("/org/aqueous/Onda/Track/7", currentTrackId(&buffer, &st).?);
+    st.playlist.pos = 1;
+    try std.testing.expectEqualStrings("/org/aqueous/Onda/Track/Index_1", currentTrackId(&buffer, &st).?);
+    st.playlist.pos = null;
+    try std.testing.expect(currentTrackId(&buffer, &st) == null);
 }
 
 test "mpris snapshot projects track metadata and playlist navigation" {

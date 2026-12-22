@@ -970,9 +970,12 @@ pub const App = struct {
                 const text = formatZ(&buffer, "{d:.6}", .{seconds}) orelse return;
                 self.runCommand(&.{ "seek", text, "relative" });
             },
-            .set_position => |position_us| {
-                if (position_us < 0) return;
-                const seconds = @as(f64, @floatFromInt(position_us)) / 1_000_000.0;
+            .set_position => |request| {
+                if (request.position_us < 0) return;
+                var track_buffer: [96]u8 = undefined;
+                const current_track = mpris.currentTrackId(&track_buffer, &self.cache) orelse return;
+                if (!std.mem.eql(u8, request.track_id, current_track)) return;
+                const seconds = @as(f64, @floatFromInt(request.position_us)) / 1_000_000.0;
                 var buffer: [64]u8 = undefined;
                 const text = formatZ(&buffer, "{d:.6}", .{seconds}) orelse return;
                 self.runCommand(&.{ "seek", text, "absolute" });

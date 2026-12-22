@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 const std = @import("std");
-const gio = @import("gio2");
 const glib = @import("glib2");
 const appearance = @import("appearance.zig");
+const bounded_file = @import("bounded_file.zig");
 const player = @import("../player/player.zig");
 const settings = @import("settings.zig");
 
@@ -423,56 +423,13 @@ pub const LoadResult = struct {
     read_problem: ?ReadProblem = null,
 };
 
-const ReadError = error{ OutOfMemory, ReadFailed, FileTooLarge, NotRegular };
-
-fn readProblem(err: ReadError) ReadProblem {
+fn readProblem(err: bounded_file.ReadError) ReadProblem {
     return switch (err) {
         error.OutOfMemory => unreachable,
         error.ReadFailed => .io,
         error.FileTooLarge => .too_large,
         error.NotRegular => .not_regular,
     };
-}
-
-fn readFileBounded(allocator: std.mem.Allocator, path: [:0]const u8) ReadError!?[]u8 {
-    const file = gio.File.newForPath(path.ptr);
-    defer file.unref();
-
-    var err: ?*glib.Error = null;
-    const info = file.queryInfo("standard::type,standard::size", .{}, null, &err) orelse {
-        const problem = err orelse return error.ReadFailed;
-        defer problem.free();
-        if (glib.Error.matches(problem, gio.ioErrorQuark(), @backingInt(gio.IOErrorEnum.not_found)) != 0) return null;
-        return error.ReadFailed;
-    };
-    defer info.unref();
-    if (err) |e| e.free();
-    if (info.getFileType() != .regular) return error.NotRegular;
-    const size = info.getSize();
-    if (size < 0) return error.ReadFailed;
-    if (size > max_file_bytes) return error.FileTooLarge;
-
-    err = null;
-    const stream = file.read(null, &err) orelse {
-        if (err) |e| e.free();
-        return error.ReadFailed;
-    };
-    defer stream.unref();
-
-    var bytes: std.ArrayList(u8) = .empty;
-    errdefer bytes.deinit(allocator);
-    var buffer: [4096]u8 = undefined;
-    while (true) {
-        err = null;
-        const read = stream.as(gio.InputStream).read(&buffer, buffer.len, null, &err);
-        if (err) |e| e.free();
-        if (read < 0) return error.ReadFailed;
-        const count: usize = @intCast(read);
-        if (count == 0) break;
-        if (count > max_file_bytes - bytes.items.len) return error.FileTooLarge;
-        try bytes.appendSlice(allocator, buffer[0..count]);
-    }
-    return try bytes.toOwnedSlice(allocator);
 }
 
 fn writeAtomic(path: [:0]const u8, bytes: []const u8) !void {
@@ -495,7 +452,7 @@ fn writeAtomic(path: [:0]const u8, bytes: []const u8) !void {
 pub fn load(allocator: std.mem.Allocator, paths: Paths) error{OutOfMemory}!LoadResult {
     var replaced_invalid = false;
     var problem: ?ReadProblem = null;
-    if (readFileBounded(allocator, paths.main)) |maybe_bytes| {
+    if (bounded_file.readBounded(allocator, paths.main, max_file_bytes)) |maybe_bytes| {
         if (maybe_bytes) |bytes| {
             defer allocator.free(bytes);
             if (parse(allocator, bytes)) |prefs| {
@@ -513,7 +470,7 @@ pub fn load(allocator: std.mem.Allocator, paths: Paths) error{OutOfMemory}!LoadR
         replaced_invalid = true;
     }
 
-    if (readFileBounded(allocator, paths.last_good)) |maybe_bytes| {
+    if (bounded_file.readBounded(allocator, paths.last_good, max_file_bytes)) |maybe_bytes| {
         if (maybe_bytes) |bytes| {
             defer allocator.free(bytes);
             if (parse(allocator, bytes)) |prefs| {

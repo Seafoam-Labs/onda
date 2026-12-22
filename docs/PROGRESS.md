@@ -5,6 +5,38 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## MPRIS, theme and playlist hardening, December 22, 2026
+
+- Added `src/controller/bounded_file.zig`: shared preference/theme reads now
+  require a regular file, cap reads at the caller's limit while the file may
+  grow, distinguish missing files from I/O failures, and preserve
+  `OutOfMemory`. `preferences.zig` now uses it without changing its recovery
+  behavior.
+- `src/ui/playlist_panel.zig`: playlist labels are repaired with
+  `g_utf8_make_valid` before creating `GtkStringObject`, so non-UTF-8 filenames
+  cannot reach GTK's string model.
+- `src/controller/theme_observer.zig`: published palette reads use the bounded
+  regular-file helper. Portal `SettingChanged` events invalidate in-flight
+  `Read` replies with a per-slot generation, so a stale asynchronous reply
+  cannot overwrite a newer color-scheme or reduced-motion value.
+- `src/mpris.zig`, `src/app.zig`: `SetPosition` carries the requested track id
+  through the action and revalidates it against the current playlist entry
+  before dispatching the seek. MPRIS metadata strings are bounded to 1,024
+  bytes (UTF-8 boundary preserving), artist entries are capped, and both
+  snapshot construction and metadata export enforce the limits.
+- The published-palette retention behavior for invalid/oversized files is
+  unchanged: the last valid palette is retained until the §9.5 decision is
+  recorded.
+- Checks actually run:
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **123/123** (new MPRIS metadata-cap and
+    current-track-id checks).
+  - `zig build -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass.
+  - `zig fmt --check src`: clean.
+- Not run: live MPRIS `SetPosition`, portal theme changes, or non-UTF-8
+  playlist filenames in the GUI; left for the manual release smoke pass.
+
 ## Settings, preferences and MPRIS hardening, December 22, 2026
 
 - `src/controller/settings.zig`: startup-only `pause`/`fullscreen` effective
