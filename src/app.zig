@@ -1118,6 +1118,13 @@ pub const App = struct {
         restart_needed: *bool,
         applied: *std.ArrayList(AppliedOption),
     ) bool {
+        // "Start paused" is a next-start preference. Its mpv property mirrors
+        // the current playback state, so applying it here would pause or
+        // unpause the video that was playing when settings opened.
+        if (settings_model.isStartupOnlyOption(name)) {
+            restart_needed.* = true;
+            return true;
+        }
         const previous = self.player.getPropertyString(name) catch null;
         switch (self.player.applyRuntimeOption(name, value)) {
             .applied => {

@@ -623,6 +623,13 @@ pub fn specForId(id: SettingId) *const OptionSpec {
     unreachable;
 }
 
+/// Options whose mpv property mirrors transient runtime state rather than the
+/// next-start preference. `pause` backs the "Start paused" setting; applying it
+/// live would pause or unpause the current video when settings are saved.
+pub fn isStartupOnlyOption(name: []const u8) bool {
+    return std.mem.eql(u8, name, "pause");
+}
+
 pub const Playback = struct {
     keep_open: ?KeepOpen = null,
     keep_open_pause: ?bool = null,
@@ -1389,6 +1396,12 @@ pub fn defaultValueForOption(name: []const u8) ?Value {
         if (std.mem.eql(u8, spec.mpv_name, name)) return spec.default;
     }
     return null;
+}
+
+test "start paused is a startup-only option" {
+    try std.testing.expect(isStartupOnlyOption("pause"));
+    try std.testing.expect(!isStartupOnlyOption("keep-open"));
+    try std.testing.expect(!isStartupOnlyOption("fullscreen"));
 }
 
 test "playback catalog maps typed values to mpv options" {

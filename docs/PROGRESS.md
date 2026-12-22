@@ -5,6 +5,23 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Start paused is next-start only, December 21, 2026
+
+- `src/controller/settings.zig`: added `isStartupOnlyOption("pause")`; `pause`
+  backs the “Start paused” setting and mirrors transient playback state.
+- `src/app.zig`: settings saves skip live `mpv_set_property_string` for
+  startup-only options, so toggling “Start paused” cannot pause or unpause the
+  video that was playing when settings opened. The value is still persisted
+  for the next start, including removal of an old override. `fullscreen` is
+  not included; it remains a live Interface preference per §12.
+- Checks actually run:
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **116/116** (new startup-only option test).
+  - `zig fmt --check src/controller/settings.zig src/app.zig`: clean.
+- Not run: live settings save while paused. The code path is covered by the
+  startup-only classification test; a GUI save/close check remains for the
+  release smoke pass.
+
 ## Devario stable/nightly packaging variants, December 21, 2026
 
 - Replaced `packaging/Devario/onda-git/PKGBUILD` with the libpearl-style
