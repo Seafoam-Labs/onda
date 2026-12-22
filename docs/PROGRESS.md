@@ -5,6 +5,19 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## MPRIS loop-playlist force mapping, December 21, 2026
+
+- `src/mpris.zig`: `loopValueInfinite()` now recognizes mpv's `force` endless
+  loop mode alongside `inf`/`always`/`yes`. `loop-playlist=force` therefore
+  projects as MPRIS `LoopStatus.Playlist` instead of `None`, and a later
+  `Set(LoopStatus, "None")` can disable it.
+- Checks actually run:
+  - `zig build test -Dversion=0.0.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **117/117** (new force mapping test).
+  - `zig fmt --check src/mpris.zig`: clean.
+- Not run: a repeat of the headless D-Bus `force` reproducer; the pure mapping
+  is now covered by the unit test.
+
 ## Start paused is next-start only, December 21, 2026
 
 - `src/controller/settings.zig`: added `isStartupOnlyOption("pause")`; `pause`

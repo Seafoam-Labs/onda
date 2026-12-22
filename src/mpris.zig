@@ -143,7 +143,8 @@ fn loopValueInfinite(value: ?[]const u8) bool {
     if (text.len == 0) return false;
     return std.ascii.eqlIgnoreCase(text, "inf") or
         std.ascii.eqlIgnoreCase(text, "always") or
-        std.ascii.eqlIgnoreCase(text, "yes");
+        std.ascii.eqlIgnoreCase(text, "yes") or
+        std.ascii.eqlIgnoreCase(text, "force");
 }
 
 pub fn propertyAffectsSnapshot(name: []const u8) bool {
@@ -1183,6 +1184,15 @@ test "mpris maps mpv state into playback and loop enums" {
     allocator.free(st.loop_file.?);
     st.loop_file = null;
     st.loop_playlist = try allocator.dupeSentinel(u8, "inf", 0);
+    try std.testing.expectEqual(LoopStatus.playlist, loopStatus(&st));
+}
+
+test "mpris maps loop force values to endless loop status" {
+    const allocator = std.testing.allocator;
+    var st: state.State = .{};
+    defer st.deinit(allocator);
+    try std.testing.expect(loopValueInfinite("force"));
+    st.loop_playlist = try allocator.dupeSentinel(u8, "force", 0);
     try std.testing.expectEqual(LoopStatus.playlist, loopStatus(&st));
 }
 
