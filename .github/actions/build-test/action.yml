@@ -1,0 +1,27 @@
+name: Build and test
+description: Check, build and test onda against the installed libpearl package
+runs:
+  using: composite
+  steps:
+    - name: Verify pinned Zig version
+      shell: sh
+      run: test "$(zig version)" = "$(cat .zigversion)"
+
+    - name: Check formatting
+      shell: sh
+      run: zig fmt --check build.zig src
+
+    # build.zig.zon resolves libpearl from the ../libpearl sibling.
+    - name: Link the installed libpearl source
+      shell: sh
+      run: ln -sfn /usr/share/zig/libpearl ../libpearl
+
+    - name: Build and test
+      shell: sh
+      run: zig build install test -Dsystem-core=true -Doptimize=safe -Dcpu=baseline --summary all
+
+    - name: Validate desktop metadata
+      shell: sh
+      run: |
+        desktop-file-validate packaging/org.aqueous.Onda.desktop
+        appstreamcli validate --no-net packaging/org.aqueous.Onda.metainfo.xml
