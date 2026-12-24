@@ -103,7 +103,8 @@ pub const ControlBar = struct {
         scale.setDrawValue(0);
         const scale_widget = scale.as(gtk.Widget);
         scale_widget.setHexpand(1);
-        scale_widget.setFocusable(0);
+        // An unfocusable GtkScale still claims Tab focus and stops traversal here.
+        scale_widget.setCanFocus(0);
         scale_widget.setSensitive(0);
         seek_wrap.append(scale_widget);
 
