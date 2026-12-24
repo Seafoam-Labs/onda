@@ -5,6 +5,29 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Playback, theme and settings fixes, December 24, 2026
+
+- `src/ui/targetable.zig`: can-target patches hold a widget reference, because
+  track menu rows can be destroyed before the restore. This crashed after a
+  fullscreen toggle, a file change and quit.
+- `src/app.zig`: Play/Pause and MPRIS PlayPause restart the retained entry when
+  idle, as MPRIS Play does, and clear a pause left from before Stop.
+- `src/controller/theme_observer.zig`: portal values unwrap through nested
+  variants; `Settings.Read` nests its value twice, so dark was ignored at
+  startup.
+- `src/main.zig`: startup failures return a non-zero exit status.
+- `src/ui/settings_screen.zig`: a save error no longer pushes the footer out of
+  view.
+- `src/controller/preferences.zig`: Save refuses to overwrite preferences with a
+  newer schema version.
+- Checks actually run:
+  - `zig build` and `zig build test` with `-Doptimize=safe
+    -Dsystem-core=false`: pass, **127/127**; `zig fmt --check src`: clean.
+  - Headless Aqueous session with software rendering, against the previous
+    build: crash sequence, Stop then Play, startup theme, exit status and
+    refused saves.
+- Not run: hardware rendering.
+
 ## MPV config isolation, December 24, 2026
 
 - `src/controller/preferences.zig`: `Paths` now owns

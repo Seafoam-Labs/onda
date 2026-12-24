@@ -30,30 +30,31 @@ fn applyConfigDir(init: std.process.Init, args: anytype) void {
         failConfigDir("onda: unable to set XDG_CONFIG_HOME for --config-dir");
 }
 
-pub fn main(init: std.process.Init) void {
-    const args = init.minimal.args.toSlice(init.arena.allocator()) catch return;
+pub fn main(init: std.process.Init) u8 {
+    const args = init.minimal.args.toSlice(init.arena.allocator()) catch return 1;
     i18n.init(std.heap.c_allocator);
     defer i18n.deinit();
     applyConfigDir(init, args);
 
     gtk.init();
     pearl.init();
-    const display = gdk.Display.getDefault() orelse return;
+    const display = gdk.Display.getDefault() orelse return 1;
     gtk.IconTheme.getForDisplay(display).addResourcePath("/org/libpearl/icons");
 
     var state: app.App = undefined;
     state.init(display) catch |err| {
         std.log.err("onda init failed: {s}", .{@errorName(err)});
-        return;
+        return 1;
     };
     defer state.deinit();
 
     const allocator = std.heap.c_allocator;
-    const argv = allocator.alloc(?[*:0]u8, args.len + 1) catch return;
+    const argv = allocator.alloc(?[*:0]u8, args.len + 1) catch return 1;
     defer allocator.free(argv);
     for (args, 0..) |arg, index| argv[index] = @constCast(arg.ptr);
     argv[args.len] = null;
-    _ = state.run(@intCast(args.len), @ptrCast(argv.ptr));
+    const status = state.run(@intCast(args.len), @ptrCast(argv.ptr));
+    return std.math.cast(u8, status) orelse 1;
 }
 
 test {

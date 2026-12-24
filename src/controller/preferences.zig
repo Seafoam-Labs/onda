@@ -492,7 +492,26 @@ pub fn load(allocator: std.mem.Allocator, paths: Paths) error{OutOfMemory}!LoadR
     return .{ .preferences = .{}, .source = .defaults, .replaced_invalid = replaced_invalid, .read_problem = problem };
 }
 
+fn savedByNewerVersion(allocator: std.mem.Allocator, path: [:0]const u8) error{OutOfMemory}!bool {
+    const maybe_bytes = bounded_file.readBounded(allocator, path, max_file_bytes) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return false,
+    };
+    const bytes = maybe_bytes orelse return false;
+    defer allocator.free(bytes);
+    const parsed = std.json.parseFromSlice(struct { version: u32 }, allocator, bytes, .{
+        .ignore_unknown_fields = true,
+    }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return false,
+    };
+    defer parsed.deinit();
+    return parsed.value.version > schema_version;
+}
+
 pub fn save(allocator: std.mem.Allocator, paths: Paths, prefs: *const Preferences) !void {
+    if (try savedByNewerVersion(allocator, paths.main)) return error.NewerVersion;
+
     const bytes = try serialize(allocator, prefs);
     defer allocator.free(bytes);
 
@@ -877,6 +896,35 @@ test "preferences storage persists, recovers last-good, and falls back to defaul
     defer reset.preferences.deinit(allocator);
     try std.testing.expectEqual(LoadSource.defaults, reset.source);
     try std.testing.expect(reset.replaced_invalid);
+}
+
+test "preferences save keeps a file from a newer version" {
+    const allocator = std.testing.allocator;
+    const dir_ptr = glib.Dir.makeTmp(null, null) orelse return error.SkipZigTest;
+    defer {
+        _ = glib.rmdir(dir_ptr);
+        glib.free(@ptrCast(dir_ptr));
+    }
+    var paths = try Paths.initDir(allocator, std.mem.span(dir_ptr));
+    defer {
+        const parent = glib.pathGetDirname(paths.main.ptr);
+        _ = glib.remove(paths.main.ptr);
+        _ = glib.remove(paths.last_good.ptr);
+        _ = glib.rmdir(parent);
+        glib.free(@ptrCast(parent));
+        paths.deinit(allocator);
+    }
+
+    var prefs: Preferences = .{};
+    defer prefs.deinit(allocator);
+    try save(allocator, paths, &prefs);
+
+    const newer = "{\"version\":3,\"future\":{\"key\":true}}";
+    try writeAtomic(paths.main, newer);
+    try std.testing.expectError(error.NewerVersion, save(allocator, paths, &prefs));
+    const kept = (try bounded_file.readBounded(allocator, paths.main, max_file_bytes)).?;
+    defer allocator.free(kept);
+    try std.testing.expectEqualStrings(newer, kept);
 }
 
 test "preferences reject non-regular and oversized files" {
