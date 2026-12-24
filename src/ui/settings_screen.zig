@@ -366,6 +366,9 @@ pub const SettingsScreen = struct {
         footer_widget.setHexpand(1);
         const error_label = pearl.widgets.label("", null);
         error_label.setWrap(1);
+        // Bounds the height requested at minimum width, which hid the footer.
+        error_label.setEllipsize(.end);
+        error_label.setLines(2);
         const error_widget = error_label.as(gtk.Widget);
         error_widget.addCssClass("onda-settings-error");
         error_widget.setHexpand(1);
