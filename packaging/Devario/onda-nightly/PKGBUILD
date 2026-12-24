@@ -3,7 +3,7 @@
 # main directly. Provides onda so dependencies resolve against the nightly
 # build; stable and legacy -git packages conflict so only one is installed.
 pkgname=onda-nightly
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc='Media player for Pearl with an embedded libmpv engine (nightly prerelease)'
 arch=('x86_64')
@@ -22,7 +22,7 @@ sha256sums=('SKIP')
 
 pkgver() {
     cd "$srcdir/onda"
-    printf '0.0.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+    printf '0.1.1.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 prepare() {

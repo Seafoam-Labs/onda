@@ -2,7 +2,7 @@
 # `v<version>` tag archive; the nightly variant tracks the rolling
 # `v<version>-nightly` prerelease tag. Legacy -git packages are replaced.
 pkgname=onda
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc='Media player for Pearl with an embedded libmpv engine'
 arch=('x86_64')

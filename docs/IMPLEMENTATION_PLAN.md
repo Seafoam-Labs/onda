@@ -811,7 +811,7 @@ during playback exits cleanly via this sequence.
 
 ### 11.1 `build.zig.zon`
 
-- name `onda`, version `0.1.0`, `minimum_zig_version = "0.17.1"`, fingerprint.
+- name `onda`, version `0.1.1`, `minimum_zig_version = "0.17.1"`, fingerprint.
 - dependencies:
   - `gobject`: identical url+hash to libpearl's (§2) so instances unify.
   - `translate_c`: identical url+hash to libpearl's (§2).
