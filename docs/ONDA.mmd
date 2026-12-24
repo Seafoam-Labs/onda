@@ -12,18 +12,18 @@ flowchart TB
         end
         subgraph MPVT["mpv's own threads"]
             RC["Render context<br/>vo=libmpv, OpenGL,<br/>advanced control off,<br/>epoxy_eglGetProcAddress"]
-            CORE["mpv core (upstream defaults)<br/>decoding, hwdec, subtitles, audio sync,<br/>seeking, playlist, key/mouse bindings,<br/>scripts, console/stats/select, user config"]
+            CORE["mpv core (upstream defaults)<br/>decoding, hwdec, subtitles, audio sync,<br/>seeking, playlist, key/mouse bindings,<br/>scripts, console/stats/select, Onda-scoped config"]
         end
     end
     U["User<br/>keyboard, mouse, dropped files"]
-    F["Files, streams, URLs<br/>+ user mpv.conf / input.conf / scripts"]
+    F["Files, streams, URLs<br/>+ Onda-scoped mpv.conf / input.conf / scripts"]
     D["Display server<br/>Wayland or X11"]
 
     U -->|"keyboard, mouse"| IN
     U -->|"dropped files"| UI
     BOOT -->|"builds window + top bar + interface"| UI
     BOOT -->|"loads preferences schema v2<br/>+ last-good recovery"| C
-    BOOT -->|"mpv_create + 7 overrides<br/>(idle, terminal, osc, osd-level, vo, config, input-default-bindings),<br/>initialize; pending FIFO until realize"| P
+    BOOT -->|"mpv_create + config-dir + §5.1 overrides<br/>(idle, terminal, osc, osd-level, vo, config, input-default-bindings),<br/>initialize + reassert overrides; pending FIFO until realize"| P
     IN -->|"reserved GUI keys<br/>(open, quit, settings toggle)"| UI
     IN -->|"all other keys + mouse,<br/>forwarded (keyboard except Tab; pointer over video;<br/>paused while settings screen is open)"| P
     UI -->|"user actions: open (replace), drop (append),<br/>chooser (GtkFileChooserNative), controls, settings save/cancel"| C

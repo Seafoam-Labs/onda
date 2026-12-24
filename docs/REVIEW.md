@@ -3,6 +3,20 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## MPV config isolation amendment — accepted December 24, 2026
+
+- Reviewer: project maintainer
+- Change: mpv configuration is loaded from
+  `$XDG_CONFIG_HOME/onda/mpv` only via `config-dir`; global `/etc/mpv`,
+  `~/.config/mpv`, and `MPV_HOME` are ignored. `config=yes` remains so
+  Onda-scoped `mpv.conf`, `input.conf`, and scripts are available. The
+  non-`config-dir` §5.1 overrides are applied before `mpv_initialize` and
+  re-applied as properties afterward, so scoped config cannot override the
+  embedding or presentation contract. `config-dir` is reserved from
+  Settings → Advanced and preferences files.
+- Sections updated: §1, §1.1, §2, §3, §5.1, §6.1, §7.4, §9.1, §10.2, §14
+- Diagram: updated config/scoping labels and the player startup edge
+
 ## Environment pins and version option amendment — accepted December 22, 2026
 
 - Reviewer: project maintainer

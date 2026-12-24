@@ -16,14 +16,15 @@ onda is **only an mpv wrapper**. It embeds libmpv in-process and presents a
 libpearl (Pearl) interface. It holds **no playback logic**.
 
 - **mpv owns all playback semantics**: decoding, hwdec, subtitles, audio sync,
-  seeking, playlist behaviour, key/mouse bindings, scripts, user configuration.
+  seeking, playlist behaviour, key/mouse bindings, scripts, Onda-scoped user
+  configuration.
 - **onda is a projection + command sender**: the GUI reads mpv state (read-only
   cache) and issues *standard mpv commands*. It never reimplements or alters what
   mpv does.
 - **Support all mpv functionality**: the wrapper exposes a generic
   command/property/option passthrough, so any mpv capability is reachable — through
   the GUI projection, through mpv's own console/scripts (kept loaded), or through
-  the user's `input.conf`. The GUI is a *phased projection*, not a ceiling on
+  the Onda-scoped `input.conf`. The GUI is a *phased projection*, not a ceiling on
   capability. Unprojected features remain available via mpv itself.
 - **Never create new player functionality**: no seekbar previews, no chapter
   auto-skip, no resume-position logic, no custom playlist semantics, no Haruna/
@@ -33,16 +34,18 @@ libpearl (Pearl) interface. It holds **no playback logic**.
 
 | Class | Deviation | Why |
 | --- | --- | --- |
-| Embedding essentials | `idle=yes`, `terminal=no`, `vo=libmpv`, `config=yes`, `input-default-bindings=yes` | A GUI player must survive EOF/no-file, has no terminal, and the render API requires the libmpv VO. libmpv disables config and default bindings by default; onda restores them to match upstream CLI behavior. |
+| Embedding essentials | `idle=yes`, `terminal=no`, `vo=libmpv`, `config=yes`, `input-default-bindings=yes` | A GUI player must survive EOF/no-file, has no terminal, and the render API requires the libmpv VO. libmpv disables config and default bindings by default; Onda restores them within its scoped config directory. |
+| Config isolation | `config-dir=$XDG_CONFIG_HOME/onda/mpv`; global mpv config ignored; non-`config-dir` §5.1 overrides re-applied after init | CLI-oriented `mpv.conf` must not break the embedded GUI or open a standalone mpv window. Onda-scoped config files remain available as an explicit opt-in. |
 | Presentation substitution | `osc=no`, `osd-level=0`; libpearl chrome + Pearl feedback toasts | "Pragmatic Pearl": replace mpv's drawn-in-video OSC/OSD with Pearl widgets. |
 | GUI-only accelerators | Tiny reserved key set (§7.4) | mpv binds nothing for open/prefs/quit-GUI; these are onda's own GUI actions. |
 | GUI lifecycle | Single instance, CLI forwarding, pending queue (§10) | Process/window management is the embedder's job, not mpv's. |
 
-Everything else — playback, bindings, scripts, `mpv.conf`, `input.conf`, hwdec
-policy, keep-open, volume-max, ytdl — stays at **upstream defaults** and is loaded
-as upstream loads it. User configuration may change anything. (Only `config` and
-`input-default-bindings` are restored to `yes`, undoing libmpv API defaults that
-would otherwise hide upstream behavior.)
+Everything else — playback, bindings, scripts, hwdec policy, keep-open,
+volume-max, ytdl — stays at **upstream defaults** unless changed by mpv config in
+Onda's scoped directory. Onda loads `mpv.conf`, `input.conf`, and scripts only
+from `$XDG_CONFIG_HOME/onda/mpv`; the global CLI mpv configuration (`/etc/mpv`,
+`~/.config/mpv`, `MPV_HOME`) is ignored. Configuration in Onda's directory may
+change non-reserved behavior, but the §5.1 overrides remain authoritative.
 
 ### 1.2 Visual identity boundary (Pragmatic Pearl)
 
@@ -72,9 +75,10 @@ persistent chrome and common feedback are Pearl.
 - libmpv 0.42 API defaults differ from the CLI: `config=no`,
   `input-default-bindings=no`, `input-vo-keyboard=no`; `hwdec=no`,
   `keep-open=no`, `ytdl=yes`, `volume-max=130`, `load-scripts=yes`. onda sets
-  `config=yes` and `input-default-bindings=yes` (§5.1) so config files, scripts
-  and default bindings load as upstream expects; default key bindings remain
-  inert without `input-default-bindings=yes`.
+  `config=yes`, `config-dir=$XDG_CONFIG_HOME/onda/mpv`, and
+  `input-default-bindings=yes` (§5.1) so Onda-scoped config files, scripts and
+  default bindings load while the global CLI mpv configuration is ignored;
+  default key bindings remain inert without `input-default-bindings=yes`.
 - libpearl **0.1.3** installed (seafoam-labs repo):
   - core: `/usr/lib/libpearl-1.so.0.1.0` (soname `libpearl-1.so.0`)
   - data: `/usr/share/libpearl/1/{style.css,icons}`
@@ -107,12 +111,15 @@ persistent chrome and common feedback are Pearl.
    shared `libpearl-1` core while `false` builds the core in-tree. Reuse
    libpearl's exact gobject + translate_c pins.
 2. **Fidelity principle** (§1). Supersedes the earlier Celluloid-baseline framing.
-3. **Load everything upstream loads**: libmpv defaults `config=no` and
-   `input-default-bindings=no`; onda overrides both to `yes` (§5.1) so
-   `mpv.conf`, `input.conf`, user scripts and default key bindings are active
-   as in the upstream CLI.
+3. **Load Onda-scoped mpv configuration**: libmpv defaults `config=no` and
+   `input-default-bindings=no`; onda overrides both to `yes` and sets
+   `config-dir=$XDG_CONFIG_HOME/onda/mpv` (§5.1) so Onda-scoped `mpv.conf`,
+   `input.conf`, scripts and default key bindings are active. The global CLI mpv
+   configuration and `MPV_HOME` are ignored.
 4. **Minimal option overrides** (§5.1) + presentation overrides (`osc=no`,
-   `osd-level=0`). Everything else upstream default. (Supersedes locked Celluloid bundle.)
+   `osd-level=0`). Everything else upstream default unless changed by
+   Onda-scoped config. The §5.1 overrides are re-applied after `mpv_initialize`
+   so scoped config cannot override them. (Supersedes locked Celluloid bundle.)
 5. **Render path**: port Celluloid's GtkGLArea + render-API mechanics (§6).
 6. **Sync commands** + Zig error-set mapping; failures via libpearl `status(.failure)`;
    `log-message` observer for diagnostics.
@@ -180,11 +187,15 @@ One process, two thread zones (see `docs/ONDA.mmd`). Modules:
 
 ### 5.1 Option overrides (the complete set)
 
-Set via `mpv_set_option_string` **before** `mpv_initialize`. Nothing else is
-overridden; user config loads normally and may change anything.
+Set via `mpv_set_option_string` **before** `mpv_initialize`. `config-dir` is
+consumed during initialization; the remaining overrides are re-applied with
+`mpv_set_property_string` immediately afterward because mpv parses config files
+during initialization. Nothing else is fixed; Onda-scoped config may change the
+remaining options.
 
 | Option | Value | Class |
 | --- | --- | --- |
+| `config-dir` | `$XDG_CONFIG_HOME/onda/mpv` | embedding |
 | `idle` | `yes` | embedding |
 | `terminal` | `no` | embedding |
 | `osc` | `no` | presentation |
@@ -193,14 +204,24 @@ overridden; user config loads normally and may change anything.
 | `config` | `yes` | embedding |
 | `input-default-bindings` | `yes` | embedding |
 
+`config-dir` forces mpv to load configuration only from Onda's directory; the
+global `/etc/mpv`, `~/.config/mpv`, and `MPV_HOME` directories are ignored.
+`config=yes` then loads Onda-scoped `mpv.conf`, `input.conf`, and scripts. The
+directory is optional; create `$XDG_CONFIG_HOME/onda/mpv` to supply scoped
+files. `config-dir` is reserved and cannot be set from Settings → Advanced or a
+preferences file.
+
 `vo=libmpv` must be set explicitly: on mpv 0.42, auto-probing skips `libmpv`
 outside macOS and would create a standalone VO even with a render context
-(§6.1). `config=yes` and `input-default-bindings=yes` restore upstream CLI
-loading behavior disabled by libmpv API defaults (§2, §3.3). Do not set any
-other `vo`, and **do not** set `config=no`, `input-default-bindings=no`,
-`hwdec`, `keep-open`, `ytdl`, `volume-max`, `input-cursor`, `load-scripts=no` —
-these stay upstream. (hwdec default is `no`; Phase 1 enables it temporarily to
-verify interop, §6.6.)
+(§6.1). The post-init reapplication keeps `vo` and the other overrides
+authoritative even if an Onda-scoped config tries to change them.
+`config=yes` and `input-default-bindings=yes` restore config-file and default
+binding loading within Onda's scoped directory, undoing libmpv API defaults
+(§2, §3.3). Do not set any other `vo`, and **do not** set `config=no`,
+`input-default-bindings=no`, `hwdec`, `keep-open`, `ytdl`, `volume-max`,
+`input-cursor`, `load-scripts=no` — these stay upstream unless changed through
+Onda-scoped configuration. (hwdec default is `no`; Phase 1 enables it
+temporarily to verify interop, §6.6.)
 
 ### 5.2 Command API (sync)
 
@@ -355,6 +376,9 @@ below; anything unverified is **[PROBE]**.
 - `MPV_RENDER_PARAM_ADVANCED_CONTROL=10` stays **off** (default). With it off,
   `mpv_render_context_update()` is optional but onda calls it to check
   `MPV_RENDER_UPDATE_FRAME` before rendering.
+- `vo=libmpv` is set before initialization and reasserted after
+  `mpv_initialize`, before any file load, because Onda-scoped mpv config is
+  parsed during initialization (§5.1).
 
 ### 6.2 GL area setup
 
@@ -505,8 +529,9 @@ defaults:
 | `Ctrl+Q` | quit (`quit`) |
 | `Ctrl+,` | toggle settings screen (Phase 5) |
 
-- Documented collision risk: a user `input.conf` binding these combos loses them
-  to the GUI. Acceptable, minimal. Keep the set tiny; do not add playback shortcuts.
+- Documented collision risk: an Onda-scoped `input.conf` binding these combos
+  loses them to the GUI. Acceptable, minimal. Keep the set tiny; do not add
+  playback shortcuts.
 - `Tab`/`Shift+Tab` remain GTK focus traversal; all other keys follow §7.2.
 
 ### 7.5 Property bridges (mpv binding → GTK window action)
@@ -632,11 +657,11 @@ The binding stays mpv's; the window action is onda's projection.
   `embeddedfonts`, `sub-font-size`, `sub-pos`, `sub-delay`), Interface (theme
   modes, bottom-bar visibility, Start fullscreen, cursor auto-hide) and
   Advanced (extra `mpv_options` editor). Player settings are explicit overrides
-  over mpv effective values/`mpv.conf`; untouched controls are not persisted;
-  non-toggle controls (dropdowns, sliders, spin buttons, text) have a
+  over mpv effective values/Onda-scoped `mpv.conf`; untouched controls are not
+  persisted; non-toggle controls (dropdowns, sliders, spin buttons, text) have a
   reset/clear-override action restoring catalog defaults; unrecognized effective
-  choice values from `mpv.conf` display as `Current mpv value (...)` and are
-  preserved unless changed; empty language-list text is a valid explicit
+  choice values from Onda-scoped `mpv.conf` display as `Current mpv value (...)`
+  and are preserved unless changed; empty language-list text is a valid explicit
   override distinct from Reset.
 - libpearl has no overlay style tokens (`theme/style.zig` Tokens covers
   component radii/borders/padding/shadow/motion only). Fallback: onda-local CSS
@@ -754,10 +779,10 @@ The binding stays mpv's; the window action is onda's projection.
   caller's stderr, still start.
 - `--config-dir=DIR` test override: parsed before `gtk.init` and exported as
   `XDG_CONFIG_HOME` for this process only (resolved against the process `cwd`)
-  so GTK settings/theme and mpv user config are read from `DIR` without touching
-  the user's config. Empty `DIR` or resolution/export failure prints an error
-  and exits nonzero. `--` ends option parsing; recognized option is not reported
-  as unknown.
+  so GTK settings/theme, Onda preferences, and Onda-scoped mpv config are read
+  from `DIR` without touching the user's config. Empty `DIR` or
+  resolution/export failure prints an error and exits nonzero. `--` ends option
+  parsing; recognized option is not reported as unknown.
 
 ### 10.3 Pending queue (load gate)
 
@@ -786,7 +811,7 @@ during playback exits cleanly via this sequence.
 
 ### 11.1 `build.zig.zon`
 
-- name `onda`, version `0.0.0`, `minimum_zig_version = "0.17.1"`, fingerprint.
+- name `onda`, version `0.1.0`, `minimum_zig_version = "0.17.1"`, fingerprint.
 - dependencies:
   - `gobject`: identical url+hash to libpearl's (§2) so instances unify.
   - `translate_c`: identical url+hash to libpearl's (§2).
@@ -962,8 +987,12 @@ retained. No verification tasks are open.
 - **libpearl settings page / window / menu constructors** → only primitives
   (disclosure/formRow/section/menuItem); assemble pages yourself.
 - **`config=no` / `input-default-bindings=no` / `hwdec=auto-safe` / `keep-open=always`
-  / `ytdl=no`** → NOT set; `config=yes` and `input-default-bindings=yes` are set
-  to restore upstream behavior (§5.1). Only §5.1 overrides.
+  / `ytdl=no`** → NOT set; `config=yes`, `config-dir=$XDG_CONFIG_HOME/onda/mpv`,
+  and `input-default-bindings=yes` isolate config to Onda and keep default
+  bindings active (§5.1). Only §5.1 overrides are authoritative.
+- **Global `~/.config/mpv` / `/etc/mpv` / `MPV_HOME`** → not loaded; `config-dir`
+  scopes mpv configuration to Onda. Do not set `config=no`; Onda-scoped
+  `mpv.conf`, `input.conf`, and scripts remain supported.
 - **onda shortcut table / onda mouse gestures** → mpv owns bindings; onda forwards
   (§7) + tiny reserved GUI set only.
 - **GDK autorepeat / double-click forwarded as-is** → drop autorepeat (mpv repeats);

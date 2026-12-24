@@ -449,7 +449,7 @@ test "restart-only option classification covers known startup options" {
     try std.testing.expect(!isRestartOnlyOption("cursor-autohide"));
 }
 
-test "option overrides are exactly the spec §5.1 set" {
+test "static option overrides and config-dir cover the spec §5.1 set" {
     try std.testing.expectEqual(@as(usize, 7), option_overrides.len);
     try std.testing.expect(isReservedOption("config-dir"));
     try std.testing.expectEqualStrings("idle", option_overrides[0].name);
