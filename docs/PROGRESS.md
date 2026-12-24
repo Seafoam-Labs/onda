@@ -5,6 +5,18 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## CI on Devario and Arch, December 24, 2026
+
+- `.github/workflows/ci.yml` checks pull requests and `main` in a Devario and an
+  Arch container, using the packaged libpearl from the `devario-core` and
+  `seafoam-labs` repositories.
+- `.github/actions/build-test` holds the shared steps: Zig version, formatting,
+  build and unit tests with the Devario recipe's options, desktop entry and
+  metainfo validation.
+- The Devario job installs `libatomic` itself: a packaged dependency loads it
+  without declaring it, and the unit tests could not start without it.
+- Checks actually run: both jobs on the pull request.
+
 ## Playback, theme and settings fixes, December 24, 2026
 
 - `src/ui/targetable.zig`: can-target patches hold a widget reference, because

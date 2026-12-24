@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  devario:
+    name: Build and test (Devario)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/seafoam-labs/devario@sha256:c98a085dd99be6c1dd16bc3925f96ac3d6cec43c71fd1bfbaf435f8269dbc16a
+      # Upgrading packages the image ships fails on the overlay filesystem, see
+      # Known issues in devario-os docs/CONTAINERS.md.
+      volumes:
+        - shelly-lib:/var/lib/shelly
+        - shelly-cache:/var/cache/shelly
+    steps:
+      # GitHub bypasses the image entrypoint, which creates the package keyring.
+      - name: Set up the package keyring
+        run: devario-container-entrypoint true
+
+      - name: Install build dependencies
+        run: |
+          # libatomic is loaded by a dependency that does not declare it.
+          install() {
+            shelly sync -n && shelly install standard -n --needed \
+              zig pkgconf libpearl mpv-full gtk4 libepoxy graphene libpng \
+              libarchive curl desktop-file-utils appstream libatomic
+          }
+          # Mirrors stall at times; finished downloads are kept between tries.
+          install || install || install
+
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build and test
+        uses: ./.github/actions/build-test
+
+  arch:
+    name: Build and test (Arch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: archlinux@sha256:4e77cf2ea5f410e6f8be5abf93ccf17ce2436e87a138c167208356711a405dbd
+    steps:
+      - name: Add the seafoam-labs repository
+        env:
+          KEY: BB62CD2725FD8E25558F900A84F94F672976872C
+        run: |
+          pacman-key --init
+          pacman-key --populate archlinux
+          curl -fsSL -o /tmp/seafoam.asc https://mirrors.seafoam-labs.org/seafoam-labs/default.asc
+          pacman-key --add /tmp/seafoam.asc
+          pacman-key --lsign-key "$KEY"
+          printf '\n[seafoam-labs]\nSigLevel = Required\nServer = https://mirrors.seafoam-labs.org/seafoam-labs/$arch\n' >> /etc/pacman.conf
+
+      - name: Install build dependencies
+        run: |
+          install() {
+            pacman -Syu --noconfirm --needed \
+              zig pkgconf seafoam-labs/libpearl mpv gtk4 libepoxy graphene \
+              libpng libarchive curl desktop-file-utils appstream
+          }
+          # Mirrors stall at times; finished downloads are kept between tries.
+          install || install || install
+
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build and test
+        uses: ./.github/actions/build-test
