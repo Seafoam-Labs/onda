@@ -51,8 +51,8 @@ change non-reserved behavior, but the §5.1 overrides remain authoritative.
 
 | Surface | Drawn by | Styled by | Input |
 | --- | --- | --- | --- |
-| Top bar, bottom transport bar, seekbar, volume, play/pause, track menus, playlist panel, settings screen, dialogs, error/loading, feedback toasts | **GTK (libpearl widgets)** | **libpearl** | GTK for pointer activation; playback keys still forwarded to mpv except Tab traversal (and while the settings screen is open) |
-| Video frame | mpv render API | mpv | mpv bindings (keyboard forwarded except Tab and while settings is open; mouse over video) |
+| Top bar, bottom transport bar, seekbar, volume, play/pause, track menus, playlist panel, settings screen, dialogs, error/loading, feedback toasts | **GTK (libpearl widgets)** | **libpearl** | GTK for pointer activation and for Enter/Space on a button reached with Tab; other keys still forwarded to mpv except Tab traversal (and while the settings screen is open) |
+| Video frame | mpv render API | mpv | mpv bindings (keyboard forwarded except Tab, Enter/Space on a button reached with Tab, and while settings is open; mouse over video) |
 | Subtitles | mpv (into video) | mpv / user sub options | — (content; never restyled) |
 | mpv console (`), stats (i), select (g-…), their OSD | **mpv (kept loaded)** | **mpv** | mpv (passthrough) |
 
@@ -127,7 +127,8 @@ persistent chrome and common feedback are Pearl.
    when duration unknown.
 8. **Input**: mpv owns all playback bindings + mouse; while the settings screen
    is closed keyboard is forwarded regardless of which control widget has focus,
-   reserving only Tab/Shift+Tab for GTK focus traversal; while the settings
+   reserving only Tab/Shift+Tab for GTK focus traversal and Enter/Space for a
+   button reached with Tab; while the settings
    screen is open keyboard events stay with GTK widgets for text entry and focus
    navigation, while reserved GUI combos (§7.4) and Escape still work; pointer
    input is bounded by overlay/widget hit areas; tiny reserved GUI key set (§7).
@@ -503,10 +504,14 @@ buttons that issue standard mpv commands.
 - `Tab` and `Shift+Tab` (without Ctrl/Alt/Meta) are reserved for GTK focus
   traversal and are not forwarded to mpv. GUI-only reserved combos (§7.4) are
   checked before forwarding.
-- When the settings screen is closed, keyboard activation of focused GTK
-  controls does not apply; overlay buttons are activated via pointer while
-  keyboard playback bindings always reach mpv. Settings-screen controls are
-  keyboard accessible because forwarding is paused there.
+- When the settings screen is closed, `Enter` and `Space` (main or keypad,
+  without modifiers) press the focused button if it was reached with `Tab`, and
+  are not forwarded to mpv. A click anywhere in the window ends this until the
+  next `Tab`, so `SPACE` still reaches mpv after clicking a control. Buttons in
+  hidden overlays are never pressed. All other keys, and all keys while a
+  slider, a playlist row or the video has focus, still reach mpv.
+  Settings-screen controls are keyboard accessible because forwarding is paused
+  there.
 
 ### 7.3 Cursor autohide
 
@@ -519,7 +524,8 @@ buttons that issue standard mpv commands.
 ### 7.4 Reserved GUI key set (the only key-level deviation)
 
 GUI-only actions mpv does not bind. Checked **first** for keyboard events;
-everything else follows §7.2 (forwarded to mpv except `Tab`/`Shift+Tab` focus
+everything else follows §7.2 (forwarded to mpv except `Enter`/`Space` on a
+button reached with `Tab`, `Tab`/`Shift+Tab` focus
 traversal and while the settings screen is open). Combos verified unbound in mpv
 defaults:
 

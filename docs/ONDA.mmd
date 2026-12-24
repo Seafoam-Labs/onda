@@ -2,7 +2,7 @@ flowchart TB
     subgraph PROC["onda process (org.aqueous.Onda)"]
         subgraph MAIN["Main thread: every GTK, libpearl and libmpv call"]
             BOOT["Bootstrap<br/>GApplication (single instance, CLI forwarding + --config-dir override),<br/>window, libpearl init + Style, preferences schema v2 + last-good"]
-            IN["Input handling<br/>mpv owns bindings + mouse; keyboard forwarded<br/>regardless of control focus except Tab;<br/>reserved Ctrl+O / Ctrl+Q / Ctrl+,; settings screen uses GTK keys"]
+            IN["Input handling<br/>mpv owns bindings + mouse; keyboard forwarded<br/>regardless of control focus except Tab and<br/>Enter/Space on a button reached with Tab;<br/>reserved Ctrl+O / Ctrl+Q / Ctrl+,; settings screen uses GTK keys"]
             UI["Interface modules<br/>top bar + bottom controls (custom GtkScale seekbar + fullscreen button),<br/>playlist (custom model/factory), track menus, dialogs,<br/>six-page settings screen, error/loading, input forwarding"]
             L["libpearl 0.1.3<br/>styles + tokens; no overlay tokens;<br/>fallback: onda-local CSS (app sheet priority USER+2 / 802<br/>between components 801 and layers 803)"]
             C["Controller<br/>read-only state cache; playlist mirror;<br/>seekbar latch; feedback toasts; theming observer;<br/>effective settings + preferences schema v2;<br/>property bridges"]
@@ -25,7 +25,7 @@ flowchart TB
     BOOT -->|"loads preferences schema v2<br/>+ last-good recovery"| C
     BOOT -->|"mpv_create + config-dir + §5.1 overrides<br/>(idle, terminal, osc, osd-level, vo, config, input-default-bindings),<br/>initialize + reassert overrides; pending FIFO until realize"| P
     IN -->|"reserved GUI keys<br/>(open, quit, settings toggle)"| UI
-    IN -->|"all other keys + mouse,<br/>forwarded (keyboard except Tab; pointer over video;<br/>paused while settings screen is open)"| P
+    IN -->|"all other keys + mouse,<br/>forwarded (keyboard except Tab and Enter/Space on a tabbed button; pointer over video;<br/>paused while settings screen is open)"| P
     UI -->|"user actions: open (replace), drop (append),<br/>chooser (GtkFileChooserNative), controls, settings save/cancel"| C
     C -->|"state, theme modes, effective settings to display"| UI
     C -->|"standard mpv commands"| P
