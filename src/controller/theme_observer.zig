@@ -269,7 +269,7 @@ pub const ThemeObserver = struct {
 
         const wrapped = parameters.getChildValue(2);
         defer glib.Variant.unref(wrapped);
-        const value = unwrapVariant(wrapped) orelse return;
+        const value = unwrapVariant(wrapped);
         defer glib.Variant.unref(value);
 
         const before_variant = self.portal_variant;
@@ -340,7 +340,7 @@ fn onPortalReadReady(
     if (self.shutting_down or slot.issued != slot.generation or value_reply.nChildren() == 0) return;
     const child = value_reply.getChildValue(0);
     defer glib.Variant.unref(child);
-    const value = unwrapVariant(child) orelse return;
+    const value = unwrapVariant(child);
     defer glib.Variant.unref(value);
 
     const before_variant = self.portal_variant;
@@ -365,9 +365,24 @@ fn variantIsType(value: *glib.Variant, signature: []const u8) bool {
     return std.mem.eql(u8, std.mem.span(value.getTypeString()), signature);
 }
 
-fn unwrapVariant(value: *glib.Variant) ?*glib.Variant {
-    if (variantIsType(value, "v")) return glib.Variant.getVariant(value);
-    return glib.Variant.ref(value);
+fn unwrapVariant(value: *glib.Variant) *glib.Variant {
+    // Settings.Read nests its value in a second variant; SettingChanged does not.
+    var current = glib.Variant.ref(value);
+    while (variantIsType(current, "v")) {
+        const inner = glib.Variant.getVariant(current);
+        glib.Variant.unref(current);
+        current = inner;
+    }
+    return current;
+}
+
+test "portal values unwrap through nested variants" {
+    const nested = glib.Variant.refSink(glib.Variant.newVariant(glib.Variant.newVariant(glib.Variant.newUint32(1))));
+    defer glib.Variant.unref(nested);
+    const value = unwrapVariant(nested);
+    defer glib.Variant.unref(value);
+    try std.testing.expect(variantIsType(value, "u"));
+    try std.testing.expectEqual(@as(u32, 1), value.getUint32());
 }
 
 test "invalid published palette clears to the stock fallback" {
