@@ -5,6 +5,24 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Keyboard access to player buttons, December 24, 2026
+
+- `src/ui/control_bar.zig`: the seek slider clears can-focus instead of
+  focusable. An unfocusable `GtkScale` still claimed focus, so `Tab` never left
+  the video.
+- `src/ui/input.zig`: `Enter` and `Space` press a button reached with `Tab`
+  (§7.2). A click returns them to mpv, and buttons in hidden overlays are
+  ignored.
+- Checks actually run:
+  - `zig build` and `zig build test` with `-Doptimize=safe
+    -Dsystem-core=false`: pass, **128/128**; `zig fmt --check src`: clean.
+  - Headless Aqueous session with software rendering: `Tab` through the control
+    bar, top bar and playlist; Stop, Pause, fullscreen, track menu, settings and
+    playlist close from the keyboard; `SPACE` after clicking a button, on the
+    volume slider, with hidden controls and after closing the playlist; seek
+    click.
+- Not run: hardware rendering, screen reader.
+
 ## CI on Devario and Arch, December 24, 2026
 
 - `.github/workflows/ci.yml` checks pull requests and `main` in a Devario and an

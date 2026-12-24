@@ -3,6 +3,15 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Keyboard button activation amendment — proposed December 24, 2026
+
+- Reviewer: pending
+- Change: `Enter` and `Space` press a player button reached with `Tab` instead
+  of going to mpv, so the buttons work without a pointer. A click ends this
+  until the next `Tab`, which keeps `SPACE` working after clicking a control.
+- Sections updated: §1.2, §3 item 8, §7.2, §7.4
+- Diagram: updated input node and forwarding edge
+
 ## MPV config isolation amendment — accepted December 24, 2026
 
 - Reviewer: project maintainer

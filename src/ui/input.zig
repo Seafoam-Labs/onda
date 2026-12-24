@@ -106,6 +106,15 @@ pub fn focusTraversalKey(keyval: c_uint, state: gdk.ModifierType) bool {
     return keyval == gdk.KEY_Tab or keyval == gdk.KEY_ISO_Left_Tab or keyval == gdk.KEY_KP_Tab;
 }
 
+/// Keys that press a focused `GtkButton`.
+pub fn buttonKey(keyval: c_uint, state: gdk.ModifierType) bool {
+    if (state.shift_mask or state.control_mask or state.alt_mask or state.meta_mask or state.super_mask) return false;
+    return switch (keyval) {
+        gdk.KEY_space, gdk.KEY_KP_Space, gdk.KEY_Return, gdk.KEY_ISO_Enter, gdk.KEY_KP_Enter => true,
+        else => false,
+    };
+}
+
 pub fn keyName(out: []u8, keyval: c_uint, state: gdk.ModifierType) ?[]const u8 {
     if (isModifierKey(keyval)) return null;
 
@@ -170,6 +179,7 @@ pub const ReservedHandler = struct {
 pub const Input = struct {
     allocator: std.mem.Allocator,
     player: *player.Player,
+    window: *gtk.Window,
     area: *gtk.GLArea,
     activity: ?ActivityHandler = null,
     pointer_activity: ?ActivityHandler = null,
@@ -180,11 +190,15 @@ pub const Input = struct {
     last_mouse_x: ?c_int = null,
     last_mouse_y: ?c_int = null,
     key_forwarding_enabled: bool = true,
+    /// Set by Tab and cleared by a click, so Enter and Space press a button
+    /// only when it was reached from the keyboard.
+    tab_focus: bool = false,
 
     pub fn init(self: *Input, allocator: std.mem.Allocator, owner: *player.Player, window: *gtk.Window, area: *gtk.GLArea) void {
         self.* = .{
             .allocator = allocator,
             .player = owner,
+            .window = window,
             .area = area,
         };
         const area_widget = area.as(gtk.Widget);
@@ -195,6 +209,12 @@ pub const Input = struct {
         _ = gtk.EventControllerKey.signals.key_pressed.connect(keys, *Input, onKeyPressed, self, .{});
         _ = gtk.EventControllerKey.signals.key_released.connect(keys, *Input, onKeyReleased, self, .{});
         window.as(gtk.Widget).addController(keys.as(gtk.EventController));
+
+        const window_click = gtk.GestureClick.new();
+        window_click.as(gtk.GestureSingle).setButton(0);
+        window_click.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.GestureClick.signals.pressed.connect(window_click, *Input, onWindowPressed, self, .{});
+        window.as(gtk.Widget).addController(window_click.as(gtk.EventController));
 
         const focus = gtk.EventControllerFocus.new();
         _ = gtk.EventControllerFocus.signals.leave.connect(focus, *Input, onFocusLeave, self, .{});
@@ -267,6 +287,22 @@ pub const Input = struct {
     fn onPointerMotion(_: *gtk.EventControllerMotion, x: f64, y: f64, self: *Input) callconv(.c) void {
         if (self.shutting_down) return;
         if (self.sendMousePosition(x, y)) self.notifyPointerActivity();
+    }
+
+    fn onWindowPressed(_: *gtk.GestureClick, _: c_int, _: f64, _: f64, self: *Input) callconv(.c) void {
+        self.tab_focus = false;
+    }
+
+    fn buttonHasTabFocus(self: *Input) bool {
+        if (!self.tab_focus) return false;
+        const focused = self.window.getFocus() orelse return false;
+        if (gobject.ext.cast(gtk.Button, focused) == null) return false;
+        // Hidden overlays keep their focused child but clear can-focus.
+        var widget: ?*gtk.Widget = focused;
+        while (widget) |current| : (widget = current.getParent()) {
+            if (current.getCanFocus() == 0) return false;
+        }
+        return true;
     }
 
     fn onPointerPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *Input) callconv(.c) void {
@@ -374,11 +410,15 @@ pub const Input = struct {
             return 1;
         }
         if (!self.key_forwarding_enabled) return 0;
-        if (focusTraversalKey(keyval, state)) return 0;
+        if (focusTraversalKey(keyval, state)) {
+            self.tab_focus = true;
+            return 0;
+        }
         if (isModifierKey(keyval)) return 1;
         for (self.held.items) |held| {
             if (matchesKey(held, keyval, keycode)) return 1;
         }
+        if (buttonKey(keyval, state) and self.buttonHasTabFocus()) return 0;
         var name_buf: [64]u8 = undefined;
         const name = keyName(&name_buf, keyval, state) orelse return 1;
         if (self.held.items.len >= 16) return 1;
@@ -572,6 +612,7 @@ test "key forwarding can be disabled and re-enabled" {
     var input: Input = .{
         .allocator = std.testing.allocator,
         .player = undefined,
+        .window = undefined,
         .area = undefined,
     };
     try std.testing.expect(input.key_forwarding_enabled);
@@ -593,6 +634,18 @@ test "only Tab focus traversal is deferred to GTK" {
     try std.testing.expect(!focusTraversalKey(gdk.KEY_Tab, ctrl));
     try std.testing.expect(!focusTraversalKey(gdk.KEY_Left, no_mods));
     try std.testing.expect(!focusTraversalKey(gdk.KEY_space, no_mods));
+}
+
+test "only plain Enter and Space press a focused button" {
+    const no_mods: gdk.ModifierType = .{};
+    for ([_]c_uint{ gdk.KEY_space, gdk.KEY_KP_Space, gdk.KEY_Return, gdk.KEY_ISO_Enter, gdk.KEY_KP_Enter }) |keyval| {
+        try std.testing.expect(buttonKey(keyval, no_mods));
+        try std.testing.expect(!buttonKey(keyval, .{ .shift_mask = true }));
+        try std.testing.expect(!buttonKey(keyval, .{ .control_mask = true }));
+    }
+    try std.testing.expect(buttonKey(gdk.KEY_space, .{ .lock_mask = true }));
+    try std.testing.expect(!buttonKey(gdk.KEY_Left, no_mods));
+    try std.testing.expect(!buttonKey(gdk.KEY_q, no_mods));
 }
 
 test "held key matching follows keycode across modifier changes" {
