@@ -242,7 +242,7 @@ pub const App = struct {
             extra_index += 1;
         }
 
-        self.player.init(self.allocator, .{ .context = self, .callback = onPlayerEvent }, extra_options, &self.option_issues) catch |err| {
+        self.player.init(self.allocator, .{ .context = self, .callback = onPlayerEvent }, paths.mpv_config, extra_options, &self.option_issues) catch |err| {
             self.preferences.deinit(self.allocator);
             var cleanup_paths = paths;
             cleanup_paths.deinit(self.allocator);

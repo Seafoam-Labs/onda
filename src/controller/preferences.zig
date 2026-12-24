@@ -393,6 +393,7 @@ pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseE
 pub const Paths = struct {
     main: [:0]u8,
     last_good: [:0]u8,
+    mpv_config: [:0]u8,
 
     pub fn initDefault(allocator: std.mem.Allocator) !Paths {
         return initDir(allocator, std.mem.span(glib.getUserConfigDir()));
@@ -402,12 +403,15 @@ pub const Paths = struct {
         const main = try std.fmt.allocPrintSentinel(allocator, "{s}/onda/preferences.json", .{config_home}, 0);
         errdefer allocator.free(main);
         const last_good = try std.fmt.allocPrintSentinel(allocator, "{s}/onda/last-good.json", .{config_home}, 0);
-        return .{ .main = main, .last_good = last_good };
+        errdefer allocator.free(last_good);
+        const mpv_config = try std.fmt.allocPrintSentinel(allocator, "{s}/onda/mpv", .{config_home}, 0);
+        return .{ .main = main, .last_good = last_good, .mpv_config = mpv_config };
     }
 
     pub fn deinit(self: *Paths, allocator: std.mem.Allocator) void {
         allocator.free(self.main);
         allocator.free(self.last_good);
+        allocator.free(self.mpv_config);
         self.* = undefined;
     }
 };
@@ -581,6 +585,7 @@ test "preferences reject malformed, unknown, duplicate and invalid options" {
     try std.testing.expectError(error.InvalidOptionValue, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"speed\",\"value\":\"\"}]}"));
     try std.testing.expectError(error.DuplicateOption, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"speed\",\"value\":\"1\"},{\"name\":\"speed\",\"value\":\"2\"}]}"));
     try std.testing.expectError(error.ReservedOption, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"vo\",\"value\":\"gpu\"}]}"));
+    try std.testing.expectError(error.ReservedOption, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"config-dir\",\"value\":\"/tmp/mpv\"}]}"));
     try std.testing.expectError(error.ReservedOption, parse(allocator, "{\"version\":2,\"mpv_options\":[{\"name\":\"fullscreen\",\"value\":\"yes\"},{\"name\":\"config\",\"value\":\"no\"}]}"));
 }
 
@@ -805,6 +810,15 @@ test "preferences validate typed ranges when serializing" {
 
     const bytes = try serialize(allocator, &prefs);
     defer allocator.free(bytes);
+}
+
+test "preferences paths keep the mpv config directory app-owned" {
+    const allocator = std.testing.allocator;
+    var paths = try Paths.initDir(allocator, "/tmp/onda-test");
+    defer paths.deinit(allocator);
+    try std.testing.expectEqualStrings("/tmp/onda-test/onda/preferences.json", paths.main);
+    try std.testing.expectEqualStrings("/tmp/onda-test/onda/last-good.json", paths.last_good);
+    try std.testing.expectEqualStrings("/tmp/onda-test/onda/mpv", paths.mpv_config);
 }
 
 test "preferences storage persists, recovers last-good, and falls back to defaults" {
