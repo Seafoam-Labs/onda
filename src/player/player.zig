@@ -71,6 +71,7 @@ pub const option_overrides = [_]OptionOverride{
 };
 
 pub fn isReservedOption(name: []const u8) bool {
+    if (std.mem.eql(u8, name, "config-dir")) return true;
     for (option_overrides) |opt| {
         if (std.mem.eql(u8, opt.name, name)) return true;
     }
@@ -155,6 +156,7 @@ pub const Player = struct {
         self: *Player,
         allocator: std.mem.Allocator,
         event_handler: ?EventHandler,
+        config_dir: [:0]const u8,
         extra_options: []const ExtraOption,
         issues: ?*std.ArrayList(OptionIssue),
     ) InitError!void {
@@ -177,6 +179,7 @@ pub const Player = struct {
             }
         }
 
+        try check(mpv.mpv_set_option_string(handle, "config-dir", config_dir.ptr));
         for (option_overrides) |opt| {
             try check(mpv.mpv_set_option_string(handle, opt.name.ptr, opt.value.ptr));
         }
@@ -195,6 +198,10 @@ pub const Player = struct {
         }
         try check(mpv.mpv_initialize(handle));
         initialized = true;
+        // mpv.conf is parsed during initialize and can override pre-init options.
+        for (option_overrides) |opt| {
+            try check(mpv.mpv_set_property_string(handle, opt.name.ptr, opt.value.ptr));
+        }
 
         mpv.mpv_set_wakeup_callback(handle, wakeupCallback, @ptrCast(self));
         try check(mpv.mpv_request_log_messages(handle, "warn"));
@@ -442,8 +449,9 @@ test "restart-only option classification covers known startup options" {
     try std.testing.expect(!isRestartOnlyOption("cursor-autohide"));
 }
 
-test "option overrides are exactly the spec §5.1 set" {
+test "static option overrides and config-dir cover the spec §5.1 set" {
     try std.testing.expectEqual(@as(usize, 7), option_overrides.len);
+    try std.testing.expect(isReservedOption("config-dir"));
     try std.testing.expectEqualStrings("idle", option_overrides[0].name);
     try std.testing.expectEqualStrings("yes", option_overrides[0].value);
     try std.testing.expectEqualStrings("terminal", option_overrides[1].name);

@@ -5,6 +5,35 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## MPV config isolation, December 24, 2026
+
+- `src/controller/preferences.zig`: `Paths` now owns
+  `$XDG_CONFIG_HOME/onda/mpv` as `mpv_config`; allocation/free follows the
+  preference paths.
+- `src/player/player.zig`: sets `config-dir` before `mpv_initialize`, reserves
+  `config-dir` from extra options, and re-applies all §5.1 overrides via
+  `mpv_set_property_string` immediately after initialization. Global mpv
+  configuration and `MPV_HOME` are ignored; Onda-scoped config remains
+  available.
+- `src/app.zig`: passes the app-owned mpv directory into `Player.init`.
+- Spec/docs: §1, §1.1, §2, §3, §5.1, §6.1, §7.4, §9.1, §10.2, and §14
+  updated; REVIEW amended; `docs/ONDA.mmd` labels and startup edge updated.
+- Headless libmpv probes confirmed:
+  - a global `mpv.conf` with `vo=gpu-next` overrides pre-init `vo=libmpv`;
+  - `config-dir` pointing at an Onda-owned directory ignores that global config;
+  - all seven non-`config-dir` §5.1 options accept
+    `mpv_set_property_string` after initialization and report the Onda value
+    afterward.
+- Checks actually run:
+  - `zig build test -Dversion=0.1.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass, **125/125**.
+  - `zig build -Dversion=0.1.0 -Dsystem-core=true -Doptimize=safe
+    -Dcpu=baseline`: pass.
+  - `zig fmt --check build.zig src`: clean.
+  - `git diff --check`: clean.
+- Not run: live GUI verification with a global `mpv.conf` and with an
+  Onda-scoped `mpv.conf`/`input.conf`; left for the manual smoke pass.
+
 ## Spec alignment: environment pins and version option, December 22, 2026
 
 - §2 now records the installed GTK **4.24.1** and GLib **2.91.0** versions
