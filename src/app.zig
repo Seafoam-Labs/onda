@@ -1416,11 +1416,14 @@ pub const App = struct {
         preferences.save(self.allocator, paths, &next) catch |err| {
             std.log.err("failed to save preferences: {s}", .{@errorName(err)});
             var buffer: [256]u8 = undefined;
-            const text = i18n.format(
-                &buffer,
-                "Unable to save preferences: {error}",
-                &.{.{ .name = "error", .value = @errorName(err) }},
-            ) catch i18n.tr("The operation failed.");
+            const text = if (err == error.NewerVersion)
+                i18n.tr("These preferences were saved by a newer onda version and were not changed.")
+            else
+                i18n.format(
+                    &buffer,
+                    "Unable to save preferences: {error}",
+                    &.{.{ .name = "error", .value = @errorName(err) }},
+                ) catch i18n.tr("The operation failed.");
             screen.showError(text);
             self.rollbackAppliedOptions(&applied_options);
             return;
