@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 const std = @import("std");
+const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 
-/// Records can-target changes so they can be restored exactly later.
+/// Records can-target changes so they can be restored exactly later. Entries
+/// hold a reference because menu rows can be destroyed before the restore.
 pub const Patch = struct {
     allocator: std.mem.Allocator = std.heap.c_allocator,
     entries: std.ArrayList(Entry) = .empty,
@@ -18,6 +20,7 @@ pub const Patch = struct {
     }
 
     pub fn deinit(self: *Patch) void {
+        for (self.entries.items) |entry| entry.widget.as(gobject.Object).unref();
         self.entries.deinit(self.allocator);
         self.entries = .empty;
     }
@@ -27,6 +30,7 @@ pub const Patch = struct {
         const previous = widget.getCanTarget();
         if (previous == wanted) return;
         self.entries.append(self.allocator, .{ .widget = widget, .previous = previous }) catch return;
+        _ = widget.as(gobject.Object).ref();
         widget.setCanTarget(wanted);
     }
 
@@ -69,6 +73,7 @@ pub const Patch = struct {
             index -= 1;
             const entry = self.entries.items[index];
             entry.widget.setCanTarget(entry.previous);
+            entry.widget.as(gobject.Object).unref();
         }
         self.entries.clearRetainingCapacity();
     }
