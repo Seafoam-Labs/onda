@@ -897,7 +897,24 @@ pub const App = struct {
 
     fn onPlayPauseAction(context: *anyopaque) void {
         const self = actionApp(context) orelse return;
-        self.runCommand(&.{ "cycle", "pause" });
+        self.togglePlayback();
+    }
+
+    fn togglePlayback(self: *App) void {
+        if (self.cache.idle_active) {
+            self.playFromIdle();
+        } else {
+            self.runCommand(&.{ "cycle", "pause" });
+        }
+    }
+
+    fn playFromIdle(self: *App) void {
+        if (self.cache.playlist.entries.items.len == 0) return;
+        const index = self.stopResumeIndex() orelse 0;
+        var index_buffer: [24]u8 = undefined;
+        const text = formatZ(&index_buffer, "{d}", .{index}) orelse return;
+        if (self.cache.pause) self.runCommand(&.{ "set", "pause", "no" });
+        self.runCommand(&.{ "playlist-play-index", text });
     }
 
     fn onNextAction(context: *anyopaque) void {
@@ -969,7 +986,7 @@ pub const App = struct {
             },
             .play_pause => {
                 self.clearSettingsResumeIntent();
-                self.runCommand(&.{ "cycle", "pause" });
+                self.togglePlayback();
             },
             .stop => {
                 self.clearSettingsResumeIntent();
@@ -978,15 +995,7 @@ pub const App = struct {
             .play => {
                 self.clearSettingsResumeIntent();
                 if (self.cache.idle_active) {
-                    const entries = self.cache.playlist.entries.items;
-                    if (entries.len > 0) {
-                        const index = self.stopResumeIndex() orelse 0;
-                        var index_buffer: [24]u8 = undefined;
-                        const text = formatZ(&index_buffer, "{d}", .{index}) orelse return;
-                        self.runCommand(&.{ "playlist-play-index", text });
-                        self.stop_resume_id = null;
-                        self.stop_resume_index = null;
-                    }
+                    self.playFromIdle();
                 } else if (self.cache.pause) {
                     self.runCommand(&.{ "set", "pause", "no" });
                 }
