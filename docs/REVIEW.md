@@ -10,8 +10,9 @@ override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
   seek line, the top bar shows the media title instead of the brand, an idle
   window shows a welcome screen instead of black, and the playlist becomes a
   drawer without its own Close button. The played part of the line ripples
-  during playback unless `interface.seek_wave` is off. New glyphs come from
-  libpearl, so this needs a libpearl release that has them.
+  during playback unless `interface.seek_wave` is off. Text subtitles move above
+  the strip while it is visible. New glyphs come from libpearl, so this needs a
+  libpearl release that has them.
 - Sections updated: §3 item 16, §9.1, §12 Phase 3
 - Diagram: updated interface node
 

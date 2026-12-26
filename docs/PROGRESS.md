@@ -27,6 +27,9 @@ Implements the proposed Waterline amendment (§9.1), which still needs review.
 - `src/ui/welcome.zig`: idle screen with the app icon's wave and Open files.
 - `src/ui/top_bar.zig`, `src/app.zig`: the media title replaces the brand, and the
   window title follows it. Stop no longer shows an audio track toast.
+- `src/app.zig`: `sub-margin-y-offset` keeps text subtitles above the visible
+  strip. It is set only once playback has started: mpv redraws for it, which
+  holds up the first frame while the window is not drawing yet.
 - `src/ui/playlist_panel.zig`: drawer layout, playing marker, row actions on hover
   or focus.
 - `interface.seek_wave` in the settings schema, preferences file and Interface
@@ -41,6 +44,7 @@ Implements the proposed Waterline amendment (§9.1), which still needs review.
     screen past the hide delay, removing a row, the wave on and off through
     Settings, and the wave held still by a test portal that reports reduced
     motion.
+  - Headless: text subtitles with shown and hidden controls, and in the next file.
   - CPU for audio only on an Intel GPU, at 80% of the track with the controls
     visible: 15% of one core with the wave, 4% without.
   - Desktop session with hardware rendering: works.
