@@ -22,7 +22,8 @@ Implements the proposed Waterline amendment (§9.1), which still needs review.
   cairo less than stroking the same curve.
 - `src/ui/control_bar.zig`: full-width strip with the `GtkScale` as a transparent
   input layer, elapsed and total time, and a narrow layout without Stop and the
-  volume slider.
+  volume slider. Dragging the seekbar follows the pointer: the claimed press kept
+  motion events from the hover controller, so only clicks worked.
 - `src/ui/welcome.zig`: idle screen with the app icon's wave and Open files.
 - `src/ui/top_bar.zig`, `src/app.zig`: the media title replaces the brand, and the
   window title follows it. Stop no longer shows an audio track toast.
