@@ -74,6 +74,7 @@ test {
     _ = @import("controller/state.zig");
     _ = @import("controller/theme_observer.zig");
     _ = @import("controller/tracks.zig");
+    _ = @import("controller/waterline.zig");
     _ = @import("controller/window_bridge.zig");
     _ = @import("controller/window_sizing.zig");
     _ = @import("mpris.zig");
@@ -84,6 +85,7 @@ test {
     _ = @import("ui/input.zig");
     _ = @import("ui/overlay_style.zig");
     _ = @import("ui/playlist_panel.zig");
+    _ = @import("ui/seek_line.zig");
     _ = @import("ui/settings_screen.zig");
     _ = @import("ui/status_overlay.zig");
     _ = @import("ui/surface.zig");
@@ -91,5 +93,6 @@ test {
     _ = @import("ui/toast.zig");
     _ = @import("ui/top_bar.zig");
     _ = @import("ui/track_menu.zig");
+    _ = @import("ui/welcome.zig");
     _ = @import("ui/window_controls.zig");
 }

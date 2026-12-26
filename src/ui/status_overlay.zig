@@ -61,6 +61,10 @@ pub const StatusOverlay = struct {
         self.shutting_down = true;
     }
 
+    pub fn failed(self: *const StatusOverlay) bool {
+        return self.kind == .failure;
+    }
+
     pub fn showPending(self: *StatusOverlay, title: [:0]const u8, detail: [:0]const u8) void {
         if (self.shutting_down) return;
         if (self.pending_title) |label| label.setText(title.ptr);

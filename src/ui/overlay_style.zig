@@ -13,17 +13,12 @@ const stylesheet =
     \\  color: var(--pearl-text);
     \\  min-height: 46px;
     \\  padding: 0 12px;
-    \\  border-bottom: 1px solid alpha(var(--pearl-outline), 0.22);
+    \\  border-bottom: none;
     \\  box-shadow: none;
-    \\}
-    \\.onda-top-bar .onda-top-bar-brand {
-    \\  font-weight: 600;
-    \\}
-    \\.onda-top-bar .onda-top-bar-brand image {
-    \\  color: var(--pearl-primary);
     \\}
     \\.onda-top-bar .onda-top-bar-title {
     \\  font-weight: 600;
+    \\  margin-left: 6px;
     \\}
     \\.onda-top-bar button.pearl-icon {
     \\  background: transparent;
@@ -65,62 +60,168 @@ const stylesheet =
     \\  opacity: 0;
     \\}
     \\.onda-control-bar {
-    \\  background: alpha(var(--pearl-container), 0.94);
-    \\  border: 1px solid alpha(var(--pearl-outline), 0.32);
-    \\  border-radius: 18px;
-    \\  padding: 14px 18px;
-    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-surface), 0.45);
     \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
     \\  transform: translateY(0px);
     \\  opacity: 1;
     \\}
     \\.onda-control-bar.onda-controls-hidden {
     \\  transition: transform 200ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in;
-    \\  transform: translateY(260px);
+    \\  transform: translateY(74px);
     \\  opacity: 0;
     \\}
-    \\.pearl-light .onda-control-bar {
-    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-outline), 0.45);
-    \\}
-    \\.onda-control-bar .pearl-secondary {
+    \\.onda-control-row {
+    \\  padding: 6px 14px 0;
     \\  color: var(--pearl-text);
     \\}
-    \\.onda-control-bar scale trough {
-    \\  background: alpha(var(--pearl-text), 0.22);
+    \\.onda-control-row button.pearl-icon {
+    \\  padding: 6px;
+    \\}
+    \\.onda-control-row button.pearl-icon:disabled {
+    \\  background: transparent;
+    \\  color: var(--pearl-text);
+    \\  border-color: transparent;
+    \\  opacity: 0.38;
+    \\}
+    \\.onda-control-row button.pearl-icon.pearl-media-primary {
+    \\  padding: 9px;
+    \\  margin: 0 4px;
+    \\}
+    \\.onda-control-row button.pearl-icon.pearl-media-primary:hover {
+    \\  background: mix(var(--pearl-primary), var(--pearl-on-primary), 0.1);
+    \\}
+    \\.onda-time {
+    \\  margin-left: 12px;
+    \\  min-width: 132px;
+    \\  font-variant-numeric: tabular-nums;
+    \\}
+    \\.onda-time-elapsed {
+    \\  font-weight: 600;
+    \\}
+    \\.onda-volume {
+    \\  margin-right: 8px;
+    \\}
+    \\.onda-volume scale {
+    \\  padding: 8px 0;
+    \\}
+    \\.onda-volume scale trough {
+    \\  min-height: 4px;
+    \\  background: mix(var(--pearl-container), var(--pearl-text), 0.24);
+    \\}
+    \\.onda-volume scale highlight {
+    \\  min-height: 4px;
+    \\  background: var(--pearl-text);
+    \\}
+    \\.onda-volume scale slider {
+    \\  min-width: 12px;
+    \\  min-height: 12px;
+    \\  margin: -4px 0;
+    \\  border: none;
+    \\  background: var(--pearl-text);
+    \\  opacity: 0;
+    \\}
+    \\.onda-volume:hover scale slider,
+    \\.onda-volume scale:focus-visible slider {
+    \\  opacity: 1;
+    \\}
+    \\.onda-volume scale:disabled {
+    \\  opacity: 0.38;
+    \\}
+    \\scale.onda-seek-input {
+    \\  padding: 0;
+    \\  opacity: 0;
+    \\}
+    \\.onda-seek-bubble {
+    \\  background: var(--pearl-high);
+    \\  color: var(--pearl-text);
+    \\  border-radius: 8px;
+    \\  padding: 3px 10px;
+    \\  font-weight: 600;
+    \\  font-variant-numeric: tabular-nums;
+    \\}
+    \\.onda-welcome-title {
+    \\  color: var(--pearl-text);
+    \\  font-size: 1.43em;
+    \\  font-weight: 600;
+    \\  letter-spacing: -0.2px;
+    \\}
+    \\button.onda-welcome-open {
+    \\  padding: 10px 22px;
+    \\  border-radius: 999px;
+    \\  font-weight: 600;
     \\}
     \\.onda-playlist-panel {
-    \\  background: alpha(var(--pearl-container), 0.94);
-    \\  border: 1px solid alpha(var(--pearl-outline), 0.32);
-    \\  border-radius: 18px;
-    \\  padding: 14px;
-    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-surface), 0.45);
+    \\  background: var(--pearl-low);
+    \\  color: var(--pearl-text);
     \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
     \\  transform: translateX(0px);
     \\  opacity: 1;
     \\}
     \\.onda-playlist-panel.onda-playlist-hidden {
     \\  transition: transform 200ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in;
-    \\  transform: translateX(360px);
+    \\  transform: translateX(330px);
     \\  opacity: 0;
     \\}
-    \\.pearl-light .onda-playlist-panel {
-    \\  box-shadow: 0 6px 20px 0 alpha(var(--pearl-outline), 0.45);
+    \\.onda-playlist-content {
+    \\  padding: 10px 8px 16px;
     \\}
-    \\.onda-playlist-panel .pearl-secondary {
+    \\.onda-playlist-header {
+    \\  padding: 0 4px 0 12px;
+    \\}
+    \\.onda-playlist-header button.pearl-icon {
+    \\  background: transparent;
+    \\  color: var(--pearl-text);
+    \\  border-radius: 999px;
+    \\  padding: 6px;
+    \\}
+    \\.onda-playlist-header button.pearl-icon:hover {
+    \\  background: var(--pearl-high);
+    \\}
+    \\.onda-playlist-list {
+    \\  background: transparent;
     \\  color: var(--pearl-text);
     \\}
-    \\.onda-playlist-panel row:selected .pearl-secondary {
-    \\  color: var(--pearl-on-container);
+    \\.onda-playlist-list .pearl-list-row {
+    \\  min-height: 26px;
+    \\}
+    \\.onda-playlist-list row:selected {
+    \\  background: transparent;
+    \\  color: var(--pearl-text);
+    \\}
+    \\.onda-playlist-list row:hover,
+    \\.onda-playlist-list row:focus-within {
+    \\  background: var(--pearl-high);
+    \\}
+    \\.onda-playlist-marker {
+    \\  min-width: 24px;
+    \\  color: var(--pearl-primary);
     \\}
     \\.onda-playlist-index {
-    \\  min-width: 24px;
     \\  font-variant-numeric: tabular-nums;
     \\}
-    \\.onda-playlist-panel .onda-playlist-handle {
-    \\  color: var(--pearl-secondary);
+    \\.onda-playlist-list .onda-playlist-current {
+    \\  color: var(--pearl-primary);
+    \\  font-weight: 600;
     \\}
-    \\.onda-playlist-panel row:selected .onda-playlist-handle {
-    \\  color: var(--pearl-on-container);
+    \\.onda-playlist-actions {
+    \\  background: var(--pearl-high);
+    \\  color: var(--pearl-secondary);
+    \\  padding-left: 10px;
+    \\  opacity: 0;
+    \\}
+    \\.onda-playlist-list row:hover .onda-playlist-actions,
+    \\.onda-playlist-list row:focus-within .onda-playlist-actions {
+    \\  opacity: 1;
+    \\}
+    \\.onda-playlist-actions button.pearl-icon {
+    \\  background: transparent;
+    \\  color: var(--pearl-text);
+    \\  border-radius: 999px;
+    \\  min-width: 16px;
+    \\  min-height: 16px;
+    \\  padding: 4px;
+    \\}
+    \\.onda-playlist-actions button.pearl-icon:hover {
+    \\  background: alpha(var(--pearl-text), 0.1);
     \\}
     \\.onda-playlist-panel .pearl-list-row.onda-playlist-dragging {
     \\  opacity: 0.55;

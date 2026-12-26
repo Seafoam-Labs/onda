@@ -3,7 +3,7 @@ flowchart TB
         subgraph MAIN["Main thread: every GTK, libpearl and libmpv call"]
             BOOT["Bootstrap<br/>GApplication (single instance, CLI forwarding + --config-dir override),<br/>window, libpearl init + Style, preferences schema v2 + last-good"]
             IN["Input handling<br/>mpv owns bindings + mouse; keyboard forwarded<br/>regardless of control focus except Tab and<br/>Enter/Space on a button reached with Tab;<br/>reserved Ctrl+O / Ctrl+Q / Ctrl+,; settings screen uses GTK keys"]
-            UI["Interface modules<br/>top bar + bottom controls (custom GtkScale seekbar + fullscreen button),<br/>playlist (custom model/factory), track menus, dialogs,<br/>six-page settings screen, error/loading, input forwarding"]
+            UI["Interface modules<br/>top bar + control strip (drawn seek line over a custom GtkScale),<br/>welcome screen, playlist (custom model/factory), track menus, dialogs,<br/>six-page settings screen, error/loading, input forwarding"]
             L["libpearl 0.1.3<br/>styles + tokens; no overlay tokens;<br/>fallback: onda-local CSS (app sheet priority USER+2 / 802<br/>between components 801 and layers 803)"]
             C["Controller<br/>read-only state cache; playlist mirror;<br/>seekbar latch; feedback toasts; theming observer;<br/>effective settings + preferences schema v2;<br/>property bridges"]
             MP["MPRIS (Phase 5)<br/>GDBus via GIO, org.mpris.MediaPlayer2.onda"]

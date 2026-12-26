@@ -17,12 +17,15 @@ const BuiltBar = struct {
     header: *gtk.HeaderBar,
     playlist_button: *gtk.ToggleButton,
     preferences_button: *gtk.ToggleButton,
+    title: *gtk.Label,
 };
 
 pub const TopBar = struct {
     handlers: Handlers = undefined,
     titlebar: ?*gtk.HeaderBar = null,
     overlay: ?*gtk.HeaderBar = null,
+    titlebar_title: ?*gtk.Label = null,
+    overlay_title: ?*gtk.Label = null,
     titlebar_playlist: ?*gtk.ToggleButton = null,
     overlay_playlist: ?*gtk.ToggleButton = null,
     titlebar_preferences: ?*gtk.ToggleButton = null,
@@ -40,11 +43,13 @@ pub const TopBar = struct {
 
         const titlebar = self.buildBar(true);
         self.titlebar = titlebar.header;
+        self.titlebar_title = titlebar.title;
         self.titlebar_playlist = titlebar.playlist_button;
         self.titlebar_preferences = titlebar.preferences_button;
 
         const overlay = self.buildBar(false);
         self.overlay = overlay.header;
+        self.overlay_title = overlay.title;
         self.overlay_playlist = overlay.playlist_button;
         self.overlay_preferences = overlay.preferences_button;
         const overlay_widget = overlay.header.as(gtk.Widget);
@@ -72,16 +77,13 @@ pub const TopBar = struct {
         const title_spacer = gtk.Label.new("");
         header.setTitleWidget(title_spacer.as(gtk.Widget));
 
-        const brand = pearl.widgets.row(8);
-        const brand_widget = brand.as(gtk.Widget);
-        brand_widget.addCssClass("onda-top-bar-brand");
-        brand.append(pearl.widgets.icon("multimedia-player-symbolic").as(gtk.Widget));
-        const app_name = pearl.widgets.label("onda", null);
-        app_name.setWrap(0);
-        app_name.as(gtk.Widget).addCssClass("onda-top-bar-title");
-        app_name.as(gtk.Widget).setHexpand(0);
-        brand.append(app_name.as(gtk.Widget));
-        header.packStart(brand_widget);
+        const title = pearl.widgets.label("", null);
+        title.setWrap(0);
+        title.setSingleLineMode(1);
+        title.setEllipsize(.end);
+        title.as(gtk.Widget).addCssClass("onda-top-bar-title");
+        title.as(gtk.Widget).setHexpand(0);
+        header.packStart(title.as(gtk.Widget));
 
         // HeaderBar prepends each end-packed child, so pack in reverse order.
         const preferences = gtk.ToggleButton.new();
@@ -97,7 +99,7 @@ pub const TopBar = struct {
 
         const playlist = gtk.ToggleButton.new();
         const playlist_button = playlist.as(gtk.Button);
-        playlist_button.setChild(pearl.widgets.icon("view-list-symbolic").as(gtk.Widget));
+        playlist_button.setChild(pearl.widgets.icon("pearl-media-playlist-symbolic").as(gtk.Widget));
         const playlist_widget = playlist.as(gtk.Widget);
         playlist_widget.addCssClass("pearl-icon");
         const playlist_tooltip = i18n.tr("Show playlist");
@@ -106,7 +108,7 @@ pub const TopBar = struct {
         _ = gtk.ToggleButton.signals.toggled.connect(playlist, *TopBar, onPlaylistToggled, self, .{});
         header.packEnd(playlist_widget);
 
-        const open = pearl.widgets.iconButton("document-open-symbolic", i18n.tr("Open").ptr);
+        const open = pearl.widgets.iconButton("pearl-document-open-symbolic", i18n.tr("Open").ptr);
         _ = gtk.Button.signals.clicked.connect(open, *TopBar, onOpenClicked, self, .{});
         header.packEnd(open.as(gtk.Widget));
 
@@ -114,6 +116,7 @@ pub const TopBar = struct {
             .header = header,
             .playlist_button = playlist,
             .preferences_button = preferences,
+            .title = title,
         };
     }
 
@@ -135,6 +138,11 @@ pub const TopBar = struct {
 
     pub fn height(self: *const TopBar) c_int {
         return self.minimumSize().height;
+    }
+
+    pub fn setTitle(self: *TopBar, text: [*:0]const u8) void {
+        if (self.titlebar_title) |label| label.setText(text);
+        if (self.overlay_title) |label| label.setText(text);
     }
 
     pub fn setPlaylistOpen(self: *TopBar, open: bool) void {
