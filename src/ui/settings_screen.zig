@@ -226,6 +226,7 @@ pub const SettingsScreen = struct {
     error_label: ?*gtk.Label = null,
     theme_dropdown: ?*gtk.DropDown = null,
     controls_hide_dropdown: ?*gtk.DropDown = null,
+    seek_wave_switch: ?*gtk.Switch = null,
     rows: std.ArrayList(Row) = .empty,
     playback_rows: std.ArrayList(SettingRow) = .empty,
     video_rows: std.ArrayList(SettingRow) = .empty,
@@ -653,6 +654,19 @@ pub const SettingsScreen = struct {
             controls_dropdown.as(gtk.Widget),
         );
         self.controls_hide_dropdown = controls_dropdown;
+
+        const seek_wave = gtk.Switch.new();
+        const seek_wave_widget = seek_wave.as(gtk.Widget);
+        seek_wave_widget.setHalign(.end);
+        seek_wave_widget.setValign(.center);
+        pearl.widgets.name(seek_wave_widget, i18n.tr("Seekbar wave").ptr);
+        pearl.widgets.formRow(
+            controls_card,
+            i18n.tr("Seekbar wave"),
+            i18n.tr("Ripple the played part of the seekbar while a file plays. Reduced motion keeps it still."),
+            seek_wave_widget,
+        );
+        self.seek_wave_switch = seek_wave;
         self.appendSettingRow(
             &self.interface_rows,
             controls_card,
@@ -894,6 +908,7 @@ pub const SettingsScreen = struct {
         if (self.controls_hide_dropdown) |dropdown| {
             dropdown.setSelected(@intCast(controlsHideIndex(prefs.interface.controls_hide)));
         }
+        if (self.seek_wave_switch) |toggle| toggle.setActive(@intFromBool(prefs.interface.seek_wave));
         self.reloadAdvancedRows(prefs.mpv_options.items) catch |err| {
             std.log.err("failed to reload custom options: {s}", .{@errorName(err)});
             self.showError(i18n.tr("Unable to load custom options."));
@@ -1079,6 +1094,7 @@ pub const SettingsScreen = struct {
             else
                 .always;
         }
+        if (self.seek_wave_switch) |toggle| out.seek_wave = toggle.getActive() != 0;
     }
 
     pub fn collectOptions(self: *const SettingsScreen, allocator: std.mem.Allocator, out: *std.ArrayList(preferences.Option)) !void {

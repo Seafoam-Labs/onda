@@ -7,7 +7,7 @@ const bounded_file = @import("bounded_file.zig");
 const player = @import("../player/player.zig");
 const settings = @import("settings.zig");
 
-pub const schema_version: u32 = 2;
+pub const schema_version: u32 = 3;
 pub const max_options: usize = 64;
 pub const max_file_bytes: usize = 131072;
 pub const max_option_name: usize = 64;
@@ -24,7 +24,6 @@ pub const Option = struct {
 };
 
 pub const Preferences = struct {
-    version: u32 = schema_version,
     mpv_options: std.ArrayList(Option) = .empty,
     playback: settings.Playback = .{},
     video: settings.Video = .{},
@@ -185,6 +184,7 @@ const FileSubtitles = struct {
 const FileInterface = struct {
     theme: ?[]const u8 = null,
     controls_hide: ?[]const u8 = null,
+    seek_wave: ?bool = null,
     cursor_autohide: ?[]const u8 = null,
     cursor_autohide_fs_only: ?bool = null,
     start_fullscreen: ?bool = null,
@@ -233,7 +233,7 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
     };
     defer parsed.deinit();
 
-    if (parsed.value.version != 1 and parsed.value.version != schema_version) return error.UnsupportedVersion;
+    if (parsed.value.version < 1 or parsed.value.version > schema_version) return error.UnsupportedVersion;
     if (parsed.value.version == 1 and (parsed.value.playback != null or parsed.value.video != null or parsed.value.audio != null or parsed.value.subtitles != null or parsed.value.interface != null)) return error.InvalidJson;
     const options = parsed.value.mpv_options;
     if (options.len > max_options) return error.TooManyOptions;
@@ -251,7 +251,7 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
         errdefer allocator.free(value);
         try result.mpv_options.append(allocator, .{ .name = name, .value = value });
     }
-    if (parsed.value.version == schema_version) {
+    if (parsed.value.version >= 2) {
         if (parsed.value.playback) |file_playback| {
             if (file_playback.keep_open) |text| {
                 result.playback.keep_open = settings.parseKeepOpen(text) orelse return error.InvalidSettingValue;
@@ -316,6 +316,7 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
             if (file_interface.controls_hide) |text| {
                 result.interface.controls_hide = settings.parseControlsHide(text) orelse return error.InvalidSettingValue;
             }
+            result.interface.seek_wave = file_interface.seek_wave orelse true;
             if (file_interface.cursor_autohide) |text| {
                 result.interface.cursor_autohide = settings.parseCursorAutohide(text) orelse return error.InvalidSettingValue;
             }
@@ -325,6 +326,11 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
     }
     try validatePreferences(&result);
     return result;
+}
+
+/// The lowest version that covers the file, so older builds can still read it.
+fn fileVersion(prefs: *const Preferences) u32 {
+    return if (prefs.interface.seek_wave) 2 else 3;
 }
 
 pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseError![]u8 {
@@ -371,12 +377,13 @@ pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseE
     const out_interface: ?FileInterface = if (prefs.interface.isEmpty()) null else .{
         .theme = if (prefs.interface.theme != .follow_pearl) appearance.themeModeText(prefs.interface.theme) else null,
         .controls_hide = if (prefs.interface.controls_hide != .always) prefs.interface.controls_hide.text() else null,
+        .seek_wave = if (prefs.interface.seek_wave) null else false,
         .cursor_autohide = if (prefs.interface.cursor_autohide) |value| value.text() else null,
         .cursor_autohide_fs_only = prefs.interface.cursor_autohide_fs_only,
         .start_fullscreen = prefs.interface.start_fullscreen,
     };
     const bytes = std.json.Stringify.valueAlloc(allocator, FileDocument{
-        .version = prefs.version,
+        .version = fileVersion(prefs),
         .mpv_options = out_options,
         .playback = out_playback,
         .video = out_video,
@@ -598,7 +605,7 @@ test "preferences reject malformed, unknown, duplicate and invalid options" {
     const allocator = std.testing.allocator;
 
     try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"unknown\":true}"));
-    try std.testing.expectError(error.UnsupportedVersion, parse(allocator, "{\"version\":3}"));
+    try std.testing.expectError(error.UnsupportedVersion, parse(allocator, "{\"version\":4}"));
     try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":2,\"unknown\":true}"));
     try std.testing.expectError(error.InvalidOptionName, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"bad name\",\"value\":\"1\"}]}"));
     try std.testing.expectError(error.InvalidOptionValue, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"speed\",\"value\":\"\"}]}"));
@@ -613,7 +620,6 @@ test "preferences migrate v1 and round-trip typed playback overrides" {
 
     var migrated = try parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"speed\",\"value\":\"1.25\"}]}");
     defer migrated.deinit(allocator);
-    try std.testing.expectEqual(schema_version, migrated.version);
     try std.testing.expectEqual(@as(usize, 1), migrated.mpv_options.items.len);
     try std.testing.expect(migrated.playback.isEmpty());
 
@@ -773,6 +779,7 @@ test "preferences round-trip interface preferences and reject invalid values" {
     defer prefs.deinit(allocator);
     prefs.interface.theme = .native_gtk;
     prefs.interface.controls_hide = .fullscreen_only;
+    prefs.interface.seek_wave = false;
     try prefs.interface.setValue(allocator, .interface_cursor_autohide, .{ .choice = "2000" });
     try prefs.interface.setValue(allocator, .interface_cursor_autohide_fs_only, .{ .flag = true });
     try prefs.interface.setValue(allocator, .interface_start_fullscreen, .{ .flag = true });
@@ -781,6 +788,7 @@ test "preferences round-trip interface preferences and reject invalid values" {
     defer allocator.free(bytes);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "\"interface\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "\"theme\": \"native_gtk\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"version\": 3") != null);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "\"controls_hide\": \"fullscreen_only\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "null") == null);
 
@@ -788,6 +796,14 @@ test "preferences round-trip interface preferences and reject invalid values" {
     defer parsed.deinit(allocator);
     try std.testing.expectEqual(appearance.ThemeMode.native_gtk, parsed.interface.theme);
     try std.testing.expectEqual(settings.ControlsHide.fullscreen_only, parsed.interface.controls_hide);
+    try std.testing.expect(!parsed.interface.seek_wave);
+
+    // Version 2 builds refuse the seek_wave key, so files without it stay at 2.
+    parsed.interface.seek_wave = true;
+    const older = try serialize(allocator, &parsed);
+    defer allocator.free(older);
+    try std.testing.expect(std.mem.indexOf(u8, older, "\"version\": 2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, older, "seek_wave") == null);
     try std.testing.expectEqual(settings.CursorAutohide.ms2000, parsed.interface.cursor_autohide.?);
     try std.testing.expectEqual(@as(?bool, true), parsed.interface.cursor_autohide_fs_only);
     try std.testing.expectEqual(@as(?bool, true), parsed.interface.start_fullscreen);
@@ -796,6 +812,7 @@ test "preferences round-trip interface preferences and reject invalid values" {
     defer defaults.deinit(allocator);
     try std.testing.expectEqual(appearance.ThemeMode.follow_pearl, defaults.interface.theme);
     try std.testing.expectEqual(settings.ControlsHide.always, defaults.interface.controls_hide);
+    try std.testing.expect(defaults.interface.seek_wave);
     try std.testing.expect(defaults.interface.isEmpty());
 
     try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"interface\":{\"theme\":\"system\"}}"));
@@ -919,7 +936,7 @@ test "preferences save keeps a file from a newer version" {
     defer prefs.deinit(allocator);
     try save(allocator, paths, &prefs);
 
-    const newer = "{\"version\":3,\"future\":{\"key\":true}}";
+    const newer = "{\"version\":4,\"future\":{\"key\":true}}";
     try writeAtomic(paths.main, newer);
     try std.testing.expectError(error.NewerVersion, save(allocator, paths, &prefs));
     const kept = (try bounded_file.readBounded(allocator, paths.main, max_file_bytes)).?;
