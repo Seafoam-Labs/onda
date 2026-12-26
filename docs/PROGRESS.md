@@ -18,17 +18,20 @@ Implements the proposed Waterline amendment (§9.1), which still needs review.
 - `src/ui/welcome.zig`: idle screen with the app icon's wave and Open files.
 - `src/ui/top_bar.zig`, `src/app.zig`: the media title replaces the brand, and the
   window title follows it. Stop no longer shows an audio track toast.
+- `src/app.zig`: `sub-margin-y-offset` keeps text subtitles above the visible
+  strip.
 - `src/ui/playlist_panel.zig`: drawer layout, playing marker, row actions on hover
   or focus.
 - `interface.seek_wave` in the settings schema, preferences file and Interface
   page; on by default. A file that turns it off is written as schema v3, which
   0.1.1 leaves alone instead of resetting.
 - Checks actually run:
-  - `zig build test -Doptimize=safe -Dsystem-core=false`: pass, **130/130**;
+  - `zig build test -Doptimize=safe -Dsystem-core=false`: pass, **136/136**;
     `zig fmt --check build.zig src`: clean.
   - Headless Aqueous session with software rendering, dark and light: launch,
     playback, seek hover, click and drag, pause, Stop and Play, audio menu,
     playlist, fullscreen, hidden controls, failed file, a narrow tile, a 12 hour file,
+    text subtitles with shown and hidden controls,
     `Tab` through the launch screen past the hide delay, removing a row, the
     wave on and off through Settings, and the wave held still by a test portal
     that reports reduced motion.

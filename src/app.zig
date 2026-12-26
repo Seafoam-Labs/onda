@@ -25,6 +25,7 @@ const state = @import("controller/state.zig");
 const seekbar = @import("controller/seekbar.zig");
 const theme_observer = @import("controller/theme_observer.zig");
 const tracks = @import("controller/tracks.zig");
+const waterline = @import("controller/waterline.zig");
 const window_bridge = @import("controller/window_bridge.zig");
 const window_sizing = @import("controller/window_sizing.zig");
 const events = @import("player/events.zig");
@@ -78,6 +79,7 @@ pub const App = struct {
     welcome: welcome.Welcome = .{},
     welcome_after_ms: i64 = 0,
     playback_started: bool = false,
+    subtitle_offset: i64 = 0,
     controls_hovered: bool = false,
     panel_hovered: bool = false,
     top_bar_hovered: bool = false,
@@ -719,8 +721,20 @@ pub const App = struct {
         self.toast.tick(now_ms);
         self.syncWelcome(now_ms);
         if (self.overlay) |overlay| self.control_bar.fitWidth(overlay.as(gtk.Widget).getWidth());
+        self.syncSubtitleOffset();
         self.syncCursor(now_ms);
         return @intFromBool(glib.SOURCE_CONTINUE);
+    }
+
+    /// Keeps text subtitles above the visible control strip.
+    fn syncSubtitleOffset(self: *App) void {
+        const height: f64 = @floatFromInt(self.surface.area.as(gtk.Widget).getHeight());
+        const offset = if (self.control_bar.line.shown) waterline.subtitleOffset(control_bar.strip_height, height) else 0;
+        if (offset == self.subtitle_offset) return;
+        self.subtitle_offset = offset;
+        self.player.setPropertyInt64("sub-margin-y-offset", offset) catch |err| {
+            std.log.warn("could not move subtitles: {s}", .{@errorName(err)});
+        };
     }
 
     fn syncWelcome(self: *App, now_ms: i64) void {

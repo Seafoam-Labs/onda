@@ -645,6 +645,9 @@ The binding stays mpv's; the window action is onda's projection.
   With `interface.seek_wave` (default on) the played part of the line ripples
   during playback. It is flat while paused, dragging, idle, or under reduced
   motion, and frames are requested only while the ripple is visible.
+  While the strip is visible, `sub-margin-y-offset` keeps text subtitles above
+  it, as mpv's own OSC can; it is 0 otherwise. Styled ASS and image subtitles
+  stay where the file puts them.
   The fullscreen button toggles `cycle fullscreen` and follows the cached
   `fullscreen` property. Bottom-bar visibility follows
   `interface.controls_hide`: `always` (default auto-hide),
