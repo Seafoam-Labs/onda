@@ -13,7 +13,8 @@ Implements the proposed Waterline amendment (§9.1), which still needs review.
   the seek line and its wave.
 - `src/ui/control_bar.zig`: full-width strip with the `GtkScale` as a transparent
   input layer, elapsed and total time, and a narrow layout without Stop and the
-  volume slider.
+  volume slider. Dragging the seekbar now follows the pointer: the claimed press
+  kept motion events from the hover controller, so only clicks worked.
 - `src/ui/welcome.zig`: idle screen with the app icon's wave and Open files.
 - `src/ui/top_bar.zig`, `src/app.zig`: the media title replaces the brand, and the
   window title follows it. Stop no longer shows an audio track toast.
@@ -26,8 +27,8 @@ Implements the proposed Waterline amendment (§9.1), which still needs review.
   - `zig build test -Doptimize=safe -Dsystem-core=false`: pass, **130/130**;
     `zig fmt --check build.zig src`: clean.
   - Headless Aqueous session with software rendering, dark and light: launch,
-    playback, seek hover and click, pause, Stop and Play, audio menu, playlist,
-    fullscreen, hidden controls, failed file, a narrow tile, a 12 hour file,
+    playback, seek hover, click and drag, pause, Stop and Play, audio menu,
+    playlist, fullscreen, hidden controls, failed file, a narrow tile, a 12 hour file,
     `Tab` through the launch screen past the hide delay, removing a row, the
     wave on and off through Settings, and the wave held still by a test portal
     that reports reduced motion.

@@ -102,6 +102,7 @@ pub const ControlBar = struct {
         click.as(gtk.EventController).setPropagationPhase(.capture);
         _ = gtk.GestureClick.signals.pressed.connect(click, *ControlBar, onSeekPressed, self, .{});
         _ = gtk.GestureClick.signals.released.connect(click, *ControlBar, onSeekReleased, self, .{});
+        _ = gtk.Gesture.signals.update.connect(click.as(gtk.Gesture), *ControlBar, onSeekDragged, self, .{});
         _ = gtk.Gesture.signals.cancel.connect(click.as(gtk.Gesture), *ControlBar, onSeekCancelled, self, .{});
         scale_widget.addController(click.as(gtk.EventController));
         const motion = gtk.EventControllerMotion.new();
@@ -486,13 +487,20 @@ pub const ControlBar = struct {
         _ = gesture.as(gtk.Gesture).setState(.claimed);
     }
 
-    fn onSeekMotion(_: *gtk.EventControllerMotion, x: f64, _: f64, self: *ControlBar) callconv(.c) void {
-        if (self.shutting_down) return;
+    /// The claimed press keeps pointer motion from the hover controller.
+    fn onSeekDragged(gesture: *gtk.Gesture, sequence: ?*gdk.EventSequence, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down or !self.seek_view.dragging) return;
+        var x: f64 = 0;
+        if (gesture.getPoint(sequence, &x, null) == 0) return;
         const fraction = self.seekFraction(x) orelse return;
-        if (self.seek_view.dragging) {
-            self.seek_hover_fraction = fraction;
-            self.handlers.seek_dragged(self.handlers.context, fraction);
-        } else if (self.seek_view.enabled) {
+        self.seek_hover_fraction = fraction;
+        self.handlers.seek_dragged(self.handlers.context, fraction);
+    }
+
+    fn onSeekMotion(_: *gtk.EventControllerMotion, x: f64, _: f64, self: *ControlBar) callconv(.c) void {
+        if (self.shutting_down or self.seek_view.dragging) return;
+        const fraction = self.seekFraction(x) orelse return;
+        if (self.seek_view.enabled) {
             self.seek_hover_fraction = fraction;
             self.updateSeekTarget();
         } else if (self.seek_hover_fraction != null) {
