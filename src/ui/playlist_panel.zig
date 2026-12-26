@@ -11,6 +11,7 @@ const i18n = @import("../bootstrap/i18n.zig");
 const playlist = @import("../controller/playlist.zig");
 
 const row_index_key: [:0]const u8 = "onda-playlist-row-index";
+const row_watched_key: [:0]const u8 = "onda-playlist-row-watched";
 const remove_index_key: [:0]const u8 = "onda-playlist-remove-index";
 const drag_payload_prefix: []const u8 = "onda-playlist:";
 const animation_ms: c_uint = 240;
@@ -22,13 +23,13 @@ pub const Handlers = struct {
     move: *const fn (context: *anyopaque, from: u32, to: u32) bool,
     remove: *const fn (context: *anyopaque, index: u32) void,
     add_files: *const fn (context: *anyopaque) void,
-    close: *const fn (context: *anyopaque) void,
 };
 
 pub const PlaylistPanel = struct {
     allocator: std.mem.Allocator = std.heap.c_allocator,
     handlers: Handlers = undefined,
     root: ?*gtk.Widget = null,
+    content: ?*gtk.Widget = null,
     list_view: ?*gtk.ListView = null,
     selection: ?*gtk.SingleSelection = null,
     store: ?*gio.ListStore = null,
@@ -65,32 +66,30 @@ pub const PlaylistPanel = struct {
     pub fn init(self: *PlaylistPanel, allocator: std.mem.Allocator, handlers: Handlers) *gtk.Widget {
         self.* = .{ .allocator = allocator, .handlers = handlers };
 
-        const card = pearl.widgets.card();
-        const root = card.as(gtk.Widget);
+        const panel = pearl.widgets.column(0);
+        const root = panel.as(gtk.Widget);
         root.addCssClass("onda-playlist-panel");
         root.setHalign(.end);
         root.setValign(.fill);
         root.setHexpand(0);
-        root.setSizeRequest(300, -1);
-        root.setMarginStart(16);
-        root.setMarginEnd(16);
-        root.setMarginTop(16);
-        root.setMarginBottom(16);
-        card.setSpacing(10);
+        root.setSizeRequest(330, -1);
+        const card = pearl.widgets.column(6);
+        const content_widget = card.as(gtk.Widget);
+        content_widget.addCssClass("onda-playlist-content");
+        content_widget.setVexpand(1);
+        panel.append(content_widget);
 
         const header = pearl.widgets.row(8);
         const header_widget = header.as(gtk.Widget);
+        header_widget.addCssClass("onda-playlist-header");
         header_widget.setHexpand(1);
         const title = pearl.widgets.label(i18n.tr("Playlist").ptr, "pearl-card-title");
         title.setWrap(0);
         title.as(gtk.Widget).setHexpand(1);
         header.append(title.as(gtk.Widget));
-        const add = pearl.widgets.iconButton("list-add-symbolic", i18n.tr("Add files to playlist").ptr);
+        const add = pearl.widgets.iconButton("pearl-list-add-symbolic", i18n.tr("Add files to playlist").ptr);
         _ = gtk.Button.signals.clicked.connect(add, *PlaylistPanel, onAddClicked, self, .{});
         header.append(add.as(gtk.Widget));
-        const close = pearl.widgets.iconButton("pearl-window-close-symbolic", i18n.tr("Close playlist").ptr);
-        _ = gtk.Button.signals.clicked.connect(close, *PlaylistPanel, onCloseClicked, self, .{});
-        header.append(close.as(gtk.Widget));
         card.append(header_widget);
 
         const scroll = gtk.ScrolledWindow.new();
@@ -134,6 +133,7 @@ pub const PlaylistPanel = struct {
         root.setCanFocus(0);
 
         self.root = root;
+        self.content = content_widget;
         self.scroll = scroll;
         self.list_view = list_view;
         self.selection = selection;
@@ -186,14 +186,15 @@ pub const PlaylistPanel = struct {
         }
     }
 
-    pub fn setBottomMargin(self: *PlaylistPanel, margin: c_int) void {
-        const root = self.root orelse return;
-        root.setMarginBottom(@max(16, margin));
+    /// Keeps the content clear of the control strip drawn over the panel.
+    pub fn setBottomInset(self: *PlaylistPanel, inset: c_int) void {
+        const content = self.content orelse return;
+        content.setMarginBottom(@max(0, inset));
     }
 
     pub fn setTopMargin(self: *PlaylistPanel, margin: c_int) void {
         const root = self.root orelse return;
-        root.setMarginTop(@max(16, margin));
+        root.setMarginTop(@max(0, margin));
     }
 
     pub fn setVisible(self: *PlaylistPanel, visible: bool) void {
@@ -300,7 +301,11 @@ pub const PlaylistPanel = struct {
     }
 
     fn setCurrent(self: *PlaylistPanel, pos: ?i64) void {
+        const previous = self.current_pos;
         self.current_pos = pos;
+        if (previous != pos) {
+            for ([_]?i64{ previous, pos }) |position| self.syncRowMarker(position);
+        }
         const selection = self.selection orelse return;
         var target: c_uint = gtk.INVALID_LIST_POSITION;
         if (pos) |value| {
@@ -315,6 +320,13 @@ pub const PlaylistPanel = struct {
             self.syncing = false;
         }
         if (self.visible) self.scrollToCurrent();
+    }
+
+    fn syncRowMarker(self: *PlaylistPanel, position: ?i64) void {
+        const index = std.math.cast(usize, position orelse return) orelse return;
+        const row = self.row_widgets.get(index) orelse return;
+        const parts = RowParts.of(row) orelse return;
+        parts.setPlaying(self.current_pos == position);
     }
 
     fn scrollToCurrent(self: *PlaylistPanel) void {
@@ -336,11 +348,6 @@ pub const PlaylistPanel = struct {
         self.handlers.add_files(self.handlers.context);
     }
 
-    fn onCloseClicked(_: *gtk.Button, self: *PlaylistPanel) callconv(.c) void {
-        if (self.shutting_down) return;
-        self.handlers.close(self.handlers.context);
-    }
-
     fn onSetup(_: *gtk.SignalListItemFactory, object: *gobject.Object, self: *PlaylistPanel) callconv(.c) void {
         if (self.shutting_down) return;
         const item = gobject.ext.cast(gtk.ListItem, object) orelse return;
@@ -349,30 +356,49 @@ pub const PlaylistPanel = struct {
         row_widget.addCssClass("pearl-list-row");
         row_widget.setHexpand(1);
 
+        const marker = pearl.widgets.row(0);
+        marker.as(gtk.Widget).addCssClass("onda-playlist-marker");
+        marker.as(gtk.Widget).setHexpand(0);
         const index = pearl.widgets.label("", "pearl-secondary");
-        const index_widget = index.as(gtk.Widget);
-        index_widget.addCssClass("onda-playlist-index");
-        index_widget.setHexpand(0);
-        index.setXalign(1);
-        row.append(index_widget);
+        index.as(gtk.Widget).addCssClass("onda-playlist-index");
+        index.as(gtk.Widget).setHexpand(0);
+        marker.append(index.as(gtk.Widget));
+        const playing = pearl.widgets.icon("pearl-media-playing-symbolic");
+        playing.setPixelSize(18);
+        playing.as(gtk.Widget).setVisible(0);
+        marker.append(playing.as(gtk.Widget));
+        row.append(marker.as(gtk.Widget));
 
+        // The actions lie over the end of the title, so a long title keeps the
+        // full width until the row is hovered or focused.
+        const body = gtk.Overlay.new();
+        body.as(gtk.Widget).setHexpand(1);
         const title = pearl.widgets.label("", null);
         const title_widget = title.as(gtk.Widget);
         title.setWrap(0);
         title.setEllipsize(.end);
         title_widget.setHexpand(1);
-        row.append(title_widget);
+        title_widget.addCssClass("onda-playlist-title");
+        body.setChild(title_widget);
 
-        const handle = pearl.widgets.icon("list-drag-handle-symbolic");
-        handle.setPixelSize(16);
+        const actions = pearl.widgets.row(4);
+        const actions_widget = actions.as(gtk.Widget);
+        actions_widget.addCssClass("onda-playlist-actions");
+        actions_widget.setHexpand(0);
+        actions_widget.setHalign(.end);
+        actions_widget.setCanTarget(0);
+        const handle = pearl.widgets.icon("pearl-list-drag-handle-symbolic");
+        handle.setPixelSize(18);
         handle.as(gtk.Widget).addCssClass("onda-playlist-handle");
-        row.append(handle.as(gtk.Widget));
-
+        actions.append(handle.as(gtk.Widget));
         const remove = pearl.widgets.iconButton("pearl-window-close-symbolic", i18n.tr("Remove from playlist").ptr);
         remove.as(gtk.Widget).addCssClass("flat");
         remove.as(gtk.Widget).addCssClass("onda-playlist-remove");
         _ = gtk.Button.signals.clicked.connect(remove, *PlaylistPanel, onRemoveClicked, self, .{});
-        row.append(remove.as(gtk.Widget));
+        actions.append(remove.as(gtk.Widget));
+        body.addOverlay(actions_widget);
+        body.setMeasureOverlay(actions_widget, 1);
+        row.append(body.as(gtk.Widget));
 
         const source = gtk.DragSource.new();
         source.setActions(.{ .move = true });
@@ -395,12 +421,7 @@ pub const PlaylistPanel = struct {
         if (self.shutting_down) return;
         const item = gobject.ext.cast(gtk.ListItem, object) orelse return;
         const row = item.getChild() orelse return;
-        const index_widget = row.getFirstChild() orelse return;
-        const title_widget = index_widget.getNextSibling() orelse return;
-        const handle_widget = title_widget.getNextSibling() orelse return;
-        const remove_widget = handle_widget.getNextSibling() orelse return;
-        const index_label = gobject.ext.cast(gtk.Label, index_widget) orelse return;
-        const title_label = gobject.ext.cast(gtk.Label, title_widget) orelse return;
+        const parts = RowParts.of(row) orelse return;
         const model_item = item.getItem() orelse return;
         const string_object = gobject.ext.cast(gtk.StringObject, model_item) orelse return;
         const text = string_object.getString();
@@ -415,7 +436,7 @@ pub const PlaylistPanel = struct {
         const encoded = if (position == gtk.INVALID_LIST_POSITION) null else encodeIndex(position);
         row.as(gtk.Widget).setName("");
         row_object.setData(row_index_key.ptr, encoded);
-        remove_widget.as(gobject.Object).setData(remove_index_key.ptr, encoded);
+        parts.remove.as(gobject.Object).setData(remove_index_key.ptr, encoded);
         if (position != gtk.INVALID_LIST_POSITION) {
             self.row_widgets.put(self.allocator, position, row) catch |err| {
                 std.log.warn("failed to track playlist row widget: {s}", .{@errorName(err)});
@@ -425,14 +446,29 @@ pub const PlaylistPanel = struct {
         var buffer: [24]u8 = undefined;
         if (encoded != null) {
             if (formatZ(&buffer, "{d}", .{@as(u64, position) + 1})) |index_text| {
-                index_label.setText(index_text.ptr);
+                parts.index.setText(index_text.ptr);
             }
         } else {
-            index_label.setText("");
+            parts.index.setText("");
         }
-        title_label.setText(text);
-        title_label.as(gtk.Widget).setTooltipText(text);
+        if (row.getParent()) |holder| {
+            const holder_object = holder.as(gobject.Object);
+            if (holder_object.getData(row_watched_key.ptr) == null) {
+                holder_object.setData(row_watched_key.ptr, holder);
+                _ = gtk.Widget.signals.state_flags_changed.connect(holder, ?*anyopaque, onRowStateChanged, null, .{});
+            }
+        }
+        parts.setPlaying(encoded != null and self.current_pos == @as(i64, position));
+        parts.title.setText(text);
+        parts.title.as(gtk.Widget).setTooltipText(text);
         item.setAccessibleLabel(text);
+    }
+
+    /// Hidden actions take no input, so a tap on the end of a title plays the row.
+    fn onRowStateChanged(holder: *gtk.Widget, _: gtk.StateFlags, _: ?*anyopaque) callconv(.c) void {
+        const parts = RowParts.of(holder.getFirstChild() orelse return) orelse return;
+        const flags = holder.getStateFlags();
+        parts.actions.setCanTarget(@intFromBool(flags.prelight or flags.focus_within));
     }
 
     fn onUnbind(_: *gtk.SignalListItemFactory, object: *gobject.Object, self: *PlaylistPanel) callconv(.c) void {
@@ -448,7 +484,7 @@ pub const PlaylistPanel = struct {
         row.as(gtk.Widget).removeCssClass("onda-playlist-dragging");
         row.as(gtk.Widget).setName("");
         row_object.setData(row_index_key.ptr, null);
-        if (rowRemoveButton(row)) |remove| remove.as(gobject.Object).setData(remove_index_key.ptr, null);
+        if (RowParts.of(row)) |parts| parts.remove.as(gobject.Object).setData(remove_index_key.ptr, null);
     }
 
     fn onRowDragPrepare(source: *gtk.DragSource, _: f64, _: f64, self: *PlaylistPanel) callconv(.c) ?*gdk.ContentProvider {
@@ -690,13 +726,37 @@ fn decodeIndex(data: ?*anyopaque) ?usize {
     return raw - 1;
 }
 
-fn rowRemoveButton(row: *gtk.Widget) ?*gtk.Button {
-    const index_widget = row.getFirstChild() orelse return null;
-    const title_widget = index_widget.getNextSibling() orelse return null;
-    const handle_widget = title_widget.getNextSibling() orelse return null;
-    const remove_widget = handle_widget.getNextSibling() orelse return null;
-    return gobject.ext.cast(gtk.Button, remove_widget);
-}
+/// The widgets onSetup puts in a row.
+const RowParts = struct {
+    index: *gtk.Label,
+    playing: *gtk.Widget,
+    title: *gtk.Label,
+    actions: *gtk.Widget,
+    remove: *gtk.Button,
+
+    fn of(row: *gtk.Widget) ?RowParts {
+        const marker = row.getFirstChild() orelse return null;
+        const index = marker.getFirstChild() orelse return null;
+        const body = gobject.ext.cast(gtk.Overlay, marker.getNextSibling() orelse return null) orelse return null;
+        const title = body.getChild() orelse return null;
+        const actions = title.getNextSibling() orelse return null;
+        return .{
+            .index = gobject.ext.cast(gtk.Label, index) orelse return null,
+            .playing = index.getNextSibling() orelse return null,
+            .title = gobject.ext.cast(gtk.Label, title) orelse return null,
+            .actions = actions,
+            .remove = gobject.ext.cast(gtk.Button, actions.getLastChild() orelse return null) orelse return null,
+        };
+    }
+
+    fn setPlaying(self: RowParts, playing: bool) void {
+        self.index.as(gtk.Widget).setVisible(@intFromBool(!playing));
+        self.playing.setVisible(@intFromBool(playing));
+        // Hovering a row selects it, so the selection cannot mark this one.
+        const title = self.title.as(gtk.Widget);
+        if (playing) title.addCssClass("onda-playlist-current") else title.removeCssClass("onda-playlist-current");
+    }
+};
 
 fn rowDropAfter(widget: *gtk.Widget, y: f64) bool {
     const height = widget.getHeight();

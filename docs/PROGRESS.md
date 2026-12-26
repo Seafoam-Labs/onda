@@ -5,6 +5,42 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Waterline layout, December 26, 2026
+
+Implements the proposed Waterline amendment (§9.1), which still needs review.
+
+- `src/ui/seek_line.zig`, `src/controller/waterline.zig`: draw the control strip,
+  the seek line and its wave.
+- `src/ui/control_bar.zig`: full-width strip with the `GtkScale` as a transparent
+  input layer, elapsed and total time, and a narrow layout without Stop and the
+  volume slider. Dragging the seekbar now follows the pointer: the claimed press
+  kept motion events from the hover controller, so only clicks worked.
+- `src/ui/welcome.zig`: idle screen with the app icon's wave and Open files.
+- `src/ui/top_bar.zig`, `src/app.zig`: the media title replaces the brand, and the
+  window title follows it. Stop no longer shows an audio track toast.
+- `src/app.zig`: `sub-margin-y-offset` keeps text subtitles above the visible
+  strip.
+- `src/ui/playlist_panel.zig`: drawer layout, playing marker, row actions on hover
+  or focus.
+- `interface.seek_wave` in the settings schema, preferences file and Interface
+  page; on by default. A file that turns it off is written as schema v3, which
+  0.1.1 leaves alone instead of resetting.
+- Checks actually run:
+  - `zig build test -Doptimize=safe -Dsystem-core=false`: pass, **136/136**;
+    `zig fmt --check build.zig src`: clean.
+  - Headless Aqueous session with software rendering, dark and light: launch,
+    playback, seek hover, click and drag, pause, Stop and Play, audio menu,
+    playlist, fullscreen, hidden controls, failed file, a narrow tile, a 12 hour file,
+    text subtitles with shown and hidden controls,
+    `Tab` through the launch screen past the hide delay, removing a row, the
+    wave on and off through Settings, and the wave held still by a test portal
+    that reports reduced motion.
+  - CPU with a 1 fps clip and visible controls, software rendering: 55% of one
+    core before the change, 49% with the flat line, 96% with the wave.
+  - Desktop session with hardware rendering: works.
+- Not run: touch input, screen reader, high contrast. The new icons are not
+  in a libpearl release yet; the build used a libpearl branch that has them.
+
 ## Keyboard access to player buttons, December 24, 2026
 
 - `src/ui/control_bar.zig`: the seek slider clears can-focus instead of

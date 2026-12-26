@@ -150,6 +150,8 @@ persistent chrome and common feedback are Pearl.
     `last-good.json`; strict schema v2 with typed optional player overrides plus
     raw `mpv_options`, v1 migration preserving `mpv_options`, validation,
     atomic save, and last-known-good/defaults recovery (probe 10 resolved).
+    Schema v3 adds `interface.seek_wave` and is written only when the wave is
+    turned off, so v2 builds can still read every other file.
 
 ---
 
@@ -617,11 +619,12 @@ The binding stays mpv's; the window action is onda's projection.
 ### 9.1 Layout
 
 - Window: `GtkApplicationWindow` (libpearl `Style.apply`). Central `GtkOverlay`:
-  main child = `GtkGLArea` (video); overlay = top bar, Pearl control bar
-  (bottom), optional playlist panel (side), status/toast, and the dedicated
+  main child = `GtkGLArea` (video); overlay = welcome screen, optional playlist
+  panel (side), control strip (bottom), top bar, status/toast, and the dedicated
   settings screen. Overlay children capture input only on their bounds; the rest
   passes to the video (§7.2).
-- Top bar: solid `GtkHeaderBar` titlebar with the `onda` brand and Open,
+- Top bar: solid `GtkHeaderBar` titlebar with the ellipsized `media-title`
+  (`Onda` while idle), which the window title also follows, and Open,
   Playlist toggle, and Preferences toggle (`pearl-emblem-system-symbolic`,
   localized tooltip). Windowed it is the native window titlebar; in fullscreen
   GTK hides the titlebar, so a matching in-window overlay `GtkHeaderBar` without
@@ -630,16 +633,36 @@ The binding stays mpv's; the window action is onda's projection.
   visibility (pinned while settings is open). Open/Playlist actions close the
   settings screen first. This top-bar toggle replaces the earlier floating
   top-left Preferences button.
-- Control bar: Pearl `iconButton`s (play/pause, stop, next, prev, volume/mute,
-  fullscreen), a **custom `GtkScale` seekbar** (NOT `widgets.slider`, which is
-  fixed 0–100 step 1 with a title label — unsuitable for a seekbar), time
-  labels, and track menus (`menuItem`/popover). The fullscreen button toggles
-  `cycle fullscreen`, follows the cached `fullscreen` property, and uses
-  standard `view-fullscreen-symbolic`/`view-restore-symbolic` glyphs (libpearl
-  ships no fullscreen icon). Bottom-bar visibility follows
+- Control strip: a solid strip across the full window width whose top edge is
+  the seek line. It holds Pearl `iconButton`s (prev, play/pause as the filled
+  primary button, next, stop, volume/mute, fullscreen), elapsed and total time,
+  and track menus (`menuItem`/popover). When the window is too narrow for all of
+  them, Stop and the volume slider are hidden. A `GtkDrawingArea` draws the strip
+  and the line; a transparent **custom `GtkScale`** over the line (NOT
+  `widgets.slider`, which is fixed 0–100 step 1 with a title label, unsuitable
+  for a seekbar) keeps input and accessibility. Hovering or dragging shows that
+  position's time above the line.
+  With `interface.seek_wave` (default on) the played part of the line ripples
+  during playback. It is flat while paused, dragging, idle, or under reduced
+  motion, and frames are requested only while the ripple is visible.
+  While the strip is visible, `sub-margin-y-offset` keeps text subtitles above
+  it, as mpv's own OSC can; it is 0 otherwise. Styled ASS and image subtitles
+  stay where the file puts them.
+  The fullscreen button toggles `cycle fullscreen` and follows the cached
+  `fullscreen` property. Bottom-bar visibility follows
   `interface.controls_hide`: `always` (default auto-hide),
   `fullscreen_only` (auto-hide only in fullscreen), or `never` (always
   visible).
+- Welcome screen: covers the video while `idle-active` and no failure is shown.
+  It draws the seek line at about 60% of the height with the app icon's wave on
+  it, one line of text, and an Open files button. The line falls to the control
+  strip when a file starts and rises again after Stop; reduced motion skips the
+  movement. The control strip is hidden while the playlist is empty and stays
+  visible while it is not, so Play can start the current entry.
+- Playlist panel: a solid drawer on the right between the top bar and the control
+  strip. The playing row shows a wave glyph in place of its index and an accented
+  title; the drag handle and Remove appear when a row is hovered or focused. The
+  top-bar toggle closes the panel.
 - Preferences: opened from the top-bar Preferences toggle or `Ctrl+,` (toggles
   closed). A dedicated full-content `settings_screen.zig` overlay renders below
   the top bar: sidebar with `Player` (Playback, Video, Audio, Subtitles) and
@@ -661,7 +684,7 @@ The binding stays mpv's; the window action is onda's projection.
   `audio-pitch-correction`, `audio-normalize-downmix`, `audio-delay`,
   `audio-channels`, `volume-max`), Subtitles (`sub-auto`, `slang`,
   `embeddedfonts`, `sub-font-size`, `sub-pos`, `sub-delay`), Interface (theme
-  modes, bottom-bar visibility, Start fullscreen, cursor auto-hide) and
+  modes, bottom-bar visibility, Seekbar wave, Start fullscreen, cursor auto-hide) and
   Advanced (extra `mpv_options` editor). Player settings are explicit overrides
   over mpv effective values/Onda-scoped `mpv.conf`; untouched controls are not
   persisted; non-toggle controls (dropdowns, sliders, spin buttons, text) have a
@@ -673,7 +696,7 @@ The binding stays mpv's; the window action is onda's projection.
   component radii/borders/padding/shadow/motion only). Fallback: onda-local CSS
   provider at `GTK_STYLE_PROVIDER_PRIORITY_USER + 2` (802), above libpearl
   0.1.3's component provider at `USER + 1` (801) and below its layers at
-  `USER + 3` (803), styling the top bar, floating control bar, playlist panel,
+  `USER + 3` (803), styling the top bar, control strip, welcome screen, playlist panel,
   toasts and settings screen for readability over video. Adopt libpearl overlay
   tokens when shipped.
 
@@ -904,7 +927,7 @@ Transport, seekbar (§9.2), volume/mute, state cache, input forwarding (§7).
 - Provides measured pace for later estimates.
 
 ### Phase 3 — interface
-Window layout, floating Pearl controls that hide on pointer idle, fullscreen, both
+Window layout, Pearl control strip that hides on pointer idle, fullscreen, both
 appearances. Overlay styling: libpearl tokens if shipped, else onda-local CSS (§9.1).
 - Fullscreen button reflects `fullscreen` and cycles fullscreen.
 - Light & dark correct; controls readable over bright/dark video.
