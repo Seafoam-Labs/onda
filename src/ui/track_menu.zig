@@ -14,6 +14,8 @@ pub const Handlers = struct {
 
 const item_data_key: [:0]const u8 = "onda-track-id";
 const off_marker: usize = 1;
+/// Clears the seek line above the button.
+const menu_offset = -22;
 const check_icon = "pearl-emblem-ok-symbolic";
 
 fn encodeId(id: ?i64) ?*anyopaque {
@@ -58,8 +60,10 @@ pub const TrackMenu = struct {
 
         const popover = gtk.Popover.new();
         popover.as(gtk.Widget).setParent(button.as(gtk.Widget));
+        popover.as(gtk.Widget).addCssClass("onda-track-popover");
         popover.setHasArrow(0);
         popover.setPosition(.top);
+        popover.setOffset(0, menu_offset);
         popover.setAutohide(1);
         popover.setChild(content_widget);
         _ = gtk.Popover.signals.closed.connect(popover, *TrackMenu, onClosed, self, .{});

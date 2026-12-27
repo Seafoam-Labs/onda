@@ -37,10 +37,11 @@ libpearl (Pearl) interface. It holds **no playback logic**.
 | Embedding essentials | `idle=yes`, `terminal=no`, `vo=libmpv`, `config=yes`, `input-default-bindings=yes` | A GUI player must survive EOF/no-file, has no terminal, and the render API requires the libmpv VO. libmpv disables config and default bindings by default; Onda restores them within its scoped config directory. |
 | Config isolation | `config-dir=$XDG_CONFIG_HOME/onda/mpv`; global mpv config ignored; non-`config-dir` §5.1 overrides re-applied after init | CLI-oriented `mpv.conf` must not break the embedded GUI or open a standalone mpv window. Onda-scoped config files remain available as an explicit opt-in. |
 | Presentation substitution | `osc=no`, `osd-level=0`; libpearl chrome + Pearl feedback toasts | "Pragmatic Pearl": replace mpv's drawn-in-video OSC/OSD with Pearl widgets. |
+| Playback default | `hwdec=auto-safe`, set before init and not re-applied | Software decoding of 4K60 video takes about two CPU cores. mpv falls back to software where hardware decoding is unavailable; Onda-scoped config and Preferences can change it. |
 | GUI-only accelerators | Tiny reserved key set (§7.4) | mpv binds nothing for open/prefs/quit-GUI; these are onda's own GUI actions. |
 | GUI lifecycle | Single instance, CLI forwarding, pending queue (§10) | Process/window management is the embedder's job, not mpv's. |
 
-Everything else — playback, bindings, scripts, hwdec policy, keep-open,
+Everything else — playback, bindings, scripts, keep-open,
 volume-max, ytdl — stays at **upstream defaults** unless changed by mpv config in
 Onda's scoped directory. Onda loads `mpv.conf`, `input.conf`, and scripts only
 from `$XDG_CONFIG_HOME/onda/mpv`; the global CLI mpv configuration (`/etc/mpv`,
@@ -79,6 +80,7 @@ persistent chrome and common feedback are Pearl.
   `input-default-bindings=yes` (§5.1) so Onda-scoped config files, scripts and
   default bindings load while the global CLI mpv configuration is ignored;
   default key bindings remain inert without `input-default-bindings=yes`.
+  onda also starts with `hwdec=auto-safe` (§5.1).
 - libpearl **0.1.3** installed (seafoam-labs repo):
   - core: `/usr/lib/libpearl-1.so.0.1.0` (soname `libpearl-1.so.0`)
   - data: `/usr/share/libpearl/1/{style.css,icons}`
@@ -150,6 +152,9 @@ persistent chrome and common feedback are Pearl.
     `last-good.json`; strict schema v2 with typed optional player overrides plus
     raw `mpv_options`, v1 migration preserving `mpv_options`, validation,
     atomic save, and last-known-good/defaults recovery (probe 10 resolved).
+    Schema v3 adds `interface.seek_wave`, `interface.controls_opacity` and
+    `interface.window_buttons` and is written only when one of them differs from
+    its default, so v2 builds can still read every other file.
 
 ---
 
@@ -194,6 +199,9 @@ consumed during initialization; the remaining overrides are re-applied with
 during initialization. Nothing else is fixed; Onda-scoped config may change the
 remaining options.
 
+`hwdec=auto-safe` is a default, not an override: it is set the same way before
+`mpv_initialize` but not re-applied, so `mpv.conf` and Preferences can change it.
+
 | Option | Value | Class |
 | --- | --- | --- |
 | `config-dir` | `$XDG_CONFIG_HOME/onda/mpv` | embedding |
@@ -219,10 +227,9 @@ authoritative even if an Onda-scoped config tries to change them.
 `config=yes` and `input-default-bindings=yes` restore config-file and default
 binding loading within Onda's scoped directory, undoing libmpv API defaults
 (§2, §3.3). Do not set any other `vo`, and **do not** set `config=no`,
-`input-default-bindings=no`, `hwdec`, `keep-open`, `ytdl`, `volume-max`,
+`input-default-bindings=no`, `keep-open`, `ytdl`, `volume-max`,
 `input-cursor`, `load-scripts=no` — these stay upstream unless changed through
-Onda-scoped configuration. (hwdec default is `no`; Phase 1 enables it
-temporarily to verify interop, §6.6.)
+Onda-scoped configuration.
 
 ### 5.2 Command API (sync)
 
@@ -450,7 +457,8 @@ On `GtkGLArea::render` (main thread, GTK GL context current):
   allocation × GTK scale factor (1409×811 → scale factor 2 → 2818×1622), the
   frame keeps its aspect without crashing, and mouse coordinates (Phase 2)
   map into VO-space physical pixels.
-- hwdec: upstream default `no`. Phase 1 verified `hwdec=auto-safe` via user
+- hwdec: Onda default `auto-safe` (§5.1), upstream default `no`.
+  Phase 1 verified `hwdec=auto-safe` via user
   config on the local NVIDIA RTX 4070 SUPER / Wayland / GLES 3.2 setup:
   `hwdec-current=nvdec`, mpv logged `Using hardware decoding (nvdec)` and
   `VO: [libmpv] ... cuda[nv12]`, and frames rendered. Criterion remains
@@ -491,6 +499,10 @@ buttons that issue standard mpv commands.
 - Pointer events go to **mpv only when the pointer is over the video surface**;
   overlay/widget hit-testing: the control bar captures pointer input only on its
   widget bounds; empty/transparent areas pass through to the video (§9.1).
+- Dragging the video with the primary button moves the window, which mpv does
+  itself where it owns the window. mpv's `window-dragging` option turns it off, and
+  it does nothing in fullscreen. mpv sees the drag as pointer movement, not as a
+  click.
 - While the settings screen is closed, keyboard events are forwarded to mpv
   **regardless of which GTK control widget has focus**, so
   transport/navigation bindings (`LEFT`/`RIGHT`, `SPACE`, `f`, `q`, etc.) keep
@@ -554,7 +566,6 @@ The binding stays mpv's; the window action is onda's projection.
 | Limit | Cause |
 | --- | --- |
 | `ontop` (all backends) | GTK4 removed keep-above; Pearl/Devario target Wayland and onda adds no backend-specific X11/EWMH path. No-op on Wayland and X11; X11 compatibility remains intact otherwise. |
-| Window-dragging from video | mpv `begin-vo-dragging` is a VO feature; vo=libmpv has no window. Titlebar drag still works (GTK). |
 | Touch / tablet | No libmpv input commands for touch points/tablet. Emulate touch as mouse, or drop. |
 | IME preedit | mpv receives unicode key events, not preedit. Commit-only forwarding. |
 | Media keys | Linux routes via MPRIS; work once MPRIS lands (Phase 5). |
@@ -617,37 +628,72 @@ The binding stays mpv's; the window action is onda's projection.
 ### 9.1 Layout
 
 - Window: `GtkApplicationWindow` (libpearl `Style.apply`). Central `GtkOverlay`:
-  main child = `GtkGLArea` (video); overlay = top bar, Pearl control bar
-  (bottom), optional playlist panel (side), status/toast, and the dedicated
+  main child = `GtkGLArea` (video) in a `GtkGraphicsOffload`, enabled only at 100
+  percent Controls opacity; overlay = welcome screen, optional playlist
+  panel (side), control strip (bottom), top bar, status/toast, and the dedicated
   settings screen. Overlay children capture input only on their bounds; the rest
   passes to the video (§7.2).
-- Top bar: solid `GtkHeaderBar` titlebar with the `onda` brand and Open,
-  Playlist toggle, and Preferences toggle (`pearl-emblem-system-symbolic`,
-  localized tooltip). Windowed it is the native window titlebar; in fullscreen
-  GTK hides the titlebar, so a matching in-window overlay `GtkHeaderBar` without
-  window controls follows pointer-idle visibility with the same slide/fade
-  treatment as the controls. The fullscreen top bar remains tied to controls
-  visibility (pinned while settings is open). Open/Playlist actions close the
-  settings screen first. This top-bar toggle replaces the earlier floating
-  top-left Preferences button.
-- Control bar: Pearl `iconButton`s (play/pause, stop, next, prev, volume/mute,
-  fullscreen), a **custom `GtkScale` seekbar** (NOT `widgets.slider`, which is
-  fixed 0–100 step 1 with a title label — unsuitable for a seekbar), time
-  labels, and track menus (`menuItem`/popover). The fullscreen button toggles
-  `cycle fullscreen`, follows the cached `fullscreen` property, and uses
-  standard `view-fullscreen-symbolic`/`view-restore-symbolic` glyphs (libpearl
-  ships no fullscreen icon). Bottom-bar visibility follows
+- Top bar: one `GtkHeaderBar` over the video, in a window and in fullscreen, with
+  the ellipsized `media-title` (`Onda` while idle), which the window title also
+  follows, and Open, Playlist toggle, and Preferences button
+  (`pearl-emblem-system-symbolic`, localized tooltip). It shows and hides with the
+  control strip, with the same slide/fade treatment, and is hidden while settings
+  is open. The window's titlebar is a hidden placeholder, so GTK adds none of its
+  own.
+  The bar has the window controls, except in fullscreen and when a Wayland
+  compositor asks for server-side decorations by default; the compositor then
+  draws a title bar or leaves it out. This is decided once, when the window is
+  created. `interface.window_buttons` (default off) shows the window controls
+  anyway, and its switch is only offered under such a compositor.
+- Control strip: a strip across the full window width whose top edge is
+  the seek line. It holds Pearl `iconButton`s (prev, play/pause as the filled
+  primary button, next, stop, volume/mute, fullscreen), elapsed and total time,
+  and track menus (`menuItem`/popover). When the window is too narrow for all of
+  them, Stop and the volume slider are hidden. A `GtkDrawingArea` draws the strip
+  and the line; a transparent **custom `GtkScale`** over the line (NOT
+  `widgets.slider`, which is fixed 0–100 step 1 with a title label, unsuitable
+  for a seekbar) keeps input and accessibility. Hovering or dragging shows that
+  position's time above the line.
+  With `interface.seek_wave` (default on) the played part of the line ripples
+  during playback. It is flat while paused, dragging, idle, or under reduced
+  motion, and frames are requested only while the ripple is visible.
+  While the strip is visible, `sub-margin-y-offset` keeps text subtitles above
+  it, as mpv's own OSC can; it is 0 otherwise. Styled ASS and image subtitles
+  stay where the file puts them.
+  The fullscreen button toggles `cycle fullscreen` and follows the cached
+  `fullscreen` property. The visibility of the top bar and the strip follows
   `interface.controls_hide`: `always` (default auto-hide),
   `fullscreen_only` (auto-hide only in fullscreen), or `never` (always
-  visible).
-- Preferences: opened from the top-bar Preferences toggle or `Ctrl+,` (toggles
-  closed). A dedicated full-content `settings_screen.zig` overlay renders below
-  the top bar: sidebar with `Player` (Playback, Video, Audio, Subtitles) and
-  `Application` (Interface, Advanced) navigation groups, page header, scrollable
-  page area, and a persistent footer with the error line plus Cancel/Save.
+  visible). While they never hide, both are solid and the video sits between them
+  instead of under them.
+  `interface.controls_opacity` (0 to 100 percent, default 100) sets the opacity
+  of the backgrounds of the strip, the playlist panel and the top bar.
+  Settings, track menus, the error card and toasts hold more text and stay halfway
+  between that value and solid, while the cards in settings are always solid. GTK
+  4.22 and newer blur the video behind settings and the top bar. The seek line,
+  text and buttons stay solid, with a soft shadow below 60 percent to keep them
+  readable.
+- Welcome screen: covers the video while `idle-active` and no failure is shown.
+  It draws the seek line at about 60% of the height with the app icon's wave on
+  it, one line of text, and an Open files button. The line falls to the control
+  strip when a file starts and rises again after Stop; reduced motion skips the
+  movement. The control strip is hidden while the playlist is empty and stays
+  visible while it is not, so Play can start the current entry.
+- Playlist panel: a drawer on the right between the top bar and the control
+  strip. The playing row shows a wave glyph in place of its index and an accented
+  title; the drag handle and Remove appear when a row is hovered or focused. The
+  top-bar toggle closes the panel.
+- Preferences: opened from the top bar's Preferences button or `Ctrl+,` (toggles
+  closed). A dedicated `settings_screen.zig` overlay in the style of Pearl's own
+  settings covers the whole window: a sidebar with a back button and the `Player`
+  (Playback, Video, Audio, Subtitles) and `Application` (Interface, Advanced)
+  navigation groups, and a panel with a fixed page header, a Close button, a
+  scrollable page area, and a persistent footer with the error line plus
+  Cancel/Save. The sidebar and page headers move the window. Small windows get
+  thinner margins, and windows under 680 px wide a sidebar of icons.
   Opening settings pauses active playback with standard mpv `set pause yes` and
   resumes with `set pause no` on close only if settings paused it; while open,
-  controls and playlist are hidden, the fullscreen top bar is pinned, the cursor
+  the bars and the playlist are hidden, the cursor
   stays visible, and keyboard input goes to GTK widgets (§7.2). Opening reloads
   every page from saved preferences plus mpv's effective values; Cancel
   discards edits on the next open. Save validates first (including duplicate,
@@ -655,13 +701,17 @@ The binding stays mpv's; the window action is onda's projection.
   applies changed mpv options at runtime when possible, reports restart-required
   and rejected options via error line/toast, saves schema v2 atomically, applies
   theme/interface preferences live, and closes.
+  Small pictures of the player and of settings below the Controls opacity slider
+  show the unsaved opacity; the app changes on Save.
 - Settings pages: Playback (`keep-open`, `keep-open-pause`, `pause`, `shuffle`,
   `hr-seek`), Video (`hwdec`, `deinterlace`, `video-rotate`, `interpolation`,
   brightness/contrast/gamma/saturation/hue), Audio (`alang`,
   `audio-pitch-correction`, `audio-normalize-downmix`, `audio-delay`,
   `audio-channels`, `volume-max`), Subtitles (`sub-auto`, `slang`,
   `embeddedfonts`, `sub-font-size`, `sub-pos`, `sub-delay`), Interface (theme
-  modes, bottom-bar visibility, Start fullscreen, cursor auto-hide) and
+  modes, Controls opacity, player bar visibility, Window buttons,
+  Seekbar wave, Start fullscreen,
+  cursor auto-hide) and
   Advanced (extra `mpv_options` editor). Player settings are explicit overrides
   over mpv effective values/Onda-scoped `mpv.conf`; untouched controls are not
   persisted; non-toggle controls (dropdowns, sliders, spin buttons, text) have a
@@ -673,7 +723,7 @@ The binding stays mpv's; the window action is onda's projection.
   component radii/borders/padding/shadow/motion only). Fallback: onda-local CSS
   provider at `GTK_STYLE_PROVIDER_PRIORITY_USER + 2` (802), above libpearl
   0.1.3's component provider at `USER + 1` (801) and below its layers at
-  `USER + 3` (803), styling the top bar, floating control bar, playlist panel,
+  `USER + 3` (803), styling the top bar, control strip, welcome screen, playlist panel,
   toasts and settings screen for readability over video. Adopt libpearl overlay
   tokens when shipped.
 
@@ -882,7 +932,7 @@ libpearl-styled window with a Pearl control bar overlay.
 - Builds; dependency instances unify (no duplicate gobject).
 - Video renders (correct FBO/flip/viewport); resize, fullscreen toggle, hide/show
   video area cause no crash; a second file plays afterwards.
-- **hwdec criterion is conditional**: with `hwdec=auto-safe` temporarily enabled,
+- **hwdec criterion is conditional**: with `hwdec=auto-safe`,
   `hwdec-current` non-empty **on GPUs/codecs that support it**; fallback documented
   where unsupported (VM, NVIDIA nvdec limits).
 - **Key-forwarding probe is observable**: forward a key bound to an observable
@@ -904,7 +954,7 @@ Transport, seekbar (§9.2), volume/mute, state cache, input forwarding (§7).
 - Provides measured pace for later estimates.
 
 ### Phase 3 — interface
-Window layout, floating Pearl controls that hide on pointer idle, fullscreen, both
+Window layout, Pearl control strip that hides on pointer idle, fullscreen, both
 appearances. Overlay styling: libpearl tokens if shipped, else onda-local CSS (§9.1).
 - Fullscreen button reflects `fullscreen` and cycles fullscreen.
 - Light & dark correct; controls readable over bright/dark video.
@@ -950,7 +1000,7 @@ starts).
   preserved; Advanced edits reload on open and support add/remove up to the
   schema limit.
 - Interface preferences apply live after Save: theme modes (`follow_pearl`,
-  `light`, `dark`, `native_gtk` with `Style.setWidgets(false)`), bottom-bar
+  `light`, `dark`, `native_gtk` with `Style.setWidgets(false)`), player bar
   visibility (`always`, `fullscreen_only`, `never`), and mpv-backed
   `cursor-autohide`, `cursor-autohide-fs-only`, and `fullscreen` (start
   fullscreen) overrides. Restart-required/removed options are reported via the
@@ -992,7 +1042,7 @@ retained. No verification tasks are open.
 - **libpearl toast/snackbar** → none exists; build a minimal Pearl transient overlay.
 - **libpearl settings page / window / menu constructors** → only primitives
   (disclosure/formRow/section/menuItem); assemble pages yourself.
-- **`config=no` / `input-default-bindings=no` / `hwdec=auto-safe` / `keep-open=always`
+- **`config=no` / `input-default-bindings=no` / `keep-open=always`
   / `ytdl=no`** → NOT set; `config=yes`, `config-dir=$XDG_CONFIG_HOME/onda/mpv`,
   and `input-default-bindings=yes` isolate config to Onda and keep default
   bindings active (§5.1). Only §5.1 overrides are authoritative.

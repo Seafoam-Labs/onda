@@ -3,6 +3,93 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Window buttons amendment: proposed December 27, 2026
+
+- Reviewer: pending
+- Change: a compositor can ask every app to leave out its window buttons, but has
+  no way to except one app. `interface.window_buttons` shows Onda's buttons there
+  anyway. It is off by default, and its switch is hidden under other compositors.
+- Sections updated: §3 item 16, §9.1
+- Diagram: unchanged
+
+## Settings layout amendment: proposed December 27, 2026
+
+- Reviewer: pending
+- Change: the settings screen takes the layout of Pearl's own settings and covers
+  the whole window, with its own back and Close buttons instead of the player's top
+  bar. The opacity slider previews in two small pictures, the player and settings.
+  The pages and what they store stay the same.
+- Sections updated: §9.1
+- Diagram: unchanged
+
+## Top bar over the video amendment: proposed December 27, 2026
+
+- Reviewer: pending
+- Change: the windowed titlebar and its fullscreen copy become one top bar over
+  the video that hides with the control strip, so the video fills the window and
+  the bar follows Controls opacity everywhere. Bars that never hide sit above and
+  below the video instead. Dragging the video moves the window, as in mpv, because
+  the bar is not always there to drag.
+- Sections updated: §7.2, §7.6, §9.1, §12 Phase 5
+- Diagram: updated input node
+
+## Video offload amendment: proposed December 27, 2026
+
+- Reviewer: pending
+- Change: the video sits in a `GtkGraphicsOffload`, so the compositor can show it
+  without GTK drawing it again. It is on only at 100 percent Controls opacity,
+  because compositors may blend translucent controls differently from GTK.
+- Sections updated: §9.1
+- Diagram: unchanged
+
+## Hardware decoding default amendment: proposed December 27, 2026
+
+- Reviewer: pending
+- Change: Onda starts with `hwdec=auto-safe` instead of libmpv's `no`. It is set
+  before `mpv_initialize` and not re-applied, so `mpv.conf` and Preferences can
+  change it. mpv keeps hardware decoding off by default for reliability: some
+  driver and codec combinations misbehave, and CPU video filters do not work on
+  hardware-decoded video.
+- Sections updated: §1.1, §2, §5.1, §6.6, §12 Phase 1, §14
+- Diagram: updated mpv core node
+
+## Compositor decorations amendment: proposed December 27, 2026
+
+- Reviewer: pending
+- Change: Onda drew window buttons even when the compositor asked for none,
+  because GTK ignores that request for a window with a custom titlebar. The top
+  bar now becomes window content without window controls in that case. Aqueous
+  asks for it only with `force_ssd`, and then draws no title bar for GTK windows,
+  so Close is left to its shortcut. A compositor that draws one, such as KWin,
+  shows it above the top bar.
+- Sections updated: §9.1
+- Diagram: unchanged
+
+## Controls opacity amendment: proposed December 27, 2026
+
+- Reviewer: pending
+- Change: `interface.controls_opacity` lets the video show through the control
+  strip, the playlist panel and the fullscreen top bar, down to 0 percent.
+  Surfaces with more text, such as settings and menus, stay halfway to solid. A
+  soft shadow keeps text and icons readable at low values. The default of 100
+  percent keeps everything solid. A picture of the player below the slider shows
+  the value before it is saved.
+- Sections updated: §3 item 16, §9.1
+- Diagram: unchanged
+
+## Waterline layout amendment: proposed December 26, 2026
+
+- Reviewer: pending
+- Change: the floating control card becomes a solid strip whose top edge is the
+  seek line, the top bar shows the media title instead of the brand, an idle
+  window shows a welcome screen instead of black, and the playlist becomes a
+  drawer without its own Close button. The played part of the line ripples
+  during playback unless `interface.seek_wave` is off. Text subtitles move above
+  the strip while it is visible. New glyphs come from libpearl, so this needs a
+  libpearl release that has them.
+- Sections updated: §3 item 16, §9.1, §12 Phase 3
+- Diagram: updated interface node
+
 ## Keyboard button activation amendment — proposed December 24, 2026
 
 - Reviewer: pending

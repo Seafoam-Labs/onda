@@ -408,7 +408,7 @@ pub const video_specs = [_]OptionSpec{
         .mpv_name = "hwdec",
         .kind = .choice,
         .choices = &hwdec_choices,
-        .default = .{ .choice = "no" },
+        .default = .{ .choice = "auto-safe" },
     },
     .{
         .id = .video_deinterlace,
@@ -999,6 +999,10 @@ pub const Subtitles = struct {
 pub const Interface = struct {
     theme: appearance.ThemeMode = .follow_pearl,
     controls_hide: ControlsHide = .always,
+    seek_wave: bool = true,
+    /// Shows them even when the compositor asks apps to leave them out.
+    window_buttons: bool = false,
+    controls_opacity: u8 = 100,
     cursor_autohide: ?CursorAutohide = null,
     cursor_autohide_fs_only: ?bool = null,
     start_fullscreen: ?bool = null,
@@ -1006,6 +1010,9 @@ pub const Interface = struct {
     pub fn isEmpty(self: *const Interface) bool {
         return self.theme == .follow_pearl and
             self.controls_hide == .always and
+            self.seek_wave and
+            !self.window_buttons and
+            self.controls_opacity == 100 and
             self.cursor_autohide == null and
             self.cursor_autohide_fs_only == null and
             self.start_fullscreen == null;
@@ -1406,6 +1413,13 @@ pub fn defaultValueForOption(name: []const u8) ?Value {
     return null;
 }
 
+test "catalog defaults match the options set at startup" {
+    for (player.option_defaults) |opt| {
+        try std.testing.expect(!player.isReservedOption(opt.name));
+        try std.testing.expect(valueEql(.{ .choice = opt.value }, defaultValueForOption(opt.name).?));
+    }
+}
+
 test "start paused is a startup-only option" {
     try std.testing.expect(isStartupOnlyOption("pause"));
     try std.testing.expect(!isStartupOnlyOption("keep-open"));
@@ -1608,6 +1622,9 @@ test "interface catalog maps mpv options and keeps app preferences separate" {
     interface.theme = .native_gtk;
     interface.controls_hide = .fullscreen_only;
     try std.testing.expect(!interface.isEmpty());
+    try std.testing.expect(!(Interface{ .seek_wave = false }).isEmpty());
+    try std.testing.expect(!(Interface{ .window_buttons = true }).isEmpty());
+    try std.testing.expect(!(Interface{ .controls_opacity = 80 }).isEmpty());
     try interface.setValue(allocator, .interface_cursor_autohide, .{ .choice = "2000" });
     try interface.setValue(allocator, .interface_cursor_autohide_fs_only, .{ .flag = true });
     try interface.setValue(allocator, .interface_start_fullscreen, .{ .flag = true });

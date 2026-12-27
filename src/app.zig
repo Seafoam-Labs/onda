@@ -25,6 +25,7 @@ const state = @import("controller/state.zig");
 const seekbar = @import("controller/seekbar.zig");
 const theme_observer = @import("controller/theme_observer.zig");
 const tracks = @import("controller/tracks.zig");
+const waterline = @import("controller/waterline.zig");
 const window_bridge = @import("controller/window_bridge.zig");
 const window_sizing = @import("controller/window_sizing.zig");
 const events = @import("player/events.zig");
@@ -36,10 +37,16 @@ const overlay_style = @import("ui/overlay_style.zig");
 const playlist_panel = @import("ui/playlist_panel.zig");
 const settings_screen = @import("ui/settings_screen.zig");
 const status_overlay = @import("ui/status_overlay.zig");
+const seek_line = @import("ui/seek_line.zig");
 const surface = @import("ui/surface.zig");
 const toast = @import("ui/toast.zig");
 const top_bar = @import("ui/top_bar.zig");
+const welcome = @import("ui/welcome.zig");
 const window_controls = @import("ui/window_controls.zig");
+
+const app_name = "Onda";
+/// Lets a file given at launch start before the welcome screen would show.
+const welcome_delay_ms: i64 = 300;
 
 const FileChooserMode = enum { open, append };
 
@@ -64,14 +71,22 @@ pub const App = struct {
     theme_observer: theme_observer.ThemeObserver = .{},
     player: player.Player = undefined,
     surface: surface.Surface = undefined,
+    offload: ?*gtk.GraphicsOffload = null,
     input: input.Input = undefined,
     top_bar: top_bar.TopBar = .{},
     control_bar: control_bar.ControlBar = .{},
     playlist_panel: playlist_panel.PlaylistPanel = .{},
     playlist_visible: bool = false,
+    welcome: welcome.Welcome = .{},
+    welcome_after_ms: i64 = 0,
+    playback_started: bool = false,
+    subtitle_offset: i64 = 0,
     controls_hovered: bool = false,
     panel_hovered: bool = false,
     top_bar_hovered: bool = false,
+    compositor_decorates: bool = false,
+    /// The buttons the compositor supports, once known.
+    window_buttons: ?[*:0]const u8 = null,
     suppressed_press_fullscreen: bool = false,
     visibility: overlay_visibility.Visibility = .{},
     cursor: cursor_autohide.CursorAutohide = .{},
@@ -356,6 +371,7 @@ pub const App = struct {
             self.top_bar.shutdown();
             self.control_bar.shutdown();
             self.playlist_panel.shutdown();
+            self.welcome.shutdown();
             self.status_overlay.shutdown();
             self.toast.shutdown();
             self.input.shutdown();
@@ -437,6 +453,68 @@ pub const App = struct {
         self.appearance = resolved.variant;
         self.appearance_reduced_motion = resolved.reduced_motion;
         self.appearance_applied = true;
+        self.syncChromeAppearance();
+    }
+
+    /// Hands the palette, motion and opacity settings to the parts Onda draws itself.
+    fn syncChromeAppearance(self: *App) void {
+        if (self.window == null) return;
+        const palette: pearl.theme.Palette = if (self.appearance_palette) |*stored|
+            stored.toPearl()
+        else switch (self.appearance) {
+            .dark => pearl.theme.dark,
+            .light => pearl.theme.light,
+        };
+        const colors = seek_line.Colors.fromPalette(palette);
+        self.control_bar.setColors(colors);
+        self.control_bar.setWaveEnabled(self.preferences.interface.seek_wave and !self.appearance_reduced_motion);
+        self.syncOpacity();
+        self.welcome.setColors(colors);
+        self.welcome.setReducedMotion(self.appearance_reduced_motion);
+        self.settings_screen.setColors(colors);
+    }
+
+    fn syncOpacity(self: *App) void {
+        const percent = self.preferences.interface.controls_opacity;
+        self.overlay_style.setOpacity(percent);
+        const docked = self.barsDocked();
+        const strip_opacity = if (docked) 1 else @as(f64, @floatFromInt(percent)) / 100;
+        self.control_bar.setOpacity(strip_opacity);
+        self.welcome.setStripOpacity(strip_opacity);
+        // Compositors may blend in linear light, which changes how see-through controls look.
+        if (self.offload) |offload| offload.setEnabled(if (percent >= 100) .enabled else .disabled);
+        const translucent = percent < 100 and !docked;
+        self.playlist_panel.setInsets(
+            .{ .size = self.top_bar.height(), .ends_there = translucent and self.top_bar.shown },
+            .{ .size = control_bar.strip_height, .ends_there = translucent and self.control_bar.line.shown },
+        );
+    }
+
+    /// Whether the bars never hide, so the video sits between them.
+    fn barsDocked(self: *const App) bool {
+        return switch (self.preferences.interface.controls_hide) {
+            .always => false,
+            .fullscreen_only => !self.isFullscreen(),
+            .never => true,
+        };
+    }
+
+    fn isFullscreen(self: *const App) bool {
+        return if (self.window) |window| window.isFullscreen() != 0 else self.cache.fullscreen;
+    }
+
+    /// Places the video under the bars or between them.
+    fn syncBars(self: *App) void {
+        self.syncWindowButtons();
+        const height = self.top_bar.height();
+        self.toast.setTopMargin(24 + height);
+        const docked = self.barsDocked();
+        if (self.offload) |offload| {
+            offload.as(gtk.Widget).setMarginTop(if (docked) height else 0);
+            offload.as(gtk.Widget).setMarginBottom(if (docked) control_bar.strip_height else 0);
+        }
+        const overlay = if (self.overlay) |overlay| overlay.as(gtk.Widget) else return;
+        if (docked) overlay.addCssClass("onda-docked") else overlay.removeCssClass("onda-docked");
     }
 
     fn onThemeChanged(context: *anyopaque) void {
@@ -499,14 +577,16 @@ pub const App = struct {
         }
 
         const window = gtk.ApplicationWindow.new(self.gtk_app).as(gtk.Window);
-        window.setTitle("onda");
+        window.setTitle(app_name);
         window.setDefaultSize(800, 450);
         self.style.apply(window.as(gtk.Widget));
         if (self.appearance_reduced_motion) window.as(gtk.Widget).addCssClass("pearl-reduced-motion");
-        self.top_bar.init(self.topBarHandlers());
-        if (self.top_bar.titlebar) |header| {
-            window.setTitlebar(header.as(gtk.Widget));
-            self.attachTopBarHover(header.as(gtk.Widget));
+        self.compositor_decorates = window_controls.compositorDecorates(window.as(gtk.Widget).getDisplay());
+        if (!self.compositor_decorates) {
+            // Keeps GTK from adding a title bar above the video.
+            const placeholder = gtk.Box.new(.horizontal, 0).as(gtk.Widget);
+            placeholder.setVisible(0);
+            window.setTitlebar(placeholder);
         }
         _ = gobject.Object.signals.notify.connect(window.as(gobject.Object), *App, onWindowNotify, self, .{});
         _ = gtk.Widget.signals.realize.connect(window.as(gtk.Widget), *App, onWindowRealize, self, .{});
@@ -516,6 +596,8 @@ pub const App = struct {
 
         const overlay = gtk.Overlay.new();
         overlay.as(gtk.Widget).addCssClass("onda-overlay");
+        // The hidden bars slide out of the window, not over its shadow.
+        overlay.as(gtk.Widget).setOverflow(.hidden);
         const area = self.surface.init(&self.player, .{ .context = self, .callback = onSurfaceContext });
         self.input.init(self.allocator, &self.player, window, area);
         self.input.setActivityHandler(.{ .context = @ptrCast(self), .callback = onInputActivity });
@@ -528,7 +610,16 @@ pub const App = struct {
         settings_escape.as(gtk.EventController).setPropagationPhase(.capture);
         _ = gtk.EventControllerKey.signals.key_pressed.connect(settings_escape, *App, onWindowKeyPressed, self, .{});
         window.as(gtk.Widget).addController(settings_escape.as(gtk.EventController));
-        overlay.setChild(area.as(gtk.Widget));
+        // Lets the compositor show the video without GTK drawing it again.
+        const offload = gtk.GraphicsOffload.new(area.as(gtk.Widget));
+        offload.setBlackBackground(1);
+        self.offload = offload;
+        overlay.setChild(offload.as(gtk.Widget));
+        self.welcome.init(overlay, .{
+            .context = @ptrCast(self),
+            .open_file = onOpenFileAction,
+            .settled = onWelcomeSettled,
+        });
         const bar_widget = self.control_bar.init(self.allocator, self.controlBarHandlers());
         const bar_motion = gtk.EventControllerMotion.new();
         bar_motion.as(gtk.EventController).setPropagationPhase(.capture);
@@ -536,7 +627,6 @@ pub const App = struct {
         _ = gtk.EventControllerMotion.signals.motion.connect(bar_motion, *App, onControlsMotion, self, .{});
         _ = gtk.EventControllerMotion.signals.leave.connect(bar_motion, *App, onControlsLeave, self, .{});
         bar_widget.addController(bar_motion.as(gtk.EventController));
-        overlay.addOverlay(bar_widget);
         const panel_widget = self.playlist_panel.init(self.allocator, self.playlistPanelHandlers());
         const panel_motion = gtk.EventControllerMotion.new();
         panel_motion.as(gtk.EventController).setPropagationPhase(.capture);
@@ -546,6 +636,8 @@ pub const App = struct {
         panel_widget.addController(panel_motion.as(gtk.EventController));
         overlay.addOverlay(panel_widget);
         overlay.setMeasureOverlay(panel_widget, 0);
+        overlay.addOverlay(bar_widget);
+        if (self.control_bar.seek_bubble) |bubble| overlay.addOverlay(bubble.as(gtk.Widget));
         var initial_effective = settings_model.loadEffective(self.allocator, &self.player, .{
             .start_paused = self.preferences.playback.start_paused,
             .start_fullscreen = self.preferences.interface.start_fullscreen,
@@ -557,16 +649,15 @@ pub const App = struct {
             &self.preferences,
             &initial_effective,
         );
+        self.settings_screen.offerWindowButtons(self.compositor_decorates);
         if (self.settings_screen.root) |settings_widget| {
             overlay.addOverlay(settings_widget);
             overlay.setMeasureOverlay(settings_widget, 0);
         }
-        if (self.top_bar.overlay) |topbar_overlay| {
-            const topbar_widget = topbar_overlay.as(gtk.Widget);
-            self.attachTopBarHover(topbar_widget);
-            overlay.addOverlay(topbar_widget);
-            overlay.setMeasureOverlay(topbar_widget, 0);
-        }
+        const top_bar_widget = self.top_bar.init(self.topBarHandlers());
+        self.attachTopBarHover(top_bar_widget);
+        overlay.addOverlay(top_bar_widget);
+        overlay.setMeasureOverlay(top_bar_widget, 0);
         self.status_overlay.init(overlay);
         self.toast.init(overlay);
         const pointer_motion = gtk.EventControllerMotion.new();
@@ -588,20 +679,21 @@ pub const App = struct {
 
         self.window = window;
         self.overlay = overlay;
+        self.syncChromeAppearance();
+        self.welcome_after_ms = monotonicMs() + welcome_delay_ms;
         self.visibility = overlay_visibility.Visibility.init(monotonicMs(), overlay_visibility.default_idle_timeout_ms);
         self.cursor = cursor_autohide.CursorAutohide.init(
             monotonicMs(),
             cursor_autohide.parsePolicy(self.cache.cursor_autohide),
             self.cache.cursor_autohide_fs_only,
         );
-        self.syncFullscreenChrome();
         self.applyControlsVisibility();
         self.ui_initialized = true;
+        self.top_bar.setTitle(app_name);
         self.playlist_panel.setCount(self.cache.playlist.count);
         self.playlist_panel.setEntries(&self.cache.playlist);
         self.playlist_panel.setVisible(self.playlist_visible);
         self.top_bar.setPlaylistOpen(self.playlist_visible);
-        self.top_bar.setPreferencesOpen(self.settings_visible);
         self.control_bar.updateTracks(&self.cache.tracks);
         self.feedback.resetBaseline(self.feedbackSnapshot());
         self.seek_tick_source = glib.timeoutAdd(@intCast(seekbar.tick_poll_ms), onSeekTick, @ptrCast(self));
@@ -680,8 +772,56 @@ pub const App = struct {
         }
         if (self.visibility.tick(now_ms, self.seekbar.dragging or self.control_bar.menuOpen())) self.applyControlsVisibility();
         self.toast.tick(now_ms);
+        self.syncWelcome(now_ms);
+        if (self.overlay) |overlay| {
+            const widget = overlay.as(gtk.Widget);
+            self.control_bar.fitWidth(widget.getWidth());
+            self.settings_screen.fit(widget.getWidth(), widget.getHeight());
+        }
+        self.syncSubtitleOffset();
         self.syncCursor(now_ms);
         return @intFromBool(glib.SOURCE_CONTINUE);
+    }
+
+    /// Keeps text subtitles above the visible control strip.
+    fn syncSubtitleOffset(self: *App) void {
+        // mpv redraws for this, which would hold up the first frame.
+        if (!self.playback_started or self.awaiting_playback_restart) return;
+        const height: f64 = @floatFromInt(self.surface.area.as(gtk.Widget).getHeight());
+        const offset = if (self.control_bar.line.shown and !self.barsDocked()) waterline.subtitleOffset(control_bar.strip_height, height) else 0;
+        if (offset == self.subtitle_offset) return;
+        self.subtitle_offset = offset;
+        self.player.setPropertyInt64("sub-margin-y-offset", offset) catch |err| {
+            std.log.warn("could not move subtitles: {s}", .{@errorName(err)});
+        };
+    }
+
+    fn syncWelcome(self: *App, now_ms: i64) void {
+        const idle = self.cache.idle_active and !self.cache.loading and !self.status_overlay.failed();
+        if (idle and !self.welcome.shown and now_ms < self.welcome_after_ms) return;
+        const queued = self.cache.playlist.entries.items.len > 0;
+        if (self.welcome.shown == idle and self.welcome.queued == queued) return;
+        self.welcome.setQueued(queued);
+        // The first screen is there at once; later ones rise from the strip.
+        self.welcome.setShown(idle, self.playback_started);
+        if (self.welcome.covering()) self.control_bar.setSubmerged(true);
+        self.showControlsActivity();
+        self.applyControlsVisibility();
+    }
+
+    fn onWelcomeSettled(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.control_bar.setSubmerged(false);
+    }
+
+    fn syncTitle(self: *App) void {
+        const window = self.window orelse return;
+        // Between files the title is unset; keep the last one until the next loads.
+        const raw: [:0]const u8 = if (self.cache.idle_active) app_name else self.cache.media_title orelse return;
+        const text = glib.utf8MakeValid(raw.ptr, @intCast(raw.len));
+        defer glib.free(@ptrCast(text));
+        window.setTitle(text);
+        self.top_bar.setTitle(text);
     }
 
     fn onInputActivity(context: ?*anyopaque) void {
@@ -813,7 +953,7 @@ pub const App = struct {
         if (self.shutting_down or self.window == null or !self.ui_initialized) return;
         const context: cursor_autohide.Context = .{
             .fullscreen = self.cache.fullscreen,
-            .hold_visible = self.visibility.pointer_over_controls or self.seekbar.dragging or self.control_bar.menuOpen() or self.settings_visible,
+            .hold_visible = self.visibility.pointer_over_controls or self.seekbar.dragging or self.control_bar.menuOpen() or self.settings_visible or self.welcome.shown,
         };
         if (self.cursor.sync(now_ms, context)) self.applyCursorVisibility();
     }
@@ -830,14 +970,13 @@ pub const App = struct {
 
     fn applyControlsVisibility(self: *App) void {
         const root = self.control_bar.root orelse return;
-        const fullscreen = if (self.window) |window| window.isFullscreen() != 0 else self.cache.fullscreen;
-        const allow_hide = switch (self.preferences.interface.controls_hide) {
-            .always => true,
-            .fullscreen_only => fullscreen,
-            .never => false,
-        };
-        const visible = !self.settings_visible and (!allow_hide or self.visibility.visible);
-        self.top_bar.setControlsVisible(visible);
+        self.syncBars();
+        const awake = !self.settings_visible and (self.barsDocked() or self.visibility.visible or self.welcome.shown);
+        self.top_bar.setShown(awake);
+        // With an empty playlist the controls have nothing to act on.
+        const visible = awake and !(self.welcome.shown and self.welcome.queued != true);
+        self.control_bar.setShown(visible);
+        self.syncOpacity();
         if (visible) {
             root.removeCssClass("onda-controls-hidden");
             root.setCanTarget(1);
@@ -847,11 +986,18 @@ pub const App = struct {
             root.addCssClass("onda-controls-hidden");
             root.setCanTarget(0);
             root.setCanFocus(0);
-            if (!self.settings_visible) {
+            // The welcome screen keeps its own keyboard focus.
+            if (!self.settings_visible and (!self.welcome.shown or self.focusWithin(root))) {
                 const area = self.surface.area.as(gtk.Widget);
                 if (area.hasFocus() == 0) _ = area.grabFocus();
             }
         }
+    }
+
+    fn focusWithin(self: *App, ancestor: *gtk.Widget) bool {
+        const window = self.window orelse return false;
+        const focused = window.as(gtk.Root).getFocus() orelse return false;
+        return focused.isAncestor(ancestor) != 0;
     }
 
     fn updateControls(self: *App) void {
@@ -929,6 +1075,8 @@ pub const App = struct {
 
     fn stopPlayback(self: *App) void {
         self.rememberStopResume();
+        // Stop deselects the tracks, which is not worth a toast.
+        self.feedback.endFile(self.feedbackSnapshot());
         self.runCommand(&.{ "stop", "keep-playlist" });
     }
 
@@ -1079,7 +1227,7 @@ pub const App = struct {
             .context = @ptrCast(self),
             .open_file = onOpenFileAction,
             .playlist_toggle = onPlaylistToggleAction,
-            .preferences_toggle = onSettingsToggle,
+            .preferences_open = onSettingsToggle,
         };
     }
 
@@ -1088,7 +1236,13 @@ pub const App = struct {
             .context = @ptrCast(self),
             .close = onSettingsClose,
             .save = onSettingsSave,
+            .opacity_changed = onSettingsOpacityChanged,
         };
+    }
+
+    fn onSettingsOpacityChanged(context: *anyopaque, percent: u8) void {
+        const self = actionApp(context) orelse return;
+        self.overlay_style.setSampleOpacity(percent);
     }
 
     fn onSettingsToggle(context: *anyopaque) void {
@@ -1111,13 +1265,12 @@ pub const App = struct {
         self.settings_visible = visible;
         self.settings_screen.setVisible(visible);
         self.input.setKeyForwardingEnabled(!visible);
-        self.top_bar.setPreferencesOpen(visible);
         self.top_bar.setPlaylistOpen(self.playlist_visible and !visible);
-        self.top_bar.setPinnedVisible(visible);
         if (visible) {
             self.reloadSettingsScreen();
             self.controls_hovered = false;
             self.panel_hovered = false;
+            self.top_bar_hovered = false;
             self.suppress_pause_feedback_events = 0;
             self.settings_resume_playback = !self.cache.pause and !self.cache.idle_active;
             if (self.settings_resume_playback) {
@@ -1432,6 +1585,7 @@ pub const App = struct {
         self.preferences = next;
         next = .{};
         self.syncAppearance();
+        self.syncChromeAppearance();
         self.setSettingsVisible(false);
         self.toast.show(
             if (restart_needed)
@@ -1626,7 +1780,6 @@ pub const App = struct {
             .move = onPlaylistMove,
             .remove = onPlaylistRemove,
             .add_files = onPlaylistAddFiles,
-            .close = onPlaylistClose,
         };
     }
 
@@ -1638,11 +1791,6 @@ pub const App = struct {
             return;
         }
         self.setPlaylistVisible(!self.playlist_visible);
-    }
-
-    fn onPlaylistClose(context: *anyopaque) void {
-        const self = actionApp(context) orelse return;
-        self.setPlaylistVisible(false);
     }
 
     fn onPlaylistPlayIndex(context: *anyopaque, index: u32) void {
@@ -1880,6 +2028,7 @@ pub const App = struct {
             self.applied_video_height = null;
         }
         if (id == mpv.MPV_EVENT_START_FILE) {
+            self.playback_started = true;
             self.stop_resume_id = null;
             self.stop_resume_index = null;
         }
@@ -1954,6 +2103,8 @@ pub const App = struct {
                 self.syncPlaylistCount();
             } else if (std.mem.eql(u8, prop.name, "track-list")) {
                 self.syncTracks();
+            } else if (std.mem.eql(u8, prop.name, "media-title") or std.mem.eql(u8, prop.name, "idle-active")) {
+                self.syncTitle();
             }
             return;
         }
@@ -1994,7 +2145,6 @@ pub const App = struct {
         if (self.shutting_down) return;
         const name = std.mem.span(pspec.f_name orelse return);
         if (!std.mem.eql(u8, name, gtk.Window.properties.fullscreened.name)) return;
-        self.syncFullscreenChrome();
         if (self.ui_initialized) self.applyControlsVisibility();
     }
 
@@ -2026,9 +2176,14 @@ pub const App = struct {
         if (self.window_surface) |native_surface| self.applyWindowControls(native_surface);
     }
 
+    fn syncWindowButtons(self: *App) void {
+        const wanted = !self.compositor_decorates or self.preferences.interface.window_buttons;
+        self.top_bar.setWindowButtons(if (wanted and !self.isFullscreen()) self.window_buttons else null);
+    }
+
     fn applyWindowControls(self: *App, native_surface: *gdk.Surface) void {
-        const header = self.top_bar.titlebar orelse return;
-        window_controls.apply(header, native_surface);
+        self.window_buttons = window_controls.surfaceLayout(native_surface);
+        self.syncWindowButtons();
     }
 
     fn clearWindowControls(self: *App) void {
@@ -2051,6 +2206,7 @@ pub const App = struct {
         // possibly-disposed surface during destroy.
         self.window_capabilities_handler = 0;
         self.window_surface = null;
+        self.offload = null;
         self.window = null;
     }
 
@@ -2063,7 +2219,6 @@ pub const App = struct {
     fn applyFullscreen(self: *App, fullscreen: bool) void {
         const window = self.window orelse return;
         if (fullscreen) window.fullscreen() else window.unfullscreen();
-        self.syncFullscreenChrome();
         const had_top_bar_pointer = self.top_bar_hovered;
         self.top_bar_hovered = false;
         if (self.controls_hovered or self.panel_hovered or had_top_bar_pointer) {
@@ -2074,13 +2229,9 @@ pub const App = struct {
         self.applyControlsVisibility();
     }
 
-    fn syncFullscreenChrome(self: *App) void {
-        const fullscreen = if (self.window) |window| window.isFullscreen() != 0 else self.cache.fullscreen;
-        self.top_bar.setFullscreen(fullscreen);
-        const fullscreen_inset = if (fullscreen) self.top_bar.height() else 0;
-        self.playlist_panel.setTopMargin(16 + fullscreen_inset);
-        self.settings_screen.setTopMargin(fullscreen_inset);
-        self.toast.setTopMargin(24 + fullscreen_inset);
+    /// Height the bars take from the video.
+    fn dockedHeight(self: *App) c_int {
+        return if (self.barsDocked()) self.top_bar.height() + control_bar.strip_height else 0;
     }
 
     fn minimumWindowSize(self: *App) window_sizing.Size {
@@ -2094,11 +2245,9 @@ pub const App = struct {
 
     fn updateMinimumWindowSize(self: *App) void {
         const window = self.window orelse return;
-        const bar = self.control_bar.minimumSize();
         const minimum = self.minimumWindowSize();
         self.min_window_size = minimum;
         window.as(gtk.Widget).setSizeRequest(minimum.width, minimum.height);
-        self.playlist_panel.setBottomMargin(bar.height + 8);
     }
 
     fn applyWindowScale(self: *App) void {
@@ -2115,7 +2264,7 @@ pub const App = struct {
         const video_width = self.player.getPropertyInt64("dwidth") catch return orelse return;
         const video_height = self.player.getPropertyInt64("dheight") catch return orelse return;
         const size = window_bridge.scaledSize(video_width, video_height, scale) orelse return;
-        window.setDefaultSize(size.width, size.height + self.top_bar.height());
+        window.setDefaultSize(size.width, size.height + self.dockedHeight());
         self.applied_window_scale = scale;
     }
 
@@ -2143,7 +2292,7 @@ pub const App = struct {
             self.minimumWindowSize();
         const target = window_sizing.atLeast(.{
             .width = base.width,
-            .height = base.height + self.top_bar.height(),
+            .height = base.height + self.dockedHeight(),
         }, minimum);
         window.setDefaultSize(target.width, target.height);
         self.applied_video_width = video_width;

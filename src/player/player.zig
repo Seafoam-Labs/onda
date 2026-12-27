@@ -70,6 +70,11 @@ pub const option_overrides = [_]OptionOverride{
     .{ .name = "input-default-bindings", .value = "yes" },
 };
 
+/// Set only before mpv_initialize, so mpv.conf and Preferences can change them.
+pub const option_defaults = [_]OptionOverride{
+    .{ .name = "hwdec", .value = "auto-safe" },
+};
+
 pub fn isReservedOption(name: []const u8) bool {
     if (std.mem.eql(u8, name, "config-dir")) return true;
     for (option_overrides) |opt| {
@@ -181,6 +186,9 @@ pub const Player = struct {
 
         try check(mpv.mpv_set_option_string(handle, "config-dir", config_dir.ptr));
         for (option_overrides) |opt| {
+            try check(mpv.mpv_set_option_string(handle, opt.name.ptr, opt.value.ptr));
+        }
+        for (option_defaults) |opt| {
             try check(mpv.mpv_set_option_string(handle, opt.name.ptr, opt.value.ptr));
         }
         for (extra_options) |opt| {

@@ -15,9 +15,9 @@ pub fn formatTime(buffer: []u8, seconds: f64) ?[:0]const u8 {
     const secs = total % 60;
     const writable = buffer[0 .. buffer.len - 1];
     const written = if (hours > 0)
-        std.fmt.bufPrint(writable, "{d:0>2}:{d:0>2}:{d:0>2}", .{ hours, minutes, secs }) catch return null
+        std.fmt.bufPrint(writable, "{d}:{d:0>2}:{d:0>2}", .{ hours, minutes, secs }) catch return null
     else
-        std.fmt.bufPrint(writable, "{d:0>2}:{d:0>2}", .{ minutes, secs }) catch return null;
+        std.fmt.bufPrint(writable, "{d}:{d:0>2}", .{ minutes, secs }) catch return null;
     writable[written.len] = 0;
     return writable[0..written.len :0];
 }
@@ -226,9 +226,9 @@ pub const Seekbar = struct {
 
 test "time formatting handles minutes, hours and invalid values" {
     var buffer: [16]u8 = undefined;
-    try std.testing.expectEqualStrings("00:00", formatTime(&buffer, 0).?);
-    try std.testing.expectEqualStrings("01:05", formatTime(&buffer, 65.9).?);
-    try std.testing.expectEqualStrings("01:01:01", formatTime(&buffer, 3661).?);
+    try std.testing.expectEqualStrings("0:00", formatTime(&buffer, 0).?);
+    try std.testing.expectEqualStrings("1:05", formatTime(&buffer, 65.9).?);
+    try std.testing.expectEqualStrings("1:01:01", formatTime(&buffer, 3661).?);
     try std.testing.expect(formatTime(&buffer, -1) == null);
     try std.testing.expect(formatTime(&buffer, std.math.nan(f64)) == null);
     try std.testing.expect(formatTime(&buffer, 1.0e30) == null);

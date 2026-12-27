@@ -5,6 +5,188 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## libpearl 0.1.5 requirement, December 27, 2026
+
+- Both Devario recipes now require `libpearl>=0.1.5`, the release with the
+  player icons from [libpearl#11](https://github.com/Seafoam-Labs/libpearl/pull/11).
+- Checks actually run: `bash -n` on both PKGBUILDs and `git diff --check`.
+
+## Window buttons, December 27, 2026
+
+Implements the proposed Window buttons amendment (§3, §9.1), which still needs
+review.
+
+- `interface.window_buttons` in the settings schema, preferences file and Interface
+  page; off by default. A file that turns it on is written as schema v3.
+- `src/app.zig`, `src/ui/window_controls.zig`: the top bar shows the buttons the
+  compositor supports, except in fullscreen.
+- Checks actually run: unit tests; headless with `force_ssd`, off and on through
+  Settings, and without it, where the switch is not offered.
+- Not run: KWin, GNOME.
+
+## Settings layout, December 27, 2026
+
+Implements the proposed Settings layout amendment (§9.1), which still needs review.
+
+- `src/ui/settings_screen.zig`, `src/ui/overlay_style.zig`: sidebar and page panel
+  after Pearl's settings, with a fixed page header, a Close button, and margins
+  that shrink with the window. The cursor settings share a card with the window and
+  controls.
+- `src/ui/opacity_sample.zig`: draws the player and settings at full size and
+  scales them down, side by side or stacked in a narrow window.
+- Checks actually run: unit tests; headless in light and dark at 0, 20, 60 and 100
+  percent opacity, from 620x760 to 1918x1046, windowed, fullscreen and floating;
+  the slider changes only the pictures until Save; Close, Cancel, Save, Escape and
+  the back button; dragging the window by both headers; the playlist returns
+  after closing. The Interface page fits at 1918x1046 without scrolling.
+- Not run: screen reader, high contrast, touch.
+
+## Top bar over the video, December 27, 2026
+
+Implements the proposed Top bar over the video amendment (§7.2, §9.1), which still
+needs review.
+
+- `src/ui/top_bar.zig`, `src/app.zig`: one bar replaces the titlebar and its
+  fullscreen copy. It hides with the control strip.
+- Bars that never hide are solid and the video sits between them. The window size
+  then includes them; otherwise it is the size of the video.
+- `src/ui/input.zig`: dragging the video moves the window, unless it is fullscreen
+  or mpv's `window-dragging` is off.
+- `src/ui/playlist_panel.zig`: the panel ends at both translucent bars.
+- Checks actually run: unit tests; headless in light and dark, windowed,
+  fullscreen and floating, with hidden, shown and permanent bars, the playlist,
+  settings and Stop, with and without `force_ssd`; window sizes for a 720p video;
+  dragging, `window-dragging=no`, and clicks bound to pause before and after a
+  drag.
+- Not run: KWin, GNOME, X11, touch.
+
+## Video through the compositor, December 27, 2026
+
+Implements the proposed Video offload amendment (§9.1), which still needs review.
+
+- `src/app.zig` puts the video in a `GtkGraphicsOffload`, so the compositor can
+  show it without GTK drawing it again. It is on only while Controls opacity is
+  100, because compositors may blend translucent controls differently from GTK.
+- Measured on an Intel GPU at 1080p24, player plus compositor, in million GPU
+  cycles per second, good to about 20%: 108 to 71 with the controls hidden, 141
+  to 64 with them visible.
+- Checks actually run: unit tests; headless at 40 and 100 percent opacity, Stop,
+  Play, fullscreen and software rendering; by hand on Umbriel 1.1.0, no flicker.
+- Not run: NVIDIA, AMD, fractional scaling, other compositors.
+
+## Hardware decoding by default, December 27, 2026
+
+Implements the proposed Hardware decoding default amendment, which still needs
+review.
+
+- Onda starts mpv with `hwdec=auto-safe` (`option_defaults` in
+  `src/player/player.zig`, spec §5.1). `mpv.conf` and Preferences still win.
+- Measured on an Intel GPU with VA-API, CPU in percent of one core: 1080p60
+  H.264 61 to 14, 4K60 HEVC 10-bit 181 to 17.
+- Checks actually run: unit tests; headless on the Intel GPU, `hwdec-current` is
+  `vaapi` by default and `no` with Off in `mpv.conf`, in a saved preference, after
+  Ctrl+H, and after saving Off while playing.
+- Not run: NVIDIA and AMD.
+
+## Playlist track changes, December 27, 2026
+
+- mpv sends the whole playlist again on every track change, and the panel
+  rebuilt every row for it. `src/ui/playlist_panel.zig` keeps the rows when the
+  entries are the same and only moves the marker. A reorder or a changed title
+  still rebuilds all rows.
+- Measured with 1000 files: about 150 to 30 ms of main-thread time per track
+  change.
+- Checks actually run: unit tests; headless with four files: next, previous,
+  reorder, click and remove show the right rows and marker.
+
+## Compositor decorations, December 27, 2026
+
+Implements the proposed Compositor decorations amendment (§9.1), which still
+needs review.
+
+- `src/ui/window_controls.zig`: `compositorDecorates` realizes a plain window and
+  reads whether GTK gave it a title bar. GTK 4.24.2 keeps the default mode of
+  `org_kde_kwin_server_decoration_manager` private.
+- `src/app.zig`, `src/ui/top_bar.zig`: in that case the top bar is the first row
+  of the window, without window buttons, and is hidden in fullscreen.
+- Startup to the main window in a headless session on an Intel GPU, three runs
+  each: 114 to 120 ms with the check, 93 to 113 ms without.
+- Checks actually run: unit tests; headless, unchanged by default, and with
+  `force_ssd` no window buttons, while the playlist, settings and Stop work,
+  windowed and in fullscreen.
+- Not run: KWin, moving the window by the embedded top bar.
+
+## Controls opacity, December 27, 2026
+
+Implements the proposed Controls opacity amendment (§3, §9.1), which still needs
+review.
+
+- `interface.controls_opacity` (0 to 100 percent, default 100) in the settings
+  schema and preferences file, with a slider on the Interface page. A file with
+  a value below 100 is written as schema v3.
+- `src/ui/overlay_style.zig` publishes the value as CSS variables, so every
+  see-through surface follows one setting. Surfaces with more text use a value
+  halfway to solid.
+- `src/ui/seek_line.zig`, `src/ui/welcome.zig`: draw the control strip at that
+  opacity. The seek line, text and buttons stay solid and get a shadow below 60%.
+- `src/ui/playlist_panel.zig`: the panel ends above a translucent strip.
+- `src/ui/opacity_sample.zig`: the player over a stand-in picture, below the
+  slider, shows the unsaved opacity. The player changes on Save.
+- Slider values are right-aligned on every settings page, and the slider track no
+  longer has the card's color.
+- Checks actually run: unit tests; headless in light and dark at 0, 20 and 100
+  percent, windowed and fullscreen, with the playlist, hidden controls, settings,
+  Stop and Play; the slider followed by Cancel and Save; a start from a saved 20%.
+- Not run: System GTK theme mode, high contrast, touch, GTK before 4.22.
+
+## CI dependency downloads, December 27, 2026
+
+- `.github/actions/build-test` keeps `zig-pkg` between runs, keyed on
+  `build.zig.zon`, and fetches dependencies in their own step with three tries.
+  Codeberg, which hosts a dependency of `translate_c`, times out at times.
+- Checks actually run: a build without network from a filled `zig-pkg`; both CI
+  jobs, one of them from the saved copy.
+
+## Waterline layout, December 26, 2026
+
+Implements the proposed Waterline amendment (§9.1), which still needs review.
+
+- `src/ui/seek_line.zig`, `src/controller/waterline.zig`: draw the control strip,
+  the seek line and its wave. The line is filled as a thin band, which costs
+  cairo less than stroking the same curve.
+- `src/ui/control_bar.zig`: full-width strip with the `GtkScale` as a transparent
+  input layer, elapsed and total time, and a narrow layout without Stop and the
+  volume slider. Dragging the seekbar follows the pointer: the claimed press kept
+  motion events from the hover controller, so only clicks worked.
+- `src/ui/welcome.zig`: idle screen with the app icon's wave and Open files.
+- `src/ui/top_bar.zig`, `src/app.zig`: the media title replaces the brand, and the
+  window title follows it. Stop no longer shows an audio track toast.
+- `src/app.zig`: `sub-margin-y-offset` keeps text subtitles above the visible
+  strip. It is set only once playback has started: mpv redraws for it, which
+  holds up the first frame while the window is not drawing yet.
+- `src/ui/playlist_panel.zig`: drawer layout, playing marker, row actions on hover
+  or focus.
+- `src/ui/overlay_style.zig`: window buttons lose Onda's square hover behind
+  libpearl's round one.
+- `interface.seek_wave` in the settings schema, preferences file and Interface
+  page; on by default. A file that turns it off is written as schema v3, which
+  0.1.1 leaves alone instead of resetting.
+- Checks actually run:
+  - `zig build test -Doptimize=safe -Dsystem-core=false`: pass;
+    `zig fmt --check build.zig src`: clean.
+  - Headless Aqueous session, dark and light: launch, playback, seek hover, click
+    and drag, pause, Stop and Play, audio menu, playlist, fullscreen, hidden
+    controls, failed file, a narrow tile, a 12 hour file, `Tab` through the launch
+    screen past the hide delay, removing a row, the wave on and off through
+    Settings, and the wave held still by a test portal that reports reduced
+    motion.
+  - Headless: text subtitles with shown and hidden controls, and in the next file.
+  - CPU for audio only on an Intel GPU, at 80% of the track with the controls
+    visible: 15% of one core with the wave, 4% without.
+  - Desktop session with hardware rendering: works.
+- Not run: touch input, screen reader, high contrast. The new icons are not
+  in a libpearl release yet; the build used a libpearl branch that has them.
+
 ## Keyboard access to player buttons, December 24, 2026
 
 - `src/ui/control_bar.zig`: the seek slider clears can-focus instead of

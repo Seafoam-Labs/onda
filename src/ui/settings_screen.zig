@@ -9,6 +9,8 @@ const i18n = @import("../bootstrap/i18n.zig");
 const appearance = @import("../controller/appearance.zig");
 const preferences = @import("../controller/preferences.zig");
 const settings = @import("../controller/settings.zig");
+const opacity_sample = @import("opacity_sample.zig");
+const seek_line = @import("seek_line.zig");
 
 const theme_modes = [_]appearance.ThemeMode{ .follow_pearl, .light, .dark, .native_gtk };
 const controls_hide_modes = [_]settings.ControlsHide{ .always, .fullscreen_only, .never };
@@ -17,7 +19,13 @@ pub const Handlers = struct {
     context: *anyopaque,
     close: *const fn (context: *anyopaque) void,
     save: *const fn (context: *anyopaque, screen: *SettingsScreen) void,
+    /// The slider moved; the value is not saved yet.
+    opacity_changed: *const fn (context: *anyopaque, percent: u8) void,
 };
+
+const opacity_step: f64 = 5;
+const content_width = 940;
+const Size = enum { regular, compact, narrow };
 
 const Page = enum {
     playback,
@@ -226,6 +234,16 @@ pub const SettingsScreen = struct {
     error_label: ?*gtk.Label = null,
     theme_dropdown: ?*gtk.DropDown = null,
     controls_hide_dropdown: ?*gtk.DropDown = null,
+    seek_wave_switch: ?*gtk.Switch = null,
+    window_buttons_switch: ?*gtk.Switch = null,
+    window_buttons_row: ?*gtk.Widget = null,
+    opacity_scale: ?*gtk.Scale = null,
+    opacity_label: ?*gtk.Label = null,
+    opacity_loading: bool = false,
+    opacity_sample: opacity_sample.OpacitySample = .{},
+    /// The title and the group names, which a narrow window has no room for.
+    sidebar_labels: [3]?*gtk.Widget = @splat(null),
+    size: Size = .regular,
     rows: std.ArrayList(Row) = .empty,
     playback_rows: std.ArrayList(SettingRow) = .empty,
     video_rows: std.ArrayList(SettingRow) = .empty,
@@ -291,8 +309,6 @@ pub const SettingsScreen = struct {
         const root_widget = root.as(gtk.Widget);
         root_widget.addCssClass("onda-settings-screen");
         root_widget.addCssClass("onda-settings-hidden");
-        root_widget.setHalign(.fill);
-        root_widget.setValign(.fill);
         root_widget.setHexpand(1);
         root_widget.setVexpand(1);
         root_widget.setCanTarget(0);
@@ -303,31 +319,19 @@ pub const SettingsScreen = struct {
         root_widget.addController(key_controller.as(gtk.EventController));
         self.root = root_widget;
 
-        root.append(self.buildSidebar());
+        const shell = gtk.Box.new(.horizontal, 0);
+        shell.as(gtk.Widget).addCssClass("onda-settings-shell");
+        shell.as(gtk.Widget).setHexpand(1);
+        root.append(shell.as(gtk.Widget));
+        shell.append(self.buildSidebar());
 
         const main = gtk.Box.new(.vertical, 0);
         const main_widget = main.as(gtk.Widget);
-        main_widget.addCssClass("onda-settings-main");
+        main_widget.addCssClass("onda-settings-content");
         main_widget.setHexpand(1);
         main_widget.setVexpand(1);
-
-        const header = gtk.Box.new(.vertical, 6);
-        const header_widget = header.as(gtk.Widget);
-        header_widget.addCssClass("onda-settings-header");
-        header_widget.setHexpand(1);
-        const heading = pearl.widgets.label("", "onda-settings-heading");
-        heading.setWrap(0);
-        heading.setEllipsize(.end);
-        heading.as(gtk.Widget).setHexpand(1);
-        const subtitle = pearl.widgets.label("", "pearl-secondary");
-        subtitle.setWrap(1);
-        subtitle.setMaxWidthChars(80);
-        header.append(heading.as(gtk.Widget));
-        header.append(subtitle.as(gtk.Widget));
-        self.heading = heading;
-        self.subtitle = subtitle;
-        main.append(header_widget);
-
+        // Clips the page and footer to the rounded corners.
+        main_widget.setOverflow(.hidden);
         const stack = gtk.Stack.new();
         stack.setHhomogeneous(0);
         stack.setVhomogeneous(0);
@@ -342,7 +346,7 @@ pub const SettingsScreen = struct {
             scroller.as(gtk.Widget).setHexpand(1);
             scroller.as(gtk.Widget).setVexpand(1);
 
-            const body = pearl.widgets.column(16);
+            const body = pearl.widgets.column(8);
             const body_widget = body.as(gtk.Widget);
             body_widget.addCssClass("onda-settings-page");
             body_widget.setHexpand(1);
@@ -355,22 +359,34 @@ pub const SettingsScreen = struct {
                 .interface => self.buildInterfacePage(body),
                 .advanced => self.buildAdvancedPage(body),
             }
-            scroller.setChild(body_widget);
+            scroller.setChild(pearl.widgets.clamp(content_width, body_widget));
+            pearl.widgets.name(scroller.as(gtk.Widget), pageTitle(page).ptr);
             _ = stack.addNamed(scroller.as(gtk.Widget), pageName(page));
         }
-        main.append(stack.as(gtk.Widget));
+
+        const close = pearl.widgets.iconButton("pearl-window-close-symbolic", i18n.tr("Close settings").ptr);
+        close.as(gtk.Widget).addCssClass("onda-settings-close");
+        close.as(gtk.Widget).setHalign(.end);
+        close.as(gtk.Widget).setValign(.start);
+        _ = gtk.Button.signals.clicked.connect(close, *SettingsScreen, onCancelClicked, self, .{});
+        const pages = gtk.Overlay.new();
+        const column = pearl.widgets.column(0);
+        column.append(self.buildHeader());
+        column.append(stack.as(gtk.Widget));
+        pages.setChild(column.as(gtk.Widget));
+        pages.addOverlay(close.as(gtk.Widget));
+        main.append(pages.as(gtk.Widget));
 
         const footer = gtk.Box.new(.horizontal, 12);
         const footer_widget = footer.as(gtk.Widget);
         footer_widget.addCssClass("onda-settings-footer");
         footer_widget.setHexpand(1);
-        const error_label = pearl.widgets.label("", null);
+        const error_label = pearl.widgets.label("", "pearl-secondary");
         error_label.setWrap(1);
         // Bounds the height requested at minimum width, which hid the footer.
         error_label.setEllipsize(.end);
         error_label.setLines(2);
         const error_widget = error_label.as(gtk.Widget);
-        error_widget.addCssClass("onda-settings-error");
         error_widget.setHexpand(1);
         self.error_label = error_label;
         const cancel = gtk.Button.newWithLabel(i18n.tr("Cancel").ptr);
@@ -383,10 +399,31 @@ pub const SettingsScreen = struct {
         footer.append(save.as(gtk.Widget));
         main.append(footer_widget);
 
-        root.append(main_widget);
+        const side = gtk.Box.new(.vertical, 0);
+        const strip = gtk.WindowHandle.new();
+        strip.as(gtk.Widget).addCssClass("onda-settings-title-strip");
+        side.append(strip.as(gtk.Widget));
+        side.append(main_widget);
+        shell.append(side.as(gtk.Widget));
 
         self.reload(initial_preferences, effective);
         self.selectPage(0);
+    }
+
+    fn buildHeader(self: *SettingsScreen) *gtk.Widget {
+        const header = pearl.widgets.column(7);
+        header.as(gtk.Widget).addCssClass("onda-settings-header");
+        const heading = pearl.widgets.label("", "onda-settings-heading");
+        heading.setWrap(0);
+        heading.setEllipsize(.end);
+        const subtitle = pearl.widgets.label("", "pearl-secondary");
+        header.append(heading.as(gtk.Widget));
+        header.append(subtitle.as(gtk.Widget));
+        self.heading = heading;
+        self.subtitle = subtitle;
+        const handle = gtk.WindowHandle.new();
+        handle.setChild(pearl.widgets.clamp(content_width, header.as(gtk.Widget)));
+        return handle.as(gtk.Widget);
     }
 
     fn buildSidebar(self: *SettingsScreen) *gtk.Widget {
@@ -395,23 +432,27 @@ pub const SettingsScreen = struct {
         sidebar_widget.addCssClass("onda-settings-sidebar");
         sidebar_widget.setHexpand(0);
         sidebar_widget.setVexpand(1);
-        sidebar_widget.setSizeRequest(208, -1);
 
-        const header = gtk.Box.new(.vertical, 0);
-        const header_widget = header.as(gtk.Widget);
-        header_widget.addCssClass("onda-settings-sidebar-header");
-        header_widget.setHexpand(1);
-        const title = pearl.widgets.label(i18n.tr("Settings").ptr, "onda-settings-sidebar-title");
+        const header = pearl.widgets.row(3);
+        header.as(gtk.Widget).addCssClass("onda-settings-sidebar-header");
+        const back = pearl.widgets.iconButton("pearl-go-previous-symbolic", i18n.tr("Back to the player").ptr);
+        back.as(gtk.Widget).setValign(.center);
+        _ = gtk.Button.signals.clicked.connect(back, *SettingsScreen, onCancelClicked, self, .{});
+        header.append(back.as(gtk.Widget));
+        const title = pearl.widgets.label(i18n.tr("Onda Settings").ptr, "onda-settings-sidebar-title");
         title.setWrap(0);
-        title.as(gtk.Widget).setHexpand(1);
         header.append(title.as(gtk.Widget));
-        sidebar.append(header_widget);
+        self.sidebar_labels[0] = title.as(gtk.Widget);
+        const handle = gtk.WindowHandle.new();
+        handle.setChild(header.as(gtk.Widget));
+        sidebar.append(handle.as(gtk.Widget));
 
         const nav = gtk.Box.new(.vertical, 2);
         const nav_widget = nav.as(gtk.Widget);
         nav_widget.addCssClass("onda-settings-nav");
         nav_widget.setHexpand(1);
 
+        var label_count: usize = 1;
         var current_group: ?Group = null;
         for (page_order, 0..) |page, index| {
             const group = pageGroup(page);
@@ -425,6 +466,8 @@ pub const SettingsScreen = struct {
                 group_label.as(gtk.Widget).addCssClass("onda-settings-nav-group");
                 group_label.as(gtk.Widget).setHexpand(1);
                 nav.append(group_label.as(gtk.Widget));
+                self.sidebar_labels[label_count] = group_label.as(gtk.Widget);
+                label_count += 1;
                 current_group = group;
             }
 
@@ -449,7 +492,6 @@ pub const SettingsScreen = struct {
         const content = pearl.widgets.row(10);
         content.as(gtk.Widget).setHexpand(1);
         const image = pearl.widgets.icon(pageIcon(page));
-        image.setPixelSize(18);
         content.append(image.as(gtk.Widget));
         const label = pearl.widgets.label(pageTitle(page).ptr, null);
         label.setWrap(0);
@@ -467,31 +509,29 @@ pub const SettingsScreen = struct {
     }
 
     fn buildPlaybackPage(self: *SettingsScreen, body: *gtk.Box) void {
-        const card = pearl.widgets.card();
-        const card_widget = card.as(gtk.Widget);
-        card_widget.addCssClass("onda-settings-card");
-        card.setSpacing(12);
-
-        const title = pearl.widgets.label(i18n.tr("Player defaults").ptr, "pearl-card-title");
-        title.setWrap(0);
-        title.as(gtk.Widget).setHexpand(1);
-        card.append(title.as(gtk.Widget));
-
-        const description = pearl.widgets.label(
-            i18n.tr("These controls configure playback behavior. Untouched controls keep their current values.").ptr,
-            "pearl-secondary",
-        );
-        description.setWrap(1);
-        description.setMaxWidthChars(96);
-        card.append(description.as(gtk.Widget));
-
-        for (settings.playback_specs, 0..) |_, index| {
-            const spec = &settings.playback_specs[index];
+        const card = appendCard(body);
+        for (&settings.playback_specs) |*spec| {
             self.appendSettingRow(&self.playback_rows, card, spec) catch |err| {
                 std.log.err("failed to add playback setting: {s}", .{@errorName(err)});
             };
         }
-        body.append(card_widget);
+    }
+
+    /// Adds a titled group of rows to a page.
+    fn appendSection(body: *gtk.Box, title: [:0]const u8, detail: [:0]const u8) *gtk.Box {
+        const heading = pearl.widgets.column(2);
+        heading.as(gtk.Widget).addCssClass("onda-settings-section");
+        heading.append(pearl.widgets.label(title.ptr, "onda-settings-section-title").as(gtk.Widget));
+        heading.append(pearl.widgets.label(detail.ptr, "pearl-secondary").as(gtk.Widget));
+        body.append(heading.as(gtk.Widget));
+        return appendCard(body);
+    }
+
+    fn appendCard(body: *gtk.Box) *gtk.Box {
+        const card = pearl.widgets.column(0);
+        card.as(gtk.Widget).addCssClass("onda-settings-card");
+        body.append(card.as(gtk.Widget));
+        return card;
     }
 
     fn buildVideoPage(self: *SettingsScreen, body: *gtk.Box) void {
@@ -596,21 +636,7 @@ pub const SettingsScreen = struct {
     }
 
     fn buildInterfacePage(self: *SettingsScreen, body: *gtk.Box) void {
-        const appearance_card = pearl.widgets.card();
-        const appearance_widget = appearance_card.as(gtk.Widget);
-        appearance_widget.addCssClass("onda-settings-card");
-        appearance_card.setSpacing(12);
-        const appearance_title = pearl.widgets.label(i18n.tr("Appearance").ptr, "pearl-card-title");
-        appearance_title.setWrap(0);
-        appearance_title.as(gtk.Widget).setHexpand(1);
-        appearance_card.append(appearance_title.as(gtk.Widget));
-        const appearance_description = pearl.widgets.label(
-            i18n.tr("Follow Pearl uses Pearl's published palette; System GTK theme lets the desktop GTK theme draw stock controls.").ptr,
-            "pearl-secondary",
-        );
-        appearance_description.setWrap(1);
-        appearance_description.setMaxWidthChars(96);
-        appearance_card.append(appearance_description.as(gtk.Widget));
+        const appearance_card = appendCard(body);
 
         const theme_labels = [_][:0]const u8{
             i18n.tr("Follow Pearl"),
@@ -623,56 +649,92 @@ pub const SettingsScreen = struct {
         theme_dropdown.as(gtk.Widget).setValign(.center);
         pearl.widgets.name(theme_dropdown.as(gtk.Widget), i18n.tr("Theme").ptr);
         const theme_title = i18n.tr("Theme");
-        const theme_description = i18n.tr("Choose how onda colors its interface.");
+        const theme_description = i18n.tr("Follow Pearl uses Pearl's colors, System GTK theme uses the desktop's.");
         pearl.widgets.formRow(appearance_card, theme_title, theme_description, theme_dropdown.as(gtk.Widget));
         self.theme_dropdown = theme_dropdown;
-        body.append(appearance_widget);
 
-        const controls_card = pearl.widgets.card();
-        const controls_widget = controls_card.as(gtk.Widget);
-        controls_widget.addCssClass("onda-settings-card");
-        controls_card.setSpacing(12);
-        const controls_title = pearl.widgets.label(i18n.tr("Window and controls").ptr, "pearl-card-title");
-        controls_title.setWrap(0);
-        controls_title.as(gtk.Widget).setHexpand(1);
-        controls_card.append(controls_title.as(gtk.Widget));
+        const opacity_row = pearl.widgets.row(8);
+        opacity_row.as(gtk.Widget).setHalign(.end);
+        opacity_row.as(gtk.Widget).setValign(.center);
+        const opacity = gtk.Scale.newWithRange(.horizontal, 0, 100, opacity_step);
+        opacity.setDrawValue(0);
+        opacity.as(gtk.Range).setRoundDigits(0);
+        const opacity_widget = opacity.as(gtk.Widget);
+        opacity_widget.setSizeRequest(180, -1);
+        opacity_widget.setValign(.center);
+        pearl.widgets.name(opacity_widget, i18n.tr("Controls opacity").ptr);
+        _ = gtk.Range.signals.value_changed.connect(opacity.as(gtk.Range), *SettingsScreen, onOpacityChanged, self, .{});
+        const opacity_label = pearl.widgets.label("100%", "pearl-secondary");
+        opacity_label.setWrap(0);
+        opacity_label.as(gtk.Widget).setValign(.center);
+        opacity_label.as(gtk.Widget).setHexpand(0);
+        opacity_label.setWidthChars(5);
+        opacity_label.setXalign(1);
+        opacity_row.append(opacity_widget);
+        opacity_row.append(opacity_label.as(gtk.Widget));
+        pearl.widgets.formRow(
+            appearance_card,
+            i18n.tr("Controls opacity"),
+            i18n.tr("Let the video show through the controls, the playlist, menus and settings."),
+            opacity_row.as(gtk.Widget),
+        );
+        appearance_card.append(self.opacity_sample.init());
+        self.opacity_scale = opacity;
+        self.opacity_label = opacity_label;
+
+        const controls_card = appendSection(
+            body,
+            i18n.tr("Window and controls"),
+            i18n.tr("How the window, bars and cursor behave."),
+        );
 
         const controls_labels = [_][:0]const u8{
-            i18n.tr("Auto-hide controls"),
+            i18n.tr("Auto-hide"),
             i18n.tr("Auto-hide in fullscreen only"),
             i18n.tr("Always visible"),
         };
         const controls_dropdown = buildMenuDropDown(&controls_labels);
         controls_dropdown.as(gtk.Widget).setHalign(.end);
         controls_dropdown.as(gtk.Widget).setValign(.center);
-        pearl.widgets.name(controls_dropdown.as(gtk.Widget), i18n.tr("Bottom bar").ptr);
+        pearl.widgets.name(controls_dropdown.as(gtk.Widget), i18n.tr("Player bars").ptr);
         pearl.widgets.formRow(
             controls_card,
-            i18n.tr("Bottom bar"),
-            i18n.tr("Choose when the bottom control bar and fullscreen top bar auto-hide after inactivity."),
+            i18n.tr("Player bars"),
+            i18n.tr("Hide the top and bottom bars after inactivity, or keep the video between them."),
             controls_dropdown.as(gtk.Widget),
         );
         self.controls_hide_dropdown = controls_dropdown;
-        self.appendSettingRow(
-            &self.interface_rows,
-            controls_card,
-            settings.specForId(.interface_start_fullscreen),
-        ) catch |err| {
-            std.log.err("failed to add interface setting: {s}", .{@errorName(err)});
-        };
-        body.append(controls_widget);
 
-        const cursor_ids = [_]settings.SettingId{
-            .interface_cursor_autohide,
-            .interface_cursor_autohide_fs_only,
-        };
-        self.appendSettingSection(
-            body,
-            &self.interface_rows,
-            i18n.tr("Cursor"),
-            i18n.tr("Cursor auto-hide behavior."),
-            &cursor_ids,
+        const window_buttons = gtk.Switch.new();
+        self.window_buttons_switch = window_buttons;
+        self.window_buttons_row = pearl.widgets.formLine(
+            controls_card,
+            i18n.tr("Window buttons"),
+            i18n.tr("Show them even though this desktop asks apps not to."),
+            window_buttons.as(gtk.Widget),
+        ).as(gtk.Widget);
+
+        const seek_wave = gtk.Switch.new();
+        const seek_wave_widget = seek_wave.as(gtk.Widget);
+        seek_wave_widget.setHalign(.end);
+        seek_wave_widget.setValign(.center);
+        pearl.widgets.name(seek_wave_widget, i18n.tr("Seekbar wave").ptr);
+        pearl.widgets.formRow(
+            controls_card,
+            i18n.tr("Seekbar wave"),
+            i18n.tr("Ripple the played part of the seekbar. Reduced motion stops it."),
+            seek_wave_widget,
         );
+        self.seek_wave_switch = seek_wave;
+        for ([_]settings.SettingId{
+            .interface_start_fullscreen,
+            .interface_cursor_autohide_fs_only,
+            .interface_cursor_autohide,
+        }) |id| {
+            self.appendSettingRow(&self.interface_rows, controls_card, settings.specForId(id)) catch |err| {
+                std.log.err("failed to add interface setting: {s}", .{@errorName(err)});
+            };
+        }
     }
 
     fn appendSettingSection(
@@ -683,27 +745,12 @@ pub const SettingsScreen = struct {
         description_text: [:0]const u8,
         ids: []const settings.SettingId,
     ) void {
-        const card = pearl.widgets.card();
-        const card_widget = card.as(gtk.Widget);
-        card_widget.addCssClass("onda-settings-card");
-        card.setSpacing(12);
-
-        const title = pearl.widgets.label(title_text.ptr, "pearl-card-title");
-        title.setWrap(0);
-        title.as(gtk.Widget).setHexpand(1);
-        card.append(title.as(gtk.Widget));
-
-        const description = pearl.widgets.label(description_text.ptr, "pearl-secondary");
-        description.setWrap(1);
-        description.setMaxWidthChars(96);
-        card.append(description.as(gtk.Widget));
-
+        const card = appendSection(body, title_text, description_text);
         for (ids) |id| {
             self.appendSettingRow(rows, card, settings.specForId(id)) catch |err| {
                 std.log.err("failed to add setting: {s}", .{@errorName(err)});
             };
         }
-        body.append(card_widget);
     }
 
     fn appendSettingRow(
@@ -761,7 +808,9 @@ pub const SettingsScreen = struct {
                     const value_label = pearl.widgets.label("0", "pearl-secondary");
                     value_label.as(gtk.Widget).setHalign(.end);
                     value_label.as(gtk.Widget).setValign(.center);
-                    value_label.as(gtk.Widget).setSizeRequest(36, -1);
+                    value_label.as(gtk.Widget).setHexpand(0);
+                    value_label.setWidthChars(5);
+                    value_label.setXalign(1);
 
                     control = .{ .number = .{ .scale = scale, .value_label = value_label } };
                     control_row.append(scale_widget);
@@ -821,23 +870,14 @@ pub const SettingsScreen = struct {
     }
 
     fn buildAdvancedPage(self: *SettingsScreen, body: *gtk.Box) void {
-        const card = pearl.widgets.card();
-        const card_widget = card.as(gtk.Widget);
-        card_widget.addCssClass("onda-settings-card");
-        card.setSpacing(12);
-
-        const title = pearl.widgets.label(i18n.tr("Custom options").ptr, "pearl-card-title");
-        title.setWrap(0);
-        title.as(gtk.Widget).setHexpand(1);
-        card.append(title.as(gtk.Widget));
-
-        const description = pearl.widgets.label(
-            i18n.tr("These options are passed directly to the player engine using the same option names and values as an mpv.conf line. They are saved in onda's preferences and apply only to onda; options managed by the pages above should be changed there. Options that cannot change while playing, and removed options, apply after restart.").ptr,
-            "pearl-secondary",
+        const group = appendSection(
+            body,
+            i18n.tr("Custom options"),
+            i18n.tr("These options are passed directly to the player engine using the same option names and values as an mpv.conf line. They are saved in onda's preferences and apply only to onda; options managed by the pages above should be changed there. Options that cannot change while playing, and removed options, apply after restart."),
         );
-        description.setWrap(1);
-        description.setMaxWidthChars(96);
-        card.append(description.as(gtk.Widget));
+        const card = pearl.widgets.column(12);
+        card.as(gtk.Widget).addCssClass("onda-settings-card-body");
+        group.append(card.as(gtk.Widget));
 
         const example = pearl.widgets.label(
             i18n.tr("Example: option name \"speed\" with value \"1.25\".").ptr,
@@ -877,8 +917,6 @@ pub const SettingsScreen = struct {
         add_widget.setHalign(.start);
         _ = gtk.Button.signals.clicked.connect(add, *SettingsScreen, onAddClicked, self, .{});
         card.append(add_widget);
-
-        body.append(card_widget);
     }
 
     pub fn reload(self: *SettingsScreen, prefs: *const preferences.Preferences, effective: *const settings.Effective) void {
@@ -893,6 +931,15 @@ pub const SettingsScreen = struct {
         }
         if (self.controls_hide_dropdown) |dropdown| {
             dropdown.setSelected(@intCast(controlsHideIndex(prefs.interface.controls_hide)));
+        }
+        if (self.seek_wave_switch) |toggle| toggle.setActive(@intFromBool(prefs.interface.seek_wave));
+        if (self.window_buttons_switch) |toggle| toggle.setActive(@intFromBool(prefs.interface.window_buttons));
+        if (self.opacity_scale) |scale| {
+            self.opacity_loading = true;
+            defer self.opacity_loading = false;
+            scale.as(gtk.Range).setValue(@floatFromInt(prefs.interface.controls_opacity));
+            // The lowest value is where the scale starts, so it signals no change.
+            onOpacityChanged(scale.as(gtk.Range), self);
         }
         self.reloadAdvancedRows(prefs.mpv_options.items) catch |err| {
             std.log.err("failed to reload custom options: {s}", .{@errorName(err)});
@@ -991,7 +1038,10 @@ pub const SettingsScreen = struct {
             root.removeCssClass("onda-settings-hidden");
             root.setCanTarget(1);
             root.setCanFocus(1);
-            if (self.error_label) |label| label.setText("");
+            if (self.error_label) |label| {
+                label.setText(i18n.tr("Changes take effect when you save.").ptr);
+                label.as(gtk.Widget).removeCssClass("onda-settings-error");
+            }
         } else {
             root.addCssClass("onda-settings-hidden");
             root.setCanTarget(0);
@@ -999,13 +1049,40 @@ pub const SettingsScreen = struct {
         }
     }
 
+    pub fn setColors(self: *SettingsScreen, colors: seek_line.Colors) void {
+        self.opacity_sample.setColors(colors);
+    }
+
     pub fn isVisible(self: *const SettingsScreen) bool {
         return self.visible;
     }
 
-    pub fn setTopMargin(self: *SettingsScreen, margin: c_int) void {
+    /// The choice only matters where the compositor asks to leave the buttons out.
+    pub fn offerWindowButtons(self: *SettingsScreen, offered: bool) void {
+        const row = self.window_buttons_row orelse return;
+        row.setVisible(@intFromBool(offered));
+    }
+
+    /// A small window gets thinner margins, and a narrow one a sidebar of icons.
+    pub fn fit(self: *SettingsScreen, width: c_int, height: c_int) void {
         const root = self.root orelse return;
-        root.setMarginTop(@max(0, margin));
+        if (width <= 0 or height <= 0) return;
+        const size: Size = if (width < 680) .narrow else if (width < 900 or height < 600) .compact else .regular;
+        self.opacity_sample.setStacked(width < 800);
+        if (self.size == size) return;
+        self.size = size;
+        for ([_]struct { Size, [*:0]const u8 }{ .{ .compact, "onda-settings-compact" }, .{ .narrow, "onda-settings-narrow" } }) |entry| {
+            if (size == entry[0]) root.addCssClass(entry[1]) else root.removeCssClass(entry[1]);
+        }
+        const wide = @intFromBool(size != .narrow);
+        for (self.sidebar_labels) |maybe| if (maybe) |label| label.setVisible(wide);
+        for (self.nav_buttons, page_order) |maybe, page| {
+            const button = if (maybe) |button| button.as(gtk.Button) else continue;
+            const image = button.getChild().?.getFirstChild().?;
+            image.getNextSibling().?.setVisible(wide);
+            image.setHexpand(1 - wide);
+            button.as(gtk.Widget).setTooltipText(if (size == .narrow) pageTitle(page).ptr else null);
+        }
     }
 
     pub fn focusInitial(self: *SettingsScreen) void {
@@ -1016,6 +1093,7 @@ pub const SettingsScreen = struct {
     pub fn shutdown(self: *SettingsScreen) void {
         if (self.shutting_down) return;
         self.shutting_down = true;
+        self.opacity_sample.shutdown();
         for (self.playback_rows.items) |*row| self.freeRowLoadedText(row);
         for (self.video_rows.items) |*row| self.freeRowLoadedText(row);
         for (self.audio_rows.items) |*row| self.freeRowLoadedText(row);
@@ -1045,6 +1123,7 @@ pub const SettingsScreen = struct {
     pub fn showError(self: *SettingsScreen, text: [:0]const u8) void {
         const label = self.error_label orelse return;
         label.setText(text.ptr);
+        label.as(gtk.Widget).addCssClass("onda-settings-error");
     }
 
     pub fn collectPlayback(self: *const SettingsScreen, out: *settings.Playback) settings.SetError!void {
@@ -1079,6 +1158,9 @@ pub const SettingsScreen = struct {
             else
                 .always;
         }
+        if (self.seek_wave_switch) |toggle| out.seek_wave = toggle.getActive() != 0;
+        if (self.window_buttons_switch) |toggle| out.window_buttons = toggle.getActive() != 0;
+        if (self.opacity_scale) |scale| out.controls_opacity = @intFromFloat(@round(scale.as(gtk.Range).getValue()));
     }
 
     pub fn collectOptions(self: *const SettingsScreen, allocator: std.mem.Allocator, out: *std.ArrayList(preferences.Option)) !void {
@@ -1235,6 +1317,19 @@ pub const SettingsScreen = struct {
         if (resetSettingRow(self.audio_rows.items, reset)) return;
         if (resetSettingRow(self.subtitles_rows.items, reset)) return;
         _ = resetSettingRow(self.interface_rows.items, reset);
+    }
+
+    fn onOpacityChanged(range: *gtk.Range, self: *SettingsScreen) callconv(.c) void {
+        if (self.shutting_down) return;
+        const label = self.opacity_label orelse return;
+        const value = range.getValue();
+        const snapped = if (self.opacity_loading) value else @round(value / opacity_step) * opacity_step;
+        if (snapped != value) return range.setValue(snapped);
+        var buffer: [8]u8 = undefined;
+        const text = std.mem.printSentinel(&buffer, "{d:.0}%", .{value}, 0) catch return;
+        label.setText(text.ptr);
+        self.opacity_sample.setOpacity(value / 100);
+        self.handlers.opacity_changed(self.handlers.context, @intFromFloat(@round(value)));
     }
 
     fn onSettingNumberChanged(scale: *gtk.Range, self: *SettingsScreen) callconv(.c) void {

@@ -3,6 +3,7 @@
 const std = @import("std");
 const gdk = @import("gdk4");
 const gobject = @import("gobject2");
+const graphene = @import("graphene1");
 const gtk = @import("gtk4");
 const player = @import("../player/player.zig");
 
@@ -231,6 +232,11 @@ pub const Input = struct {
         _ = gtk.GestureClick.signals.released.connect(click, *Input, onPointerReleased, self, .{});
         area_widget.addController(click.as(gtk.EventController));
 
+        const drag = gtk.GestureDrag.new();
+        drag.as(gtk.GestureSingle).setButton(gdk.BUTTON_PRIMARY);
+        _ = gtk.GestureDrag.signals.drag_update.connect(drag, *Input, onDragUpdate, self, .{});
+        area_widget.addController(drag.as(gtk.EventController));
+
         const scroll = gtk.EventControllerScroll.new(.{ .vertical = true, .horizontal = true });
         _ = gtk.EventControllerScroll.signals.scroll.connect(scroll, *Input, onScroll, self, .{});
         area_widget.addController(scroll.as(gtk.EventController));
@@ -339,6 +345,39 @@ pub const Input = struct {
         _ = self.sendMousePosition(x, y);
         self.sendKeyCommand("keyup", name);
         active.name_len = 0;
+    }
+
+    /// Moves the window, which mpv does itself where it owns the window.
+    fn onDragUpdate(drag: *gtk.GestureDrag, offset_x: f64, offset_y: f64, self: *Input) callconv(.c) void {
+        if (self.shutting_down) return;
+        const widget = self.area.as(gtk.Widget);
+        if (widget.dragCheckThreshold(0, 0, @intFromFloat(offset_x), @intFromFloat(offset_y)) == 0) return;
+        const gesture = drag.as(gtk.Gesture);
+        const allowed = self.player.getPropertyFlag("window-dragging") catch null orelse true;
+        if (!allowed or self.window.isFullscreen() != 0) {
+            _ = gesture.setState(.denied);
+            return;
+        }
+        const surface = self.window.as(gtk.Native).getSurface() orelse return;
+        const toplevel = gobject.ext.cast(gdk.Toplevel, surface) orelse return;
+        const device = gesture.getDevice() orelse return;
+        _ = gesture.setState(.claimed);
+        var x: f64 = 0;
+        var y: f64 = 0;
+        _ = drag.getStartPoint(&x, &y);
+        // mpv drops the click when the pointer moves before the release.
+        _ = self.sendMousePosition(x + offset_x, y + offset_y);
+        self.releaseHeld();
+
+        var point: graphene.Point = .{ .f_x = @floatCast(x), .f_y = @floatCast(y) };
+        _ = widget.computePoint(self.window.as(gtk.Widget), &point, &point);
+        var surface_x: f64 = 0;
+        var surface_y: f64 = 0;
+        self.window.as(gtk.Native).getSurfaceTransform(&surface_x, &surface_y);
+        const controller = drag.as(gtk.EventController);
+        toplevel.beginMove(device, gdk.BUTTON_PRIMARY, point.f_x + surface_x, point.f_y + surface_y, controller.getCurrentEventTime());
+        // The compositor takes the pointer, so no release follows.
+        controller.reset();
     }
 
     fn onScroll(controller: *gtk.EventControllerScroll, dx: f64, dy: f64, self: *Input) callconv(.c) c_int {

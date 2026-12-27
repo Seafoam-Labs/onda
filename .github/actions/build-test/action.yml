@@ -16,6 +16,17 @@ runs:
       shell: sh
       run: ln -sfn /usr/share/zig/libpearl ../libpearl
 
+    - name: Keep Zig dependencies between runs
+      uses: actions/cache@v6
+      with:
+        path: zig-pkg
+        key: zig-pkg-${{ hashFiles('build.zig.zon') }}
+
+    # Codeberg stalls at times; finished downloads are kept between tries.
+    - name: Fetch Zig dependencies
+      shell: sh
+      run: zig build --fetch || zig build --fetch || zig build --fetch
+
     - name: Build and test
       shell: sh
       run: zig build install test -Dsystem-core=true -Doptimize=safe -Dcpu=baseline --summary all
