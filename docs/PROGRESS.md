@@ -5,6 +5,14 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## CI dependency downloads, December 27, 2026
+
+- `.github/actions/build-test` keeps `zig-pkg` between runs, keyed on
+  `build.zig.zon`, and fetches dependencies in their own step with three tries.
+  Codeberg, which hosts a dependency of `translate_c`, times out at times.
+- Checks actually run: a build without network from a filled `zig-pkg`; both CI
+  jobs, one of them from the saved copy.
+
 ## Keyboard access to player buttons, December 24, 2026
 
 - `src/ui/control_bar.zig`: the seek slider clears can-focus instead of
