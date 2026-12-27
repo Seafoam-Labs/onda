@@ -22,6 +22,8 @@ const BuiltBar = struct {
 
 pub const TopBar = struct {
     handlers: Handlers = undefined,
+    /// Below the compositor's title bar, if any, instead of being the title bar.
+    embedded: bool = false,
     titlebar: ?*gtk.HeaderBar = null,
     overlay: ?*gtk.HeaderBar = null,
     titlebar_title: ?*gtk.Label = null,
@@ -38,10 +40,10 @@ pub const TopBar = struct {
     pointer_suppressed: bool = false,
     shutting_down: bool = false,
 
-    pub fn init(self: *TopBar, handlers: Handlers) void {
-        self.* = .{ .handlers = handlers };
+    pub fn init(self: *TopBar, handlers: Handlers, embedded: bool) void {
+        self.* = .{ .handlers = handlers, .embedded = embedded };
 
-        const titlebar = self.buildBar(true);
+        const titlebar = self.buildBar(!embedded);
         self.titlebar = titlebar.header;
         self.titlebar_title = titlebar.title;
         self.titlebar_playlist = titlebar.playlist_button;
@@ -125,7 +127,8 @@ pub const TopBar = struct {
     }
 
     pub fn minimumSize(self: *const TopBar) window_sizing.Size {
-        const header = self.titlebar orelse return .{ .width = 1, .height = 1 };
+        // An embedded bar is hidden in fullscreen, and then measures as 0.
+        const header = (if (self.embedded) self.overlay else self.titlebar) orelse return .{ .width = 1, .height = 1 };
         const widget = header.as(gtk.Widget);
         var min_width: c_int = 0;
         var natural_width: c_int = 0;
@@ -189,6 +192,10 @@ pub const TopBar = struct {
 
     pub fn setFullscreen(self: *TopBar, fullscreen: bool) void {
         self.overlay_allowed = fullscreen;
+        // GTK does this for a real title bar.
+        if (self.embedded) {
+            if (self.titlebar) |header| header.as(gtk.Widget).setVisible(@intFromBool(!fullscreen));
+        }
         self.updateOverlay();
     }
 

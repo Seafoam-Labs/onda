@@ -3,6 +3,18 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Compositor decorations amendment: proposed December 27, 2026
+
+- Reviewer: pending
+- Change: Onda drew window buttons even when the compositor asked for none,
+  because GTK ignores that request for a window with a custom titlebar. The top
+  bar now becomes window content without window controls in that case. Aqueous
+  asks for it only with `force_ssd`, and then draws no title bar for GTK windows,
+  so Close is left to its shortcut. A compositor that draws one, such as KWin,
+  shows it above the top bar.
+- Sections updated: §9.1
+- Diagram: unchanged
+
 ## Controls opacity amendment: proposed December 27, 2026
 
 - Reviewer: pending

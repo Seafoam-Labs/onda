@@ -543,9 +543,10 @@ pub const App = struct {
         window.setDefaultSize(800, 450);
         self.style.apply(window.as(gtk.Widget));
         if (self.appearance_reduced_motion) window.as(gtk.Widget).addCssClass("pearl-reduced-motion");
-        self.top_bar.init(self.topBarHandlers());
+        const compositor_decorates = window_controls.compositorDecorates(window.as(gtk.Widget).getDisplay());
+        self.top_bar.init(self.topBarHandlers(), compositor_decorates);
         if (self.top_bar.titlebar) |header| {
-            window.setTitlebar(header.as(gtk.Widget));
+            if (!compositor_decorates) window.setTitlebar(header.as(gtk.Widget));
             self.attachTopBarHover(header.as(gtk.Widget));
         }
         _ = gobject.Object.signals.notify.connect(window.as(gobject.Object), *App, onWindowNotify, self, .{});
@@ -630,7 +631,15 @@ pub const App = struct {
         drop.setGtypes(&drop_types, drop_types.len);
         _ = gtk.DropTarget.signals.drop.connect(drop, *App, onDrop, self, .{});
         overlay.as(gtk.Widget).addController(drop.as(gtk.EventController));
-        window.setChild(overlay.as(gtk.Widget));
+        if (compositor_decorates) {
+            const content = gtk.Box.new(.vertical, 0);
+            if (self.top_bar.titlebar) |header| content.append(header.as(gtk.Widget));
+            overlay.as(gtk.Widget).setVexpand(1);
+            content.append(overlay.as(gtk.Widget));
+            window.setChild(content.as(gtk.Widget));
+        } else {
+            window.setChild(overlay.as(gtk.Widget));
+        }
 
         self.window = window;
         self.overlay = overlay;

@@ -634,6 +634,10 @@ The binding stays mpv's; the window action is onda's projection.
   visibility (pinned while settings is open). Open/Playlist actions close the
   settings screen first. This top-bar toggle replaces the earlier floating
   top-left Preferences button.
+  When a Wayland compositor asks for server-side decorations by default, the
+  windowed top bar is the first row of the window content instead of its
+  titlebar and has no window controls; the compositor draws a title bar or
+  leaves it out. This is decided once, when the window is created.
 - Control strip: a strip across the full window width whose top edge is
   the seek line. It holds Pearl `iconButton`s (prev, play/pause as the filled
   primary button, next, stop, volume/mute, fullscreen), elapsed and total time,

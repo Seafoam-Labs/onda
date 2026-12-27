@@ -5,6 +5,23 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Compositor decorations, December 27, 2026
+
+Implements the proposed Compositor decorations amendment (§9.1), which still
+needs review.
+
+- `src/ui/window_controls.zig`: `compositorDecorates` realizes a plain window and
+  reads whether GTK gave it a title bar. GTK 4.24.2 keeps the default mode of
+  `org_kde_kwin_server_decoration_manager` private.
+- `src/app.zig`, `src/ui/top_bar.zig`: in that case the top bar is the first row
+  of the window, without window buttons, and is hidden in fullscreen.
+- Startup to the main window in a headless session on an Intel GPU, three runs
+  each: 114 to 120 ms with the check, 93 to 113 ms without.
+- Checks actually run: unit tests; headless, unchanged by default, and with
+  `force_ssd` no window buttons, while the playlist, settings and Stop work,
+  windowed and in fullscreen.
+- Not run: KWin, moving the window by the embedded top bar.
+
 ## Controls opacity, December 27, 2026
 
 Implements the proposed Controls opacity amendment (§3, §9.1), which still needs
