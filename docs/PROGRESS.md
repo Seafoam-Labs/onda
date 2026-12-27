@@ -5,6 +5,17 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Playlist track changes, December 27, 2026
+
+- mpv sends the whole playlist again on every track change, and the panel
+  rebuilt every row for it. `src/ui/playlist_panel.zig` keeps the rows when the
+  entries are the same and only moves the marker. A reorder or a changed title
+  still rebuilds all rows.
+- Measured with 1000 files: about 150 to 30 ms of main-thread time per track
+  change.
+- Checks actually run: unit tests; headless with four files: next, previous,
+  reorder, click and remove show the right rows and marker.
+
 ## Compositor decorations, December 27, 2026
 
 Implements the proposed Compositor decorations amendment (§9.1), which still

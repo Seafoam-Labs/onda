@@ -218,6 +218,11 @@ pub const PlaylistPanel = struct {
     pub fn setEntries(self: *PlaylistPanel, mirror: *const playlist.Mirror) void {
         const store = self.store orelse return;
         if (self.shutting_down) return;
+        // mpv resends the whole playlist on each track change.
+        if (self.pending_move == null and self.showsEntries(store, mirror)) {
+            self.setCurrent(mirror.pos);
+            return;
+        }
 
         self.syncing = true;
         store.removeAll();
@@ -262,6 +267,19 @@ pub const PlaylistPanel = struct {
                 }
             }
         }
+    }
+
+    fn showsEntries(self: *const PlaylistPanel, store: *gio.ListStore, mirror: *const playlist.Mirror) bool {
+        const entries = mirror.entries.items;
+        if (entries.len != self.entry_count or entries.len != self.entry_ids.items.len) return false;
+        for (entries, self.entry_ids.items, 0..) |*entry, id, index| {
+            if (entry.id != id) return false;
+            const object = store.as(gio.ListModel).getObject(@intCast(index)) orelse return false;
+            defer object.unref();
+            const row = gobject.ext.cast(gtk.StringObject, object) orelse return false;
+            if (!std.mem.eql(u8, std.mem.span(row.getString()), entry.displayLabel())) return false;
+        }
+        return true;
     }
 
     pub fn setPos(self: *PlaylistPanel, pos: ?i64) void {
