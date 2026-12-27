@@ -32,6 +32,8 @@ pub const Welcome = struct {
     content_height: c_int = 0,
     title: ?*gtk.Label = null,
     colors: ?seek_line.Colors = null,
+    /// Of the control strip the tide falls to.
+    strip_opacity: f64 = 1,
     shown: bool = false,
     queued: ?bool = null,
     reduced_motion: bool = false,
@@ -89,6 +91,12 @@ pub const Welcome = struct {
 
     pub fn setColors(self: *Welcome, colors: seek_line.Colors) void {
         self.colors = colors;
+        if (self.area) |area| area.as(gtk.Widget).queueDraw();
+    }
+
+    pub fn setStripOpacity(self: *Welcome, opacity: f64) void {
+        if (self.strip_opacity == opacity) return;
+        self.strip_opacity = opacity;
         if (self.area) |area| area.as(gtk.Widget).queueDraw();
     }
 
@@ -212,7 +220,7 @@ pub const Welcome = struct {
         seek_line.setSource(cr, colors.surface, self.level);
         cr.fill();
         cr.rectangle(0, line, w, h - line);
-        seek_line.setSource(cr, colors.container, 1);
+        seek_line.setSource(cr, colors.container, 1 - (1 - self.strip_opacity) * (1 - self.level));
         cr.fill();
 
         const curl = line >= curl_height + 24;

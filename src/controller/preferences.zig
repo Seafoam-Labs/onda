@@ -112,6 +112,7 @@ pub fn validatePreferences(prefs: *const Preferences) ParseError!void {
     try validateSettingSection(&prefs.audio, &settings.audio_specs);
     try validateSettingSection(&prefs.subtitles, &settings.subtitles_specs);
     try validateSettingSection(&prefs.interface, &settings.interface_specs);
+    if (prefs.interface.controls_opacity > 100) return error.InvalidSettingValue;
     if (conflictingOptionName(prefs) != null) return error.ConflictingOption;
 }
 
@@ -185,6 +186,7 @@ const FileInterface = struct {
     theme: ?[]const u8 = null,
     controls_hide: ?[]const u8 = null,
     seek_wave: ?bool = null,
+    controls_opacity: ?u8 = null,
     cursor_autohide: ?[]const u8 = null,
     cursor_autohide_fs_only: ?bool = null,
     start_fullscreen: ?bool = null,
@@ -317,6 +319,7 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
                 result.interface.controls_hide = settings.parseControlsHide(text) orelse return error.InvalidSettingValue;
             }
             result.interface.seek_wave = file_interface.seek_wave orelse true;
+            result.interface.controls_opacity = file_interface.controls_opacity orelse 100;
             if (file_interface.cursor_autohide) |text| {
                 result.interface.cursor_autohide = settings.parseCursorAutohide(text) orelse return error.InvalidSettingValue;
             }
@@ -330,7 +333,7 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
 
 /// The lowest version that covers the file, so older builds can still read it.
 fn fileVersion(prefs: *const Preferences) u32 {
-    return if (prefs.interface.seek_wave) 2 else 3;
+    return if (prefs.interface.seek_wave and prefs.interface.controls_opacity == 100) 2 else 3;
 }
 
 pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseError![]u8 {
@@ -378,6 +381,7 @@ pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseE
         .theme = if (prefs.interface.theme != .follow_pearl) appearance.themeModeText(prefs.interface.theme) else null,
         .controls_hide = if (prefs.interface.controls_hide != .always) prefs.interface.controls_hide.text() else null,
         .seek_wave = if (prefs.interface.seek_wave) null else false,
+        .controls_opacity = if (prefs.interface.controls_opacity != 100) prefs.interface.controls_opacity else null,
         .cursor_autohide = if (prefs.interface.cursor_autohide) |value| value.text() else null,
         .cursor_autohide_fs_only = prefs.interface.cursor_autohide_fs_only,
         .start_fullscreen = prefs.interface.start_fullscreen,
@@ -813,6 +817,7 @@ test "preferences round-trip interface preferences and reject invalid values" {
     try std.testing.expectEqual(appearance.ThemeMode.follow_pearl, defaults.interface.theme);
     try std.testing.expectEqual(settings.ControlsHide.always, defaults.interface.controls_hide);
     try std.testing.expect(defaults.interface.seek_wave);
+    try std.testing.expectEqual(@as(u8, 100), defaults.interface.controls_opacity);
     try std.testing.expect(defaults.interface.isEmpty());
 
     try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"interface\":{\"theme\":\"system\"}}"));
@@ -820,6 +825,24 @@ test "preferences round-trip interface preferences and reject invalid values" {
     try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"interface\":{\"cursor_autohide\":\"1500\"}}"));
     try std.testing.expectError(error.ConflictingOption, parse(allocator, "{\"version\":2,\"interface\":{\"start_fullscreen\":true},\"mpv_options\":[{\"name\":\"fullscreen\",\"value\":\"no\"}]}"));
     try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"interface\":{\"theme\":\"dark\"}}"));
+}
+
+test "preferences round-trip the controls opacity and keep it out of version 2" {
+    const allocator = std.testing.allocator;
+    var prefs: Preferences = .{};
+    defer prefs.deinit(allocator);
+
+    prefs.interface.controls_opacity = 75;
+    const bytes = try serialize(allocator, &prefs);
+    defer allocator.free(bytes);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"version\": 3") != null);
+    var parsed = try parse(allocator, bytes);
+    defer parsed.deinit(allocator);
+    try std.testing.expectEqual(@as(u8, 75), parsed.interface.controls_opacity);
+
+    prefs.interface.controls_opacity = 101;
+    try std.testing.expectError(error.InvalidSettingValue, serialize(allocator, &prefs));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":3,\"interface\":{\"controls_opacity\":101}}"));
 }
 
 test "preferences validate typed ranges when serializing" {

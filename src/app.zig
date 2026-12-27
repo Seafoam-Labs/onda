@@ -452,7 +452,7 @@ pub const App = struct {
         self.syncChromeAppearance();
     }
 
-    /// Hands the palette and motion settings to the parts Onda draws itself.
+    /// Hands the palette, motion and opacity settings to the parts Onda draws itself.
     fn syncChromeAppearance(self: *App) void {
         if (self.window == null) return;
         const palette: pearl.theme.Palette = if (self.appearance_palette) |*stored|
@@ -464,8 +464,19 @@ pub const App = struct {
         const colors = seek_line.Colors.fromPalette(palette);
         self.control_bar.setColors(colors);
         self.control_bar.setWaveEnabled(self.preferences.interface.seek_wave and !self.appearance_reduced_motion);
+        self.syncOpacity();
         self.welcome.setColors(colors);
         self.welcome.setReducedMotion(self.appearance_reduced_motion);
+        self.settings_screen.setColors(colors);
+    }
+
+    fn syncOpacity(self: *App) void {
+        const percent = self.preferences.interface.controls_opacity;
+        const strip_opacity = @as(f64, @floatFromInt(percent)) / 100;
+        self.overlay_style.setOpacity(percent);
+        self.control_bar.setOpacity(strip_opacity);
+        self.welcome.setStripOpacity(strip_opacity);
+        self.playlist_panel.setBottomInset(control_bar.strip_height, self.control_bar.line.shown and percent < 100);
     }
 
     fn onThemeChanged(context: *anyopaque) void {
@@ -579,7 +590,6 @@ pub const App = struct {
         panel_widget.addController(panel_motion.as(gtk.EventController));
         overlay.addOverlay(panel_widget);
         overlay.setMeasureOverlay(panel_widget, 0);
-        self.playlist_panel.setBottomInset(control_bar.strip_height);
         overlay.addOverlay(bar_widget);
         if (self.control_bar.seek_bubble) |bubble| overlay.addOverlay(bubble.as(gtk.Widget));
         var initial_effective = settings_model.loadEffective(self.allocator, &self.player, .{
@@ -924,6 +934,7 @@ pub const App = struct {
         // With an empty playlist the controls have nothing to act on.
         const visible = awake and !(self.welcome.shown and self.welcome.queued != true);
         self.control_bar.setShown(visible);
+        self.syncOpacity();
         if (visible) {
             root.removeCssClass("onda-controls-hidden");
             root.setCanTarget(1);
@@ -1183,7 +1194,13 @@ pub const App = struct {
             .context = @ptrCast(self),
             .close = onSettingsClose,
             .save = onSettingsSave,
+            .opacity_changed = onSettingsOpacityChanged,
         };
+    }
+
+    fn onSettingsOpacityChanged(context: *anyopaque, percent: u8) void {
+        const self = actionApp(context) orelse return;
+        self.overlay_style.setSampleOpacity(percent);
     }
 
     fn onSettingsToggle(context: *anyopaque) void {

@@ -60,6 +60,7 @@ pub const TrackMenu = struct {
 
         const popover = gtk.Popover.new();
         popover.as(gtk.Widget).setParent(button.as(gtk.Widget));
+        popover.as(gtk.Widget).addCssClass("onda-track-popover");
         popover.setHasArrow(0);
         popover.setPosition(.top);
         popover.setOffset(0, menu_offset);

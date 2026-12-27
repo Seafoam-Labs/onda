@@ -9,6 +9,8 @@ const i18n = @import("../bootstrap/i18n.zig");
 const appearance = @import("../controller/appearance.zig");
 const preferences = @import("../controller/preferences.zig");
 const settings = @import("../controller/settings.zig");
+const opacity_sample = @import("opacity_sample.zig");
+const seek_line = @import("seek_line.zig");
 
 const theme_modes = [_]appearance.ThemeMode{ .follow_pearl, .light, .dark, .native_gtk };
 const controls_hide_modes = [_]settings.ControlsHide{ .always, .fullscreen_only, .never };
@@ -17,7 +19,11 @@ pub const Handlers = struct {
     context: *anyopaque,
     close: *const fn (context: *anyopaque) void,
     save: *const fn (context: *anyopaque, screen: *SettingsScreen) void,
+    /// The slider moved; the value is not saved yet.
+    opacity_changed: *const fn (context: *anyopaque, percent: u8) void,
 };
+
+const opacity_step: f64 = 5;
 
 const Page = enum {
     playback,
@@ -227,6 +233,10 @@ pub const SettingsScreen = struct {
     theme_dropdown: ?*gtk.DropDown = null,
     controls_hide_dropdown: ?*gtk.DropDown = null,
     seek_wave_switch: ?*gtk.Switch = null,
+    opacity_scale: ?*gtk.Scale = null,
+    opacity_label: ?*gtk.Label = null,
+    opacity_loading: bool = false,
+    opacity_sample: opacity_sample.OpacitySample = .{},
     rows: std.ArrayList(Row) = .empty,
     playback_rows: std.ArrayList(SettingRow) = .empty,
     video_rows: std.ArrayList(SettingRow) = .empty,
@@ -627,6 +637,36 @@ pub const SettingsScreen = struct {
         const theme_description = i18n.tr("Choose how onda colors its interface.");
         pearl.widgets.formRow(appearance_card, theme_title, theme_description, theme_dropdown.as(gtk.Widget));
         self.theme_dropdown = theme_dropdown;
+
+        const opacity_row = pearl.widgets.row(8);
+        opacity_row.as(gtk.Widget).setHalign(.end);
+        opacity_row.as(gtk.Widget).setValign(.center);
+        // From 0, so the knob sits where the percentage says; onOpacityChanged keeps the minimum.
+        const opacity = gtk.Scale.newWithRange(.horizontal, 0, 100, opacity_step);
+        opacity.setDrawValue(0);
+        opacity.as(gtk.Range).setRoundDigits(0);
+        const opacity_widget = opacity.as(gtk.Widget);
+        opacity_widget.setSizeRequest(180, -1);
+        opacity_widget.setValign(.center);
+        pearl.widgets.name(opacity_widget, i18n.tr("Controls opacity").ptr);
+        _ = gtk.Range.signals.value_changed.connect(opacity.as(gtk.Range), *SettingsScreen, onOpacityChanged, self, .{});
+        const opacity_label = pearl.widgets.label("100%", "pearl-secondary");
+        opacity_label.setWrap(0);
+        opacity_label.as(gtk.Widget).setValign(.center);
+        opacity_label.as(gtk.Widget).setHexpand(0);
+        opacity_label.setWidthChars(5);
+        opacity_label.setXalign(1);
+        opacity_row.append(opacity_widget);
+        opacity_row.append(opacity_label.as(gtk.Widget));
+        pearl.widgets.formRow(
+            appearance_card,
+            i18n.tr("Controls opacity"),
+            i18n.tr("Let the video show through the controls, the playlist, menus and settings."),
+            opacity_row.as(gtk.Widget),
+        );
+        appearance_card.append(self.opacity_sample.init());
+        self.opacity_scale = opacity;
+        self.opacity_label = opacity_label;
         body.append(appearance_widget);
 
         const controls_card = pearl.widgets.card();
@@ -775,7 +815,9 @@ pub const SettingsScreen = struct {
                     const value_label = pearl.widgets.label("0", "pearl-secondary");
                     value_label.as(gtk.Widget).setHalign(.end);
                     value_label.as(gtk.Widget).setValign(.center);
-                    value_label.as(gtk.Widget).setSizeRequest(36, -1);
+                    value_label.as(gtk.Widget).setHexpand(0);
+                    value_label.setWidthChars(5);
+                    value_label.setXalign(1);
 
                     control = .{ .number = .{ .scale = scale, .value_label = value_label } };
                     control_row.append(scale_widget);
@@ -909,6 +951,13 @@ pub const SettingsScreen = struct {
             dropdown.setSelected(@intCast(controlsHideIndex(prefs.interface.controls_hide)));
         }
         if (self.seek_wave_switch) |toggle| toggle.setActive(@intFromBool(prefs.interface.seek_wave));
+        if (self.opacity_scale) |scale| {
+            self.opacity_loading = true;
+            defer self.opacity_loading = false;
+            scale.as(gtk.Range).setValue(@floatFromInt(prefs.interface.controls_opacity));
+            // The lowest value is where the scale starts, so it signals no change.
+            onOpacityChanged(scale.as(gtk.Range), self);
+        }
         self.reloadAdvancedRows(prefs.mpv_options.items) catch |err| {
             std.log.err("failed to reload custom options: {s}", .{@errorName(err)});
             self.showError(i18n.tr("Unable to load custom options."));
@@ -1014,6 +1063,10 @@ pub const SettingsScreen = struct {
         }
     }
 
+    pub fn setColors(self: *SettingsScreen, colors: seek_line.Colors) void {
+        self.opacity_sample.setColors(colors);
+    }
+
     pub fn isVisible(self: *const SettingsScreen) bool {
         return self.visible;
     }
@@ -1031,6 +1084,7 @@ pub const SettingsScreen = struct {
     pub fn shutdown(self: *SettingsScreen) void {
         if (self.shutting_down) return;
         self.shutting_down = true;
+        self.opacity_sample.shutdown();
         for (self.playback_rows.items) |*row| self.freeRowLoadedText(row);
         for (self.video_rows.items) |*row| self.freeRowLoadedText(row);
         for (self.audio_rows.items) |*row| self.freeRowLoadedText(row);
@@ -1095,6 +1149,7 @@ pub const SettingsScreen = struct {
                 .always;
         }
         if (self.seek_wave_switch) |toggle| out.seek_wave = toggle.getActive() != 0;
+        if (self.opacity_scale) |scale| out.controls_opacity = @intFromFloat(@round(scale.as(gtk.Range).getValue()));
     }
 
     pub fn collectOptions(self: *const SettingsScreen, allocator: std.mem.Allocator, out: *std.ArrayList(preferences.Option)) !void {
@@ -1251,6 +1306,19 @@ pub const SettingsScreen = struct {
         if (resetSettingRow(self.audio_rows.items, reset)) return;
         if (resetSettingRow(self.subtitles_rows.items, reset)) return;
         _ = resetSettingRow(self.interface_rows.items, reset);
+    }
+
+    fn onOpacityChanged(range: *gtk.Range, self: *SettingsScreen) callconv(.c) void {
+        if (self.shutting_down) return;
+        const label = self.opacity_label orelse return;
+        const value = range.getValue();
+        const snapped = if (self.opacity_loading) value else @round(value / opacity_step) * opacity_step;
+        if (snapped != value) return range.setValue(snapped);
+        var buffer: [8]u8 = undefined;
+        const text = std.mem.printSentinel(&buffer, "{d:.0}%", .{value}, 0) catch return;
+        label.setText(text.ptr);
+        self.opacity_sample.setOpacity(value / 100);
+        self.handlers.opacity_changed(self.handlers.context, @intFromFloat(@round(value)));
     }
 
     fn onSettingNumberChanged(scale: *gtk.Range, self: *SettingsScreen) callconv(.c) void {

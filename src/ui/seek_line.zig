@@ -5,6 +5,7 @@ const cairo = @import("cairo1");
 const gdk = @import("gdk4");
 const gtk = @import("gtk4");
 const pearl = @import("pearl");
+const overlay_style = @import("overlay_style.zig");
 const waterline = @import("../controller/waterline.zig");
 
 /// Height of the control strip below the line.
@@ -66,6 +67,8 @@ pub fn frameSeconds(clock: *gdk.FrameClock, last_us: *?i64) f64 {
 pub const SeekLine = struct {
     area: ?*gtk.DrawingArea = null,
     colors: ?Colors = null,
+    /// Of the strip behind the controls; the line stays solid.
+    opacity: f64 = 1,
     wave: waterline.Wave = .{},
     position: ?f64 = null,
     hover: ?f64 = null,
@@ -96,6 +99,12 @@ pub const SeekLine = struct {
 
     pub fn setColors(self: *SeekLine, colors: Colors) void {
         self.colors = colors;
+        self.redraw();
+    }
+
+    pub fn setOpacity(self: *SeekLine, opacity: f64) void {
+        if (self.opacity == opacity) return;
+        self.opacity = opacity;
         self.redraw();
     }
 
@@ -204,6 +213,8 @@ pub const SeekLine = struct {
 
     fn draw(_: *gtk.DrawingArea, cr: *cairo.Context, width: c_int, height: c_int, data: ?*anyopaque) callconv(.c) void {
         const self: *const SeekLine = @ptrCast(@alignCast(data orelse return));
+        // The welcome screen draws the strip while it covers the video.
+        if (self.submerged) return;
         const colors = self.colors orelse return;
         const w: f64 = @floatFromInt(width);
         const h: f64 = @floatFromInt(height);
@@ -213,12 +224,22 @@ pub const SeekLine = struct {
         self.trace(cr, 0, w, head);
         cr.lineTo(w, h);
         cr.closePath();
-        setSource(cr, colors.container, 1);
+        setSource(cr, colors.container, self.opacity);
         cr.fill();
-        if (self.submerged) return;
 
         const active = self.position != null and (self.hover != null or self.dragging);
         const thickness: f64 = if (active) 5 else 3;
+        const radius: f64 = if (active) 9 else 7;
+        const shadow = overlay_style.shadowStrength(self.opacity);
+        if (shadow > 0) {
+            setSource(cr, colors.container, shadow * 0.2);
+            for ([_]f64{ 1, 2, 3 }) |spread| {
+                self.fillLine(cr, 0, w, head, thickness + 2 * spread);
+                if (self.position == null) continue;
+                cr.arc(head, headroom + self.wave.offset(head, head), radius + spread, 0, std.math.tau);
+                cr.fill();
+            }
+        }
         setSource(cr, colors.muted(0.3), 1);
         self.fillLine(cr, head, w, head, thickness);
         if (self.position == null) return;
@@ -231,7 +252,7 @@ pub const SeekLine = struct {
         }
         setSource(cr, colors.primary, 1);
         self.fillLine(cr, 0, head, head, thickness);
-        cr.arc(head, headroom + self.wave.offset(head, head), if (active) 9 else 7, 0, std.math.tau);
+        cr.arc(head, headroom + self.wave.offset(head, head), radius, 0, std.math.tau);
         cr.fill();
     }
 };

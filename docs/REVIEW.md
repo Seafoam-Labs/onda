@@ -3,6 +3,18 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Controls opacity amendment: proposed December 27, 2026
+
+- Reviewer: pending
+- Change: `interface.controls_opacity` lets the video show through the control
+  strip, the playlist panel and the fullscreen top bar, down to 0 percent.
+  Surfaces with more text, such as settings and menus, stay halfway to solid. A
+  soft shadow keeps text and icons readable at low values. The default of 100
+  percent keeps everything solid. A picture of the player below the slider shows
+  the value before it is saved.
+- Sections updated: §3 item 16, §9.1
+- Diagram: unchanged
+
 ## Waterline layout amendment: proposed December 26, 2026
 
 - Reviewer: pending

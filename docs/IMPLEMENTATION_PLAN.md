@@ -150,8 +150,9 @@ persistent chrome and common feedback are Pearl.
     `last-good.json`; strict schema v2 with typed optional player overrides plus
     raw `mpv_options`, v1 migration preserving `mpv_options`, validation,
     atomic save, and last-known-good/defaults recovery (probe 10 resolved).
-    Schema v3 adds `interface.seek_wave` and is written only when the wave is
-    turned off, so v2 builds can still read every other file.
+    Schema v3 adds `interface.seek_wave` and `interface.controls_opacity` and is
+    written only when one of them differs from its default, so v2 builds can
+    still read every other file.
 
 ---
 
@@ -633,7 +634,7 @@ The binding stays mpv's; the window action is onda's projection.
   visibility (pinned while settings is open). Open/Playlist actions close the
   settings screen first. This top-bar toggle replaces the earlier floating
   top-left Preferences button.
-- Control strip: a solid strip across the full window width whose top edge is
+- Control strip: a strip across the full window width whose top edge is
   the seek line. It holds Pearl `iconButton`s (prev, play/pause as the filled
   primary button, next, stop, volume/mute, fullscreen), elapsed and total time,
   and track menus (`menuItem`/popover). When the window is too narrow for all of
@@ -653,13 +654,20 @@ The binding stays mpv's; the window action is onda's projection.
   `interface.controls_hide`: `always` (default auto-hide),
   `fullscreen_only` (auto-hide only in fullscreen), or `never` (always
   visible).
+  `interface.controls_opacity` (0 to 100 percent, default 100) sets the opacity
+  of the backgrounds of the strip, the playlist panel and the fullscreen top bar.
+  Settings, track menus, the error card and toasts hold more text and stay halfway
+  between that value and solid. GTK 4.22 and newer blur the video behind settings
+  and the top bar. The seek line, text and buttons stay solid, with a soft shadow
+  below 60 percent to keep them readable. The windowed top bar has no video behind
+  it and stays solid.
 - Welcome screen: covers the video while `idle-active` and no failure is shown.
   It draws the seek line at about 60% of the height with the app icon's wave on
   it, one line of text, and an Open files button. The line falls to the control
   strip when a file starts and rises again after Stop; reduced motion skips the
   movement. The control strip is hidden while the playlist is empty and stays
   visible while it is not, so Play can start the current entry.
-- Playlist panel: a solid drawer on the right between the top bar and the control
+- Playlist panel: a drawer on the right between the top bar and the control
   strip. The playing row shows a wave glyph in place of its index and an accented
   title; the drag handle and Remove appear when a row is hovered or focused. The
   top-bar toggle closes the panel.
@@ -678,13 +686,16 @@ The binding stays mpv's; the window action is onda's projection.
   applies changed mpv options at runtime when possible, reports restart-required
   and rejected options via error line/toast, saves schema v2 atomically, applies
   theme/interface preferences live, and closes.
+  A small picture of the player below the Controls opacity slider shows the
+  unsaved opacity; the player changes on Save.
 - Settings pages: Playback (`keep-open`, `keep-open-pause`, `pause`, `shuffle`,
   `hr-seek`), Video (`hwdec`, `deinterlace`, `video-rotate`, `interpolation`,
   brightness/contrast/gamma/saturation/hue), Audio (`alang`,
   `audio-pitch-correction`, `audio-normalize-downmix`, `audio-delay`,
   `audio-channels`, `volume-max`), Subtitles (`sub-auto`, `slang`,
   `embeddedfonts`, `sub-font-size`, `sub-pos`, `sub-delay`), Interface (theme
-  modes, bottom-bar visibility, Seekbar wave, Start fullscreen, cursor auto-hide) and
+  modes, Controls opacity, bottom-bar visibility, Seekbar wave, Start fullscreen,
+  cursor auto-hide) and
   Advanced (extra `mpv_options` editor). Player settings are explicit overrides
   over mpv effective values/Onda-scoped `mpv.conf`; untouched controls are not
   persisted; non-toggle controls (dropdowns, sliders, spin buttons, text) have a

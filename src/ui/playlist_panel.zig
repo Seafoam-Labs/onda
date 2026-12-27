@@ -186,10 +186,13 @@ pub const PlaylistPanel = struct {
         }
     }
 
-    /// Keeps the content clear of the control strip drawn over the panel.
-    pub fn setBottomInset(self: *PlaylistPanel, inset: c_int) void {
+    /// Keeps the content clear of the control strip. The panel itself ends above
+    /// a translucent strip, which would look more solid over it.
+    pub fn setBottomInset(self: *PlaylistPanel, inset: c_int, end_above: bool) void {
+        const root = self.root orelse return;
         const content = self.content orelse return;
-        content.setMarginBottom(@max(0, inset));
+        root.setMarginBottom(if (end_above) inset else 0);
+        content.setMarginBottom(if (end_above) 0 else inset);
     }
 
     pub fn setTopMargin(self: *PlaylistPanel, margin: c_int) void {

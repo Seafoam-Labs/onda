@@ -5,6 +5,29 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Controls opacity, December 27, 2026
+
+Implements the proposed Controls opacity amendment (§3, §9.1), which still needs
+review.
+
+- `interface.controls_opacity` (0 to 100 percent, default 100) in the settings
+  schema and preferences file, with a slider on the Interface page. A file with
+  a value below 100 is written as schema v3.
+- `src/ui/overlay_style.zig` publishes the value as CSS variables, so every
+  see-through surface follows one setting. Surfaces with more text use a value
+  halfway to solid.
+- `src/ui/seek_line.zig`, `src/ui/welcome.zig`: draw the control strip at that
+  opacity. The seek line, text and buttons stay solid and get a shadow below 60%.
+- `src/ui/playlist_panel.zig`: the panel ends above a translucent strip.
+- `src/ui/opacity_sample.zig`: the player over a stand-in picture, below the
+  slider, shows the unsaved opacity. The player changes on Save.
+- Slider values are right-aligned on every settings page, and the slider track no
+  longer has the card's color.
+- Checks actually run: unit tests; headless in light and dark at 0, 20 and 100
+  percent, windowed and fullscreen, with the playlist, hidden controls, settings,
+  Stop and Play; the slider followed by Cancel and Save; a start from a saved 20%.
+- Not run: System GTK theme mode, high contrast, touch, GTK before 4.22.
+
 ## CI dependency downloads, December 27, 2026
 
 - `.github/actions/build-test` keeps `zig-pkg` between runs, keyed on

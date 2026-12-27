@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+const std = @import("std");
 const gdk = @import("gdk4");
 const gtk = @import("gtk4");
 
@@ -7,7 +8,22 @@ const gtk = @import("gtk4");
 /// and USER+3 for layers. Keep onda's per-widget overrides at the app sheet.
 pub const priority: c_uint = gtk.STYLE_PROVIDER_PRIORITY_USER + 2;
 
+/// `--onda-opacity` is the Controls opacity setting; `--onda-text-opacity` is for
+/// pages, menus and cards. The settings screen's sample has the unsaved values.
 const stylesheet =
+    \\.onda-overlay {
+    \\  --onda-opacity: 1;
+    \\  --onda-text-opacity: 1;
+    \\  --onda-blur: none;
+    \\  --onda-bar-blur: none;
+    \\  --onda-shadow: none;
+    \\}
+    \\.onda-top-bar-overlay,
+    \\.onda-control-row,
+    \\.onda-playlist-panel {
+    \\  text-shadow: var(--onda-shadow);
+    \\  -gtk-icon-shadow: var(--onda-shadow);
+    \\}
     \\.onda-top-bar {
     \\  background: var(--pearl-container);
     \\  color: var(--pearl-text);
@@ -37,6 +53,7 @@ const stylesheet =
     \\.onda-top-bar button.pearl-icon:checked {
     \\  background: var(--pearl-primary-container);
     \\  color: var(--pearl-on-container);
+    \\  -gtk-icon-shadow: none;
     \\}
     \\.onda-top-bar windowcontrols button {
     \\  background: transparent;
@@ -47,6 +64,8 @@ const stylesheet =
     \\  padding: 0;
     \\}
     \\.onda-top-bar-overlay {
+    \\  background: alpha(var(--pearl-container), var(--onda-opacity));
+    \\  backdrop-filter: var(--onda-bar-blur);
     \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
     \\  transform: translateY(0px);
     \\  opacity: 1;
@@ -73,6 +92,9 @@ const stylesheet =
     \\.onda-control-row button.pearl-icon {
     \\  padding: 6px;
     \\}
+    \\.onda-control-row button.pearl-icon:hover {
+    \\  background: alpha(var(--pearl-text), 0.1);
+    \\}
     \\.onda-control-row button.pearl-icon:disabled {
     \\  background: transparent;
     \\  color: var(--pearl-text);
@@ -82,6 +104,7 @@ const stylesheet =
     \\.onda-control-row button.pearl-icon.pearl-media-primary {
     \\  padding: 9px;
     \\  margin: 0 4px;
+    \\  -gtk-icon-shadow: none;
     \\}
     \\.onda-control-row button.pearl-icon.pearl-media-primary:hover {
     \\  background: mix(var(--pearl-primary), var(--pearl-on-primary), 0.1);
@@ -103,6 +126,7 @@ const stylesheet =
     \\.onda-volume scale trough {
     \\  min-height: 4px;
     \\  background: mix(var(--pearl-container), var(--pearl-text), 0.24);
+    \\  box-shadow: var(--onda-shadow);
     \\}
     \\.onda-volume scale highlight {
     \\  min-height: 4px;
@@ -128,7 +152,7 @@ const stylesheet =
     \\  opacity: 0;
     \\}
     \\.onda-seek-bubble {
-    \\  background: var(--pearl-high);
+    \\  background: alpha(var(--pearl-high), var(--onda-text-opacity));
     \\  color: var(--pearl-text);
     \\  border-radius: 8px;
     \\  padding: 3px 10px;
@@ -147,7 +171,7 @@ const stylesheet =
     \\  font-weight: 600;
     \\}
     \\.onda-playlist-panel {
-    \\  background: var(--pearl-low);
+    \\  background: alpha(var(--pearl-low), var(--onda-opacity));
     \\  color: var(--pearl-text);
     \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
     \\  transform: translateX(0px);
@@ -171,7 +195,7 @@ const stylesheet =
     \\  padding: 6px;
     \\}
     \\.onda-playlist-header button.pearl-icon:hover {
-    \\  background: var(--pearl-high);
+    \\  background: alpha(var(--pearl-text), 0.1);
     \\}
     \\.onda-playlist-list {
     \\  background: transparent;
@@ -186,7 +210,11 @@ const stylesheet =
     \\}
     \\.onda-playlist-list row:hover,
     \\.onda-playlist-list row:focus-within {
-    \\  background: var(--pearl-high);
+    \\  background: alpha(var(--pearl-text), 0.08);
+    \\}
+    \\.onda-playlist-list row:hover .onda-playlist-title,
+    \\.onda-playlist-list row:focus-within .onda-playlist-title {
+    \\  margin-right: 60px;
     \\}
     \\.onda-playlist-marker {
     \\  min-width: 24px;
@@ -195,12 +223,11 @@ const stylesheet =
     \\.onda-playlist-index {
     \\  font-variant-numeric: tabular-nums;
     \\}
-    \\.onda-playlist-list .onda-playlist-current {
+    \\.onda-playlist-panel .onda-playlist-current {
     \\  color: var(--pearl-primary);
     \\  font-weight: 600;
     \\}
     \\.onda-playlist-actions {
-    \\  background: var(--pearl-high);
     \\  color: var(--pearl-secondary);
     \\  padding-left: 10px;
     \\  opacity: 0;
@@ -232,8 +259,17 @@ const stylesheet =
     \\.onda-track-menu .pearl-menu-item image {
     \\  color: var(--pearl-primary);
     \\}
+    \\.onda-track-popover > contents {
+    \\  background: alpha(var(--pearl-container), var(--onda-text-opacity));
+    \\}
+    \\.onda-track-popover .pearl-menu-item:hover {
+    \\  background: alpha(var(--pearl-text), 0.1);
+    \\}
+    \\.onda-overlay .pearl-state {
+    \\  background: alpha(var(--pearl-low), var(--onda-text-opacity));
+    \\}
     \\.onda-toast {
-    \\  background: alpha(var(--pearl-container), 0.94);
+    \\  background: alpha(var(--pearl-container), var(--onda-text-opacity));
     \\  border: 1px solid alpha(var(--pearl-outline), 0.32);
     \\  border-radius: 999px;
     \\  padding: 10px 18px;
@@ -246,19 +282,25 @@ const stylesheet =
     \\  color: var(--pearl-text);
     \\}
     \\.onda-settings-screen {
-    \\  background: var(--pearl-container);
+    \\  background: none;
     \\  color: var(--pearl-text);
+    \\  transition: backdrop-filter 180ms ease;
+    \\}
+    \\.onda-settings-screen:not(.onda-settings-hidden) {
+    \\  backdrop-filter: var(--onda-blur);
+    \\}
+    \\.onda-settings-screen > box {
     \\  transition: transform 240ms cubic-bezier(0.25, 1, 0.5, 1), opacity 180ms ease;
     \\  transform: translateY(0px);
     \\  opacity: 1;
     \\}
-    \\.onda-settings-screen.onda-settings-hidden {
+    \\.onda-settings-screen.onda-settings-hidden > box {
     \\  transition: transform 180ms cubic-bezier(0.4, 0, 1, 1), opacity 140ms ease-in;
     \\  transform: translateY(16px);
     \\  opacity: 0;
     \\}
     \\.onda-settings-sidebar {
-    \\  background: var(--pearl-low);
+    \\  background: alpha(var(--pearl-low), var(--onda-text-opacity));
     \\  border-right: 1px solid alpha(var(--pearl-outline), 0.18);
     \\}
     \\.onda-settings-sidebar-header {
@@ -288,7 +330,7 @@ const stylesheet =
     \\  box-shadow: none;
     \\}
     \\.onda-settings-screen button.onda-settings-nav-item:hover {
-    \\  background: var(--pearl-high);
+    \\  background: alpha(var(--pearl-text), 0.08);
     \\}
     \\.onda-settings-screen button.onda-settings-nav-item:checked {
     \\  background: var(--pearl-primary-container);
@@ -298,7 +340,7 @@ const stylesheet =
     \\  color: var(--pearl-primary);
     \\}
     \\.onda-settings-main {
-    \\  background: var(--pearl-container);
+    \\  background: alpha(var(--pearl-container), var(--onda-text-opacity));
     \\}
     \\.onda-settings-header {
     \\  padding: 24px 24px 16px;
@@ -312,20 +354,29 @@ const stylesheet =
     \\  padding: 0 24px 24px;
     \\}
     \\.onda-settings-card {
-    \\  background: var(--pearl-high);
+    \\  background: alpha(var(--pearl-high), var(--onda-text-opacity));
     \\  border: 1px solid alpha(var(--pearl-outline), 0.15);
     \\  border-radius: 16px;
     \\  padding: 16px;
     \\  box-shadow: none;
     \\}
+    \\.onda-settings-card scale trough {
+    \\  background: mix(var(--pearl-high), var(--pearl-text), 0.24);
+    \\}
+    \\.onda-settings-card dropdown > button {
+    \\  background: transparent;
+    \\}
+    \\.onda-settings-card dropdown > button:hover {
+    \\  background: alpha(var(--pearl-text), 0.08);
+    \\}
     \\.onda-settings-card entry {
-    \\  background: var(--pearl-container);
+    \\  background: alpha(var(--pearl-container), var(--onda-text-opacity));
     \\  color: var(--pearl-text);
     \\  border: 1px solid alpha(var(--pearl-outline), 0.28);
     \\}
     \\.onda-settings-card button.onda-settings-add-option,
     \\.onda-settings-card button.onda-settings-option-remove {
-    \\  background: var(--pearl-container);
+    \\  background: alpha(var(--pearl-container), var(--onda-text-opacity));
     \\  border: 1px solid alpha(var(--pearl-outline), 0.18);
     \\  box-shadow: none;
     \\}
@@ -336,7 +387,9 @@ const stylesheet =
     \\.onda-settings-footer {
     \\  border-top: 1px solid alpha(var(--pearl-outline), 0.18);
     \\  padding: 12px 24px;
-    \\  background: var(--pearl-container);
+    \\}
+    \\.onda-opacity-sample {
+    \\  border-radius: 12px;
     \\}
     \\.onda-settings-error {
     \\  color: var(--pearl-error);
@@ -344,28 +397,111 @@ const stylesheet =
     \\.pearl-reduced-motion .onda-top-bar-overlay,
     \\.pearl-reduced-motion .onda-control-bar,
     \\.pearl-reduced-motion .onda-playlist-panel,
-    \\.pearl-reduced-motion .onda-settings-screen {
+    \\.pearl-reduced-motion .onda-settings-screen,
+    \\.pearl-reduced-motion .onda-settings-screen > box {
     \\  transition: none;
     \\  animation: none;
     \\}
 ;
 
+/// How strong the shadow is that keeps text and icons readable at `opacity`.
+pub fn shadowStrength(opacity: f64) f64 {
+    return @max(0, 1 - opacity / 0.6);
+}
+
 pub const OverlayStyle = struct {
     display: *gdk.Display,
     provider: *gtk.CssProvider,
+    /// Added after `provider`, so its values win at the same priority.
+    opacity_provider: *gtk.CssProvider,
+    opacity: u8 = 100,
+    sample_opacity: u8 = 100,
 
     pub fn init(display: *gdk.Display) OverlayStyle {
         const provider = gtk.CssProvider.new();
         provider.loadFromString(stylesheet);
         gtk.StyleContext.addProviderForDisplay(display, provider.as(gtk.StyleProvider), priority);
-        return .{ .display = display, .provider = provider };
+        const opacity_provider = gtk.CssProvider.new();
+        gtk.StyleContext.addProviderForDisplay(display, opacity_provider.as(gtk.StyleProvider), priority);
+        return .{ .display = display, .provider = provider, .opacity_provider = opacity_provider };
     }
 
+    /// The control strip draws its own background and is not styled here.
+    pub fn setOpacity(self: *OverlayStyle, percent: u8) void {
+        if (self.opacity == percent) return;
+        self.opacity = percent;
+        self.load();
+    }
+
+    /// The sample follows the slider before the value is saved.
+    pub fn setSampleOpacity(self: *OverlayStyle, percent: u8) void {
+        if (self.sample_opacity == percent) return;
+        self.sample_opacity = percent;
+        self.load();
+    }
+
+    fn load(self: *OverlayStyle) void {
+        var buffer: [1024]u8 = undefined;
+        const css = opacityCss(&buffer, self.opacity, self.sample_opacity) catch return;
+        self.opacity_provider.loadFromString(css);
+    }
+
+    fn opacityCss(buffer: []u8, percent: u8, sample_percent: u8) ![:0]const u8 {
+        // GTK before 4.22 ignores backdrop-filter. It has no effect on a widget that
+        // is fading, so the settings screen's children fade and the top bar only slides.
+        return std.mem.printSentinel(
+            buffer,
+            ".onda-overlay {{ {f} }}\n" ++
+                ".onda-opacity-sample {{ {f} }}\n{s}",
+            .{
+                Values{ .percent = percent },
+                Values{ .percent = sample_percent },
+                if (percent < 100)
+                    // Muted text is too faint over the video.
+                    ".onda-control-row, .onda-playlist-panel { --pearl-secondary: var(--pearl-text); }\n" ++
+                        ".onda-top-bar-overlay.onda-topbar-hidden { opacity: 1; }\n"
+                else
+                    "",
+            },
+            0,
+        );
+    }
+
+    const Values = struct {
+        percent: u8,
+
+        pub fn format(self: Values, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+            const opacity = @as(f64, @floatFromInt(self.percent)) / 100;
+            // Halfway to solid, so pages of small text stay readable over the video.
+            try writer.print("--onda-opacity: {d:.2}; --onda-text-opacity: {d:.3};", .{ opacity, (1 + opacity) / 2 });
+            if (self.percent == 100) return writer.writeAll(" --onda-blur: none; --onda-bar-blur: none; --onda-shadow: none;");
+            // The bar's blur goes away with its background.
+            try writer.print(" --onda-blur: blur(24px); --onda-bar-blur: blur({d}px);", .{@min(24, self.percent)});
+            const shadow = shadowStrength(opacity);
+            if (shadow == 0) return writer.writeAll(" --onda-shadow: none;");
+            try writer.writeAll(" --onda-shadow:");
+            for ([_][]const u8{ " 0 0 2px", ", 0 0 2px", ", 0 0 4px", ", 0 0 8px" }) |layer| {
+                try writer.print("{s} alpha(var(--pearl-container), {d:.2})", .{ layer, shadow });
+            }
+            try writer.writeAll(";");
+        }
+    };
+
     pub fn deinit(self: *OverlayStyle) void {
+        gtk.StyleContext.removeProviderForDisplay(self.display, self.opacity_provider.as(gtk.StyleProvider));
+        self.opacity_provider.unref();
         gtk.StyleContext.removeProviderForDisplay(self.display, self.provider.as(gtk.StyleProvider));
         self.provider.unref();
     }
 };
+
+test "opacity rules fit the buffer" {
+    var buffer: [1024]u8 = undefined;
+    const solid = try OverlayStyle.opacityCss(&buffer, 100, 100);
+    try std.testing.expect(std.mem.startsWith(u8, solid, ".onda-overlay { --onda-opacity: 1.00; --onda-text-opacity: 1.000; --onda-blur: none; --onda-bar-blur: none; --onda-shadow: none; }"));
+    const clear = try OverlayStyle.opacityCss(&buffer, 0, 1);
+    try std.testing.expect(std.mem.startsWith(u8, clear, ".onda-overlay { --onda-opacity: 0.00; --onda-text-opacity: 0.500; --onda-blur: blur(24px); --onda-bar-blur: blur(0px); --onda-shadow: 0 0 2px"));
+}
 
 test "overlay style declarations compile" {
     _ = stylesheet;

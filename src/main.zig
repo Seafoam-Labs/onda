@@ -83,6 +83,7 @@ test {
     _ = @import("player/player.zig");
     _ = @import("ui/control_bar.zig");
     _ = @import("ui/input.zig");
+    _ = @import("ui/opacity_sample.zig");
     _ = @import("ui/overlay_style.zig");
     _ = @import("ui/playlist_panel.zig");
     _ = @import("ui/seek_line.zig");

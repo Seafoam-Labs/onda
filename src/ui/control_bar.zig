@@ -379,6 +379,10 @@ pub const ControlBar = struct {
         self.line.setColors(colors);
     }
 
+    pub fn setOpacity(self: *ControlBar, opacity: f64) void {
+        self.line.setOpacity(opacity);
+    }
+
     pub fn setWaveEnabled(self: *ControlBar, enabled: bool) void {
         self.line.setWaveEnabled(enabled);
     }
