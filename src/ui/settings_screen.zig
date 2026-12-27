@@ -233,6 +233,8 @@ pub const SettingsScreen = struct {
     add_button: ?*gtk.Button = null,
     error_label: ?*gtk.Label = null,
     theme_dropdown: ?*gtk.DropDown = null,
+    language_dropdown: ?*gtk.DropDown = null,
+    language_choices: []i18n.LanguageOption = &.{},
     controls_hide_dropdown: ?*gtk.DropDown = null,
     seek_wave_switch: ?*gtk.Switch = null,
     window_buttons_switch: ?*gtk.Switch = null,
@@ -303,6 +305,10 @@ pub const SettingsScreen = struct {
         self.* = .{
             .allocator = allocator,
             .handlers = handlers,
+        };
+        self.language_choices = i18n.discoverLanguages(allocator, initial_preferences.interface.language) catch |err| blk: {
+            std.log.err("failed to discover interface languages: {s}", .{@errorName(err)});
+            break :blk &.{};
         };
 
         const root = gtk.Box.new(.horizontal, 0);
@@ -653,6 +659,22 @@ pub const SettingsScreen = struct {
         pearl.widgets.formRow(appearance_card, theme_title, theme_description, theme_dropdown.as(gtk.Widget));
         self.theme_dropdown = theme_dropdown;
 
+        if (self.language_choices.len > 0) {
+            const language_model = gtk.StringList.new(null);
+            for (self.language_choices) |choice| language_model.append(choice.label.ptr);
+            const language_dropdown = stringDropDown(language_model);
+            language_dropdown.as(gtk.Widget).setHalign(.end);
+            language_dropdown.as(gtk.Widget).setValign(.center);
+            pearl.widgets.name(language_dropdown.as(gtk.Widget), i18n.tr("Language").ptr);
+            pearl.widgets.formRow(
+                appearance_card,
+                i18n.tr("Language"),
+                i18n.tr("Choose the language for the interface. Restart Onda to apply a change."),
+                language_dropdown.as(gtk.Widget),
+            );
+            self.language_dropdown = language_dropdown;
+        }
+
         const opacity_row = pearl.widgets.row(8);
         opacity_row.as(gtk.Widget).setHalign(.end);
         opacity_row.as(gtk.Widget).setValign(.center);
@@ -929,6 +951,9 @@ pub const SettingsScreen = struct {
         if (self.theme_dropdown) |dropdown| {
             dropdown.setSelected(@intCast(themeModeIndex(prefs.interface.theme)));
         }
+        if (self.language_dropdown) |dropdown| {
+            dropdown.setSelected(@intCast(languageOptionIndex(self.language_choices, prefs.interface.language)));
+        }
         if (self.controls_hide_dropdown) |dropdown| {
             dropdown.setSelected(@intCast(controlsHideIndex(prefs.interface.controls_hide)));
         }
@@ -1111,6 +1136,9 @@ pub const SettingsScreen = struct {
         self.subtitles_rows = .empty;
         self.interface_rows.deinit(self.allocator);
         self.interface_rows = .empty;
+        i18n.freeLanguages(self.allocator, self.language_choices);
+        self.language_choices = &.{};
+        self.language_dropdown = null;
     }
 
     fn freeRowLoadedText(self: *SettingsScreen, row: *SettingRow) void {
@@ -1150,6 +1178,14 @@ pub const SettingsScreen = struct {
                 theme_modes[@intCast(selected)]
             else
                 .follow_pearl;
+        }
+        if (self.language_dropdown) |dropdown| {
+            const selected = @as(usize, @intCast(dropdown.getSelected()));
+            if (selected < self.language_choices.len) {
+                const code = self.language_choices[selected].code;
+                if (out.language) |old| self.allocator.free(old);
+                out.language = if (code.len > 0) try self.allocator.dupeSentinel(u8, code, 0) else null;
+            }
         }
         if (self.controls_hide_dropdown) |dropdown| {
             const selected = dropdown.getSelected();
@@ -1513,6 +1549,14 @@ fn themeModeIndex(mode: appearance.ThemeMode) usize {
 fn controlsHideIndex(mode: settings.ControlsHide) usize {
     for (controls_hide_modes, 0..) |candidate, index| {
         if (candidate == mode) return index;
+    }
+    return 0;
+}
+
+fn languageOptionIndex(choices: []const i18n.LanguageOption, language: ?[]const u8) usize {
+    const code = language orelse "";
+    for (choices, 0..) |choice, index| {
+        if (std.mem.eql(u8, choice.code, code)) return index;
     }
     return 0;
 }

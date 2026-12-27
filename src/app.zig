@@ -181,6 +181,7 @@ pub const App = struct {
         self.preferences_recovered = loaded.source == .last_good;
         self.preferences_reset = loaded.source == .defaults and loaded.replaced_invalid;
         self.preferences_unreadable = loaded.read_problem != null;
+        i18n.initWithLanguage(self.allocator, if (self.preferences.interface.language) |code| code else "");
 
         var typed_pairs: std.ArrayList(settings_model.MpvOption) = .empty;
         defer settings_model.deinitMpvOptions(self.allocator, &typed_pairs);
@@ -1561,6 +1562,7 @@ pub const App = struct {
             }
         }
 
+        const language_changed = !optionalStringsEqual(self.preferences.interface.language, next.interface.language);
         const paths = self.preferences_paths orelse {
             screen.showError(i18n.tr("Preferences storage is unavailable."));
             self.rollbackAppliedOptions(&applied_options);
@@ -1581,6 +1583,7 @@ pub const App = struct {
             self.rollbackAppliedOptions(&applied_options);
             return;
         };
+        if (language_changed) restart_needed = true;
         self.preferences.deinit(self.allocator);
         self.preferences = next;
         next = .{};
@@ -2419,6 +2422,12 @@ pub const App = struct {
         self.status_overlay.showFailure(title, detail);
     }
 };
+
+fn optionalStringsEqual(a: ?[]const u8, b: ?[]const u8) bool {
+    if (a == null and b == null) return true;
+    if (a == null or b == null) return false;
+    return std.mem.eql(u8, a.?, b.?);
+}
 
 fn typedOptionPresent(options: []const settings_model.MpvOption, name: []const u8) bool {
     for (options) |option| {

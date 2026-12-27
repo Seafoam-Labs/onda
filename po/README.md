@@ -41,9 +41,13 @@ English source strings live in `src/` and are the runtime fallback. No English
 
 Use any gettext PO editor (or Weblate). Keep the header fields, especially
 `Content-Type: text/plain; charset=UTF-8` and `Plural-Forms` when the catalog
-contains plural messages. Keep every `{placeholder}` from the source message;
-escaped literal braces are written `{{` and `}}`. The format checker rejects
-translated messages that drop, add, or rename a placeholder.
+contains plural messages. Set `Language` to the locale code and
+`X-Language-Name` to the language's own name (for example `Deutsch`); Onda
+shows that name in Settings → Interface → Language, falling back to the locale
+code when it is missing. The selected language is saved in preferences and
+takes effect after restarting Onda. Keep every `{placeholder}` from the source
+message; escaped literal braces are written `{{` and `}}`. The format checker
+rejects translated messages that drop, add, or rename a placeholder.
 
 `tools/i18n.zig` implements extraction, validation and PO-to-MO compilation in
 Zig, so building onda does not require GNU gettext tools. It supports singular

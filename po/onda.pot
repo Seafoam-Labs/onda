@@ -6,11 +6,12 @@ msgid ""
 msgstr ""
 "Project-Id-Version: onda 0.1.1\n"
 "Report-Msgid-Bugs-To: https://github.com/Seafoam-Labs/onda/issues\n"
-"POT-Creation-Date: 2026-12-27 21:03+0000\n"
+"POT-Creation-Date: 2026-12-27 21:29+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
+"X-Language-Name: LANGUAGE\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -227,6 +228,11 @@ msgid "Changes take effect when you save."
 msgstr ""
 
 #: src/ui/settings_screen.zig
+msgid ""
+"Choose the language for the interface. Restart Onda to apply a change."
+msgstr ""
+
+#: src/ui/settings_screen.zig
 msgid "Choose what happens when the current file ends."
 msgstr ""
 
@@ -296,6 +302,10 @@ msgstr ""
 
 #: src/ui/settings_screen.zig
 msgid "Enable frame interpolation for smoother motion."
+msgstr ""
+
+#: src/bootstrap/i18n.zig
+msgid "English"
 msgstr ""
 
 #: src/ui/settings_screen.zig
@@ -392,6 +402,10 @@ msgstr ""
 
 #: src/ui/settings_screen.zig
 msgid "Keep open"
+msgstr ""
+
+#: src/ui/settings_screen.zig
+msgid "Language"
 msgstr ""
 
 #: src/ui/settings_screen.zig
@@ -591,7 +605,7 @@ msgstr ""
 msgid "Pitch, downmix and output channel layout."
 msgstr ""
 
-#: src/ui/control_bar.zig
+#: src/bootstrap/i18n.zig src/ui/control_bar.zig
 msgid "Play/Pause"
 msgstr ""
 
@@ -879,6 +893,10 @@ msgstr ""
 
 #: src/ui/settings_screen.zig
 msgid "System GTK theme"
+msgstr ""
+
+#: src/bootstrap/i18n.zig
+msgid "System default"
 msgstr ""
 
 #: src/app.zig

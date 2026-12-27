@@ -5,6 +5,34 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Interface language selector, December 27, 2026
+
+- `src/controller/preferences.zig`, `src/controller/settings.zig`: added
+  `interface.language` (locale code, omitted for system default) in schema v4.
+  Files without a language still serialize as v2/v3; invalid codes are rejected.
+- `src/bootstrap/i18n.zig`: added `initWithLanguage` for the saved startup
+  choice and `discoverLanguages`, which lists System default, English and
+  installed `onda.mo` catalogs from the XDG data dirs. Labels use
+  `X-Language-Name` from the catalog header and fall back to the locale code.
+  `src/app.zig` applies the saved language before building the UI;
+  `po/onda.pot` and `po/README.md` document the header field, and the extractor
+  also sees bare `tr` calls used inside `i18n.zig`.
+- `src/ui/settings_screen.zig`: Language dropdown on the Interface page. Saving
+  a different selection marks that a restart is needed and the existing save
+  toast reports it; the UI is not retranslated live.
+- Checks actually run:
+  - `zig build test -Doptimize=safe -Dsystem-core=false -Dcpu=baseline
+    --summary all`: pass (142 app tests and 5 tool tests).
+  - `zig build check-translations`: pass; template has 254 messages.
+  - `zig fmt --check build.zig src tools`: clean; `git diff --check`: clean.
+  - Startup with a temporary `po/de.po`, a saved `interface.language = "de"`
+    preference and `LANGUAGE=en`: `onda --help` printed the translated German
+    help and exited 0. Temporary catalog removed.
+- Not run: live GUI visual check of the dropdown and restart flow.
+- Note: this extends the locked schema v3 and deferred-translations scope
+  (§3.16, §9.1, §12 Phase 5); the specification was left untouched per the
+  read-only rule and needs a reviewed amendment.
+
 ## Translation catalogs, December 27, 2026
 
 Adds the gettext catalog structure behind the existing libpearl-i18n runtime

@@ -3,10 +3,15 @@
 const std = @import("std");
 const appearance = @import("appearance.zig");
 const player = @import("../player/player.zig");
+const locale = @import("pearl_i18n").locale;
 
 pub const SetError = error{ InvalidValue, OutOfMemory };
 pub const Allocator = std.mem.Allocator;
 pub const max_language_list: usize = 256;
+
+pub fn validLanguageCode(code: []const u8) bool {
+    return code.len > 0 and locale.valid(code);
+}
 
 pub const SettingId = enum {
     playback_keep_open,
@@ -1003,9 +1008,15 @@ pub const Interface = struct {
     /// Shows them even when the compositor asks apps to leave them out.
     window_buttons: bool = false,
     controls_opacity: u8 = 100,
+    language: ?[:0]u8 = null,
     cursor_autohide: ?CursorAutohide = null,
     cursor_autohide_fs_only: ?bool = null,
     start_fullscreen: ?bool = null,
+
+    pub fn deinit(self: *Interface, allocator: Allocator) void {
+        if (self.language) |code| allocator.free(code);
+        self.language = null;
+    }
 
     pub fn isEmpty(self: *const Interface) bool {
         return self.theme == .follow_pearl and
@@ -1013,6 +1024,7 @@ pub const Interface = struct {
             self.seek_wave and
             !self.window_buttons and
             self.controls_opacity == 100 and
+            self.language == null and
             self.cursor_autohide == null and
             self.cursor_autohide_fs_only == null and
             self.start_fullscreen == null;
@@ -1247,6 +1259,7 @@ pub const Effective = struct {
         self.raw_choices.deinit(allocator);
         self.audio.deinit(allocator);
         self.subtitles.deinit(allocator);
+        self.interface.deinit(allocator);
         self.* = .{};
     }
 
@@ -1624,6 +1637,10 @@ test "interface catalog maps mpv options and keeps app preferences separate" {
     try std.testing.expect(!interface.isEmpty());
     try std.testing.expect(!(Interface{ .seek_wave = false }).isEmpty());
     try std.testing.expect(!(Interface{ .window_buttons = true }).isEmpty());
+    try std.testing.expect(validLanguageCode("de"));
+    try std.testing.expect(validLanguageCode("pt_BR"));
+    try std.testing.expect(!validLanguageCode(""));
+    try std.testing.expect(!validLanguageCode("../de"));
     try std.testing.expect(!(Interface{ .controls_opacity = 80 }).isEmpty());
     try interface.setValue(allocator, .interface_cursor_autohide, .{ .choice = "2000" });
     try interface.setValue(allocator, .interface_cursor_autohide_fs_only, .{ .flag = true });

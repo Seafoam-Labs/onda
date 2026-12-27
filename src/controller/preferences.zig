@@ -7,7 +7,7 @@ const bounded_file = @import("bounded_file.zig");
 const player = @import("../player/player.zig");
 const settings = @import("settings.zig");
 
-pub const schema_version: u32 = 3;
+pub const schema_version: u32 = 4;
 pub const max_options: usize = 64;
 pub const max_file_bytes: usize = 131072;
 pub const max_option_name: usize = 64;
@@ -36,6 +36,7 @@ pub const Preferences = struct {
         self.mpv_options.deinit(allocator);
         self.audio.deinit(allocator);
         self.subtitles.deinit(allocator);
+        self.interface.deinit(allocator);
         self.* = .{};
     }
 };
@@ -113,6 +114,9 @@ pub fn validatePreferences(prefs: *const Preferences) ParseError!void {
     try validateSettingSection(&prefs.subtitles, &settings.subtitles_specs);
     try validateSettingSection(&prefs.interface, &settings.interface_specs);
     if (prefs.interface.controls_opacity > 100) return error.InvalidSettingValue;
+    if (prefs.interface.language) |code| {
+        if (!settings.validLanguageCode(code)) return error.InvalidSettingValue;
+    }
     if (conflictingOptionName(prefs) != null) return error.ConflictingOption;
 }
 
@@ -188,6 +192,7 @@ const FileInterface = struct {
     seek_wave: ?bool = null,
     window_buttons: ?bool = null,
     controls_opacity: ?u8 = null,
+    language: ?[]const u8 = null,
     cursor_autohide: ?[]const u8 = null,
     cursor_autohide_fs_only: ?bool = null,
     start_fullscreen: ?bool = null,
@@ -322,6 +327,13 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
             result.interface.seek_wave = file_interface.seek_wave orelse true;
             result.interface.window_buttons = file_interface.window_buttons orelse false;
             result.interface.controls_opacity = file_interface.controls_opacity orelse 100;
+            if (file_interface.language) |text| {
+                const trimmed = std.mem.trim(u8, text, " \t\r\n");
+                if (trimmed.len > 0) {
+                    if (!settings.validLanguageCode(trimmed)) return error.InvalidSettingValue;
+                    result.interface.language = try allocator.dupeSentinel(u8, trimmed, 0);
+                }
+            }
             if (file_interface.cursor_autohide) |text| {
                 result.interface.cursor_autohide = settings.parseCursorAutohide(text) orelse return error.InvalidSettingValue;
             }
@@ -336,6 +348,7 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
 /// The lowest version that covers the file, so older builds can still read it.
 fn fileVersion(prefs: *const Preferences) u32 {
     const interface = &prefs.interface;
+    if (interface.language != null) return 4;
     return if (interface.seek_wave and !interface.window_buttons and interface.controls_opacity == 100) 2 else 3;
 }
 
@@ -386,6 +399,7 @@ pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseE
         .seek_wave = if (prefs.interface.seek_wave) null else false,
         .window_buttons = if (prefs.interface.window_buttons) true else null,
         .controls_opacity = if (prefs.interface.controls_opacity != 100) prefs.interface.controls_opacity else null,
+        .language = prefs.interface.language,
         .cursor_autohide = if (prefs.interface.cursor_autohide) |value| value.text() else null,
         .cursor_autohide_fs_only = prefs.interface.cursor_autohide_fs_only,
         .start_fullscreen = prefs.interface.start_fullscreen,
@@ -613,7 +627,7 @@ test "preferences reject malformed, unknown, duplicate and invalid options" {
     const allocator = std.testing.allocator;
 
     try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"unknown\":true}"));
-    try std.testing.expectError(error.UnsupportedVersion, parse(allocator, "{\"version\":4}"));
+    try std.testing.expectError(error.UnsupportedVersion, parse(allocator, "{\"version\":5}"));
     try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":2,\"unknown\":true}"));
     try std.testing.expectError(error.InvalidOptionName, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"bad name\",\"value\":\"1\"}]}"));
     try std.testing.expectError(error.InvalidOptionValue, parse(allocator, "{\"version\":1,\"mpv_options\":[{\"name\":\"speed\",\"value\":\"\"}]}"));
@@ -853,6 +867,33 @@ test "preferences round-trip the controls opacity and keep it out of version 2" 
     try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":3,\"interface\":{\"controls_opacity\":101}}"));
 }
 
+test "preferences round-trip the interface language and keep it out of version 3" {
+    const allocator = std.testing.allocator;
+    var prefs: Preferences = .{};
+    defer prefs.deinit(allocator);
+
+    prefs.interface.language = try allocator.dupeSentinel(u8, "pt_BR", 0);
+    const bytes = try serialize(allocator, &prefs);
+    defer allocator.free(bytes);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"version\": 4") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"language\": \"pt_BR\"") != null);
+    var parsed = try parse(allocator, bytes);
+    defer parsed.deinit(allocator);
+    try std.testing.expectEqualStrings("pt_BR", parsed.interface.language.?);
+
+    parsed.interface.deinit(allocator);
+    const older = try serialize(allocator, &parsed);
+    defer allocator.free(older);
+    try std.testing.expect(std.mem.indexOf(u8, older, "\"version\": 2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, older, "language") == null);
+
+    var empty = try parse(allocator, "{\"version\":2,\"interface\":{\"language\":\"\"}}");
+    defer empty.deinit(allocator);
+    try std.testing.expect(empty.interface.language == null);
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":4,\"interface\":{\"language\":\"../de\"}}"));
+    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":4,\"interface\":{\"language\":\"de DE\"}}"));
+}
+
 test "preferences validate typed ranges when serializing" {
     const allocator = std.testing.allocator;
     var prefs: Preferences = .{};
@@ -967,7 +1008,7 @@ test "preferences save keeps a file from a newer version" {
     defer prefs.deinit(allocator);
     try save(allocator, paths, &prefs);
 
-    const newer = "{\"version\":4,\"future\":{\"key\":true}}";
+    const newer = "{\"version\":5,\"future\":{\"key\":true}}";
     try writeAtomic(paths.main, newer);
     try std.testing.expectError(error.NewerVersion, save(allocator, paths, &prefs));
     const kept = (try bounded_file.readBounded(allocator, paths.main, max_file_bytes)).?;

@@ -205,6 +205,7 @@ fn makeHeader(allocator: std.mem.Allocator, io: std.Io) ![]const u8 {
         \\"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
         \\"Language-Team: LANGUAGE <LL@li.org>\n"
         \\"Language: \n"
+        \\"X-Language-Name: LANGUAGE\n"
         \\"MIME-Version: 1.0\n"
         \\"Content-Type: text/plain; charset=UTF-8\n"
         \\"Content-Transfer-Encoding: 8bit\n"
@@ -351,6 +352,23 @@ fn scanSource(
         if (bytes[i] == '\'') {
             i = try skipCharLiteral(bytes, i);
             continue;
+        }
+        if (std.mem.startsWith(u8, bytes[i..], "tr") and
+            (i == 0 or (!isIdent(bytes[i - 1]) and bytes[i - 1] != '.')) and
+            (i + 2 >= bytes.len or !isIdent(bytes[i + 2])))
+        {
+            var k = i + 2;
+            skipSpaceAndComments(bytes, &k);
+            if (k < bytes.len and bytes[k] == '(') {
+                k += 1;
+                skipSpaceAndComments(bytes, &k);
+                if (k < bytes.len and bytes[k] == '"') {
+                    const literal = try parseZigStringLiteral(allocator, bytes, k);
+                    try out.append(allocator, .{ .key = literal.value, .file = file });
+                    i = literal.end;
+                    continue;
+                }
+            }
         }
         if (std.mem.startsWith(u8, bytes[i..], "i18n") and
             (i == 0 or !isIdent(bytes[i - 1])) and
@@ -984,13 +1002,15 @@ test "extract keys from tr and format calls and ignore non-calls" {
         \\const first = i18n.tr("Settings");
         \\const second = i18n.format(&buffer, "Playlist ({count})", &.{});
         \\const third = i18n.tr("Settings");
+        \\const fourth = tr("Bare key");
     ;
     var out: std.ArrayList(KeyOccurrence) = .empty;
     try scanSource(a, source, "src/test.zig", &out);
-    try std.testing.expectEqual(@as(usize, 3), out.items.len);
+    try std.testing.expectEqual(@as(usize, 4), out.items.len);
     try std.testing.expectEqualStrings("Settings", out.items[0].key);
     try std.testing.expectEqualStrings("Playlist ({count})", out.items[1].key);
     try std.testing.expectEqualStrings("Settings", out.items[2].key);
+    try std.testing.expectEqualStrings("Bare key", out.items[3].key);
 }
 
 test "non literal keys are rejected" {
