@@ -5,6 +5,48 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Translation catalogs, December 27, 2026
+
+Adds the gettext catalog structure behind the existing libpearl-i18n runtime
+(§3.15), shipping English source strings as the fallback and no non-English
+catalogs yet.
+
+- `po/onda.pot`: generated template with all 250 user-facing messages from
+  `i18n.tr` and `i18n.format` calls, plus `po/README.md` for the translator
+  workflow. No `.po` files are shipped yet; new languages are added as
+  `po/<locale>.po`.
+- `tools/i18n.zig`: pure-Zig extraction, validation and PO-to-MO compiler (no
+  GNU gettext build dependency). `extract` scans `src/` and preserves the
+  template header; `check` verifies the template is current and every catalog
+  has known message ids and compatible placeholders; `compile` parses PO
+  headers, singular/plural messages and fuzzy flags, validates placeholders with
+  libpearl-i18n, and writes GNU MO files verified with libpearl-i18n's catalog
+  parser.
+- `build.zig`: `zig build extract-translations` and
+  `zig build check-translations`; `zig build test` runs the template check and
+  the tool tests. Any `po/<locale>.po` found is compiled to MO and installed as
+  `share/locale/<locale>/LC_MESSAGES/onda.mo`, matching the runtime search paths
+  in `src/bootstrap/i18n.zig`. `build.zig.zon` package paths include `po` and
+  `tools`; CI formatting covers `tools`.
+- `src/bootstrap/i18n.zig`: added `render` for templates already passed through
+  `i18n.tr`; `src/app.zig` and `src/main.zig` were adjusted so every
+  translatable key appears as a literal argument of `i18n.tr`/`i18n.format` and
+  is visible to the extractor.
+- Checks actually run:
+  - `zig build extract-translations`: generated `po/onda.pot` with 250
+    messages; `msgfmt --check --output-file=/dev/null po/onda.pot` passed with
+    only standard untranslated-template header warnings.
+  - `zig build check-translations`: pass.
+  - `zig build test --summary all`: pass, **145/145** (140 app + 5 tool tests).
+  - `zig fmt --check build.zig src tools`: clean.
+  - Build/install with a temporary `po/de.po`: installed
+    `share/locale/de/LC_MESSAGES/onda.mo`, readable with `msgunfmt`; running
+    `LANGUAGE=de XDG_DATA_DIRS=<prefix>/share <prefix>/bin/onda --help` printed
+    the translated German help and exited 0. Temporary catalog and prefix were
+    removed.
+- Not run: live GUI string translation or non-English catalogs; translations
+  beyond English remain deferred per §12 Phase 5.
+
 ## libpearl 0.1.5 requirement, December 27, 2026
 
 - Both Devario recipes now require `libpearl>=0.1.5`, the release with the

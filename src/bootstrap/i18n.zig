@@ -74,8 +74,12 @@ pub fn tr(key: [:0]const u8) [:0]const u8 {
     return key;
 }
 
+pub fn render(buffer: []u8, template: [:0]const u8, args: []const lib.format.Arg) ![:0]const u8 {
+    return lib.format.render(buffer, template, args);
+}
+
 pub fn format(buffer: []u8, key: [:0]const u8, args: []const lib.format.Arg) ![:0]const u8 {
-    return lib.format.render(buffer, tr(key), args);
+    return render(buffer, tr(key), args);
 }
 
 test "translation falls back to English source and formats" {

@@ -9,8 +9,8 @@ const app = @import("app.zig");
 const cli = @import("bootstrap/cli.zig");
 const i18n = @import("bootstrap/i18n.zig");
 
-fn failConfigDir(key: [:0]const u8) noreturn {
-    std.log.err("{s}", .{i18n.tr(key)});
+fn failConfigDir(message: [:0]const u8) noreturn {
+    std.log.err("{s}", .{message});
     std.process.exit(2);
 }
 
@@ -18,16 +18,16 @@ fn applyConfigDir(init: std.process.Init, args: anytype) void {
     const option = cli.configDirOption(args);
     const raw = switch (option) {
         .none => return,
-        .invalid => failConfigDir("onda: --config-dir requires a non-empty directory"),
+        .invalid => failConfigDir(i18n.tr("onda: --config-dir requires a non-empty directory")),
         .path => |path| path,
     };
     const allocator = init.arena.allocator();
     const cwd = std.process.currentPathAlloc(init.io, allocator) catch
-        failConfigDir("onda: unable to determine working directory for --config-dir");
+        failConfigDir(i18n.tr("onda: unable to determine working directory for --config-dir"));
     const dir = cli.resolveConfigDir(allocator, raw, cwd) catch
-        failConfigDir("onda: unable to resolve --config-dir");
+        failConfigDir(i18n.tr("onda: unable to resolve --config-dir"));
     if (glib.setenv("XDG_CONFIG_HOME", dir.ptr, 1) == 0)
-        failConfigDir("onda: unable to set XDG_CONFIG_HOME for --config-dir");
+        failConfigDir(i18n.tr("onda: unable to set XDG_CONFIG_HOME for --config-dir"));
 }
 
 pub fn main(init: std.process.Init) u8 {
