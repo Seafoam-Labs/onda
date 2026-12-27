@@ -3,6 +3,17 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Hardware decoding default amendment: proposed December 27, 2026
+
+- Reviewer: pending
+- Change: Onda starts with `hwdec=auto-safe` instead of libmpv's `no`. It is set
+  before `mpv_initialize` and not re-applied, so `mpv.conf` and Preferences can
+  change it. mpv keeps hardware decoding off by default for reliability: some
+  driver and codec combinations misbehave, and CPU video filters do not work on
+  hardware-decoded video.
+- Sections updated: §1.1, §2, §5.1, §6.6, §12 Phase 1, §14
+- Diagram: updated mpv core node
+
 ## Compositor decorations amendment: proposed December 27, 2026
 
 - Reviewer: pending

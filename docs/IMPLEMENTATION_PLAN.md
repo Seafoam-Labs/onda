@@ -37,10 +37,11 @@ libpearl (Pearl) interface. It holds **no playback logic**.
 | Embedding essentials | `idle=yes`, `terminal=no`, `vo=libmpv`, `config=yes`, `input-default-bindings=yes` | A GUI player must survive EOF/no-file, has no terminal, and the render API requires the libmpv VO. libmpv disables config and default bindings by default; Onda restores them within its scoped config directory. |
 | Config isolation | `config-dir=$XDG_CONFIG_HOME/onda/mpv`; global mpv config ignored; non-`config-dir` §5.1 overrides re-applied after init | CLI-oriented `mpv.conf` must not break the embedded GUI or open a standalone mpv window. Onda-scoped config files remain available as an explicit opt-in. |
 | Presentation substitution | `osc=no`, `osd-level=0`; libpearl chrome + Pearl feedback toasts | "Pragmatic Pearl": replace mpv's drawn-in-video OSC/OSD with Pearl widgets. |
+| Playback default | `hwdec=auto-safe`, set before init and not re-applied | Software decoding of 4K60 video takes about two CPU cores. mpv falls back to software where hardware decoding is unavailable; Onda-scoped config and Preferences can change it. |
 | GUI-only accelerators | Tiny reserved key set (§7.4) | mpv binds nothing for open/prefs/quit-GUI; these are onda's own GUI actions. |
 | GUI lifecycle | Single instance, CLI forwarding, pending queue (§10) | Process/window management is the embedder's job, not mpv's. |
 
-Everything else — playback, bindings, scripts, hwdec policy, keep-open,
+Everything else — playback, bindings, scripts, keep-open,
 volume-max, ytdl — stays at **upstream defaults** unless changed by mpv config in
 Onda's scoped directory. Onda loads `mpv.conf`, `input.conf`, and scripts only
 from `$XDG_CONFIG_HOME/onda/mpv`; the global CLI mpv configuration (`/etc/mpv`,
@@ -79,6 +80,7 @@ persistent chrome and common feedback are Pearl.
   `input-default-bindings=yes` (§5.1) so Onda-scoped config files, scripts and
   default bindings load while the global CLI mpv configuration is ignored;
   default key bindings remain inert without `input-default-bindings=yes`.
+  onda also starts with `hwdec=auto-safe` (§5.1).
 - libpearl **0.1.3** installed (seafoam-labs repo):
   - core: `/usr/lib/libpearl-1.so.0.1.0` (soname `libpearl-1.so.0`)
   - data: `/usr/share/libpearl/1/{style.css,icons}`
@@ -197,6 +199,9 @@ consumed during initialization; the remaining overrides are re-applied with
 during initialization. Nothing else is fixed; Onda-scoped config may change the
 remaining options.
 
+`hwdec=auto-safe` is a default, not an override: it is set the same way before
+`mpv_initialize` but not re-applied, so `mpv.conf` and Preferences can change it.
+
 | Option | Value | Class |
 | --- | --- | --- |
 | `config-dir` | `$XDG_CONFIG_HOME/onda/mpv` | embedding |
@@ -222,10 +227,9 @@ authoritative even if an Onda-scoped config tries to change them.
 `config=yes` and `input-default-bindings=yes` restore config-file and default
 binding loading within Onda's scoped directory, undoing libmpv API defaults
 (§2, §3.3). Do not set any other `vo`, and **do not** set `config=no`,
-`input-default-bindings=no`, `hwdec`, `keep-open`, `ytdl`, `volume-max`,
+`input-default-bindings=no`, `keep-open`, `ytdl`, `volume-max`,
 `input-cursor`, `load-scripts=no` — these stay upstream unless changed through
-Onda-scoped configuration. (hwdec default is `no`; Phase 1 enables it
-temporarily to verify interop, §6.6.)
+Onda-scoped configuration.
 
 ### 5.2 Command API (sync)
 
@@ -453,7 +457,8 @@ On `GtkGLArea::render` (main thread, GTK GL context current):
   allocation × GTK scale factor (1409×811 → scale factor 2 → 2818×1622), the
   frame keeps its aspect without crashing, and mouse coordinates (Phase 2)
   map into VO-space physical pixels.
-- hwdec: upstream default `no`. Phase 1 verified `hwdec=auto-safe` via user
+- hwdec: Onda default `auto-safe` (§5.1), upstream default `no`.
+  Phase 1 verified `hwdec=auto-safe` via user
   config on the local NVIDIA RTX 4070 SUPER / Wayland / GLES 3.2 setup:
   `hwdec-current=nvdec`, mpv logged `Using hardware decoding (nvdec)` and
   `VO: [libmpv] ... cuda[nv12]`, and frames rendered. Criterion remains
@@ -920,7 +925,7 @@ libpearl-styled window with a Pearl control bar overlay.
 - Builds; dependency instances unify (no duplicate gobject).
 - Video renders (correct FBO/flip/viewport); resize, fullscreen toggle, hide/show
   video area cause no crash; a second file plays afterwards.
-- **hwdec criterion is conditional**: with `hwdec=auto-safe` temporarily enabled,
+- **hwdec criterion is conditional**: with `hwdec=auto-safe`,
   `hwdec-current` non-empty **on GPUs/codecs that support it**; fallback documented
   where unsupported (VM, NVIDIA nvdec limits).
 - **Key-forwarding probe is observable**: forward a key bound to an observable
@@ -1030,7 +1035,7 @@ retained. No verification tasks are open.
 - **libpearl toast/snackbar** → none exists; build a minimal Pearl transient overlay.
 - **libpearl settings page / window / menu constructors** → only primitives
   (disclosure/formRow/section/menuItem); assemble pages yourself.
-- **`config=no` / `input-default-bindings=no` / `hwdec=auto-safe` / `keep-open=always`
+- **`config=no` / `input-default-bindings=no` / `keep-open=always`
   / `ytdl=no`** → NOT set; `config=yes`, `config-dir=$XDG_CONFIG_HOME/onda/mpv`,
   and `input-default-bindings=yes` isolate config to Onda and keep default
   bindings active (§5.1). Only §5.1 overrides are authoritative.

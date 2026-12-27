@@ -12,7 +12,7 @@ flowchart TB
         end
         subgraph MPVT["mpv's own threads"]
             RC["Render context<br/>vo=libmpv, OpenGL,<br/>advanced control off,<br/>epoxy_eglGetProcAddress"]
-            CORE["mpv core (upstream defaults)<br/>decoding, hwdec, subtitles, audio sync,<br/>seeking, playlist, key/mouse bindings,<br/>scripts, console/stats/select, Onda-scoped config"]
+            CORE["mpv core (upstream defaults, hwdec=auto-safe)<br/>decoding, hwdec, subtitles, audio sync,<br/>seeking, playlist, key/mouse bindings,<br/>scripts, console/stats/select, Onda-scoped config"]
         end
     end
     U["User<br/>keyboard, mouse, dropped files"]

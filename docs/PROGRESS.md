@@ -5,6 +5,20 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Hardware decoding by default, December 27, 2026
+
+Implements the proposed Hardware decoding default amendment, which still needs
+review.
+
+- Onda starts mpv with `hwdec=auto-safe` (`option_defaults` in
+  `src/player/player.zig`, spec §5.1). `mpv.conf` and Preferences still win.
+- Measured on an Intel GPU with VA-API, CPU in percent of one core: 1080p60
+  H.264 61 to 14, 4K60 HEVC 10-bit 181 to 17.
+- Checks actually run: unit tests; headless on the Intel GPU, `hwdec-current` is
+  `vaapi` by default and `no` with Off in `mpv.conf`, in a saved preference, after
+  Ctrl+H, and after saving Off while playing.
+- Not run: NVIDIA and AMD.
+
 ## Playlist track changes, December 27, 2026
 
 - mpv sends the whole playlist again on every track change, and the panel

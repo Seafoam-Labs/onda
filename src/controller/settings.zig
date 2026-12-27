@@ -408,7 +408,7 @@ pub const video_specs = [_]OptionSpec{
         .mpv_name = "hwdec",
         .kind = .choice,
         .choices = &hwdec_choices,
-        .default = .{ .choice = "no" },
+        .default = .{ .choice = "auto-safe" },
     },
     .{
         .id = .video_deinterlace,
@@ -1408,6 +1408,13 @@ pub fn defaultValueForOption(name: []const u8) ?Value {
         if (std.mem.eql(u8, spec.mpv_name, name)) return spec.default;
     }
     return null;
+}
+
+test "catalog defaults match the options set at startup" {
+    for (player.option_defaults) |opt| {
+        try std.testing.expect(!player.isReservedOption(opt.name));
+        try std.testing.expect(valueEql(.{ .choice = opt.value }, defaultValueForOption(opt.name).?));
+    }
 }
 
 test "start paused is a startup-only option" {
