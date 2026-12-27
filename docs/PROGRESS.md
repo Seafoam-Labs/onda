@@ -5,6 +5,19 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Window buttons, December 27, 2026
+
+Implements the proposed Window buttons amendment (§3, §9.1), which still needs
+review.
+
+- `interface.window_buttons` in the settings schema, preferences file and Interface
+  page; off by default. A file that turns it on is written as schema v3.
+- `src/app.zig`, `src/ui/window_controls.zig`: the top bar shows the buttons the
+  compositor supports, except in fullscreen.
+- Checks actually run: unit tests; headless with `force_ssd`, off and on through
+  Settings, and without it, where the switch is not offered.
+- Not run: KWin, GNOME.
+
 ## Settings layout, December 27, 2026
 
 Implements the proposed Settings layout amendment (§9.1), which still needs review.

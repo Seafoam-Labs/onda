@@ -186,6 +186,7 @@ const FileInterface = struct {
     theme: ?[]const u8 = null,
     controls_hide: ?[]const u8 = null,
     seek_wave: ?bool = null,
+    window_buttons: ?bool = null,
     controls_opacity: ?u8 = null,
     cursor_autohide: ?[]const u8 = null,
     cursor_autohide_fs_only: ?bool = null,
@@ -319,6 +320,7 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
                 result.interface.controls_hide = settings.parseControlsHide(text) orelse return error.InvalidSettingValue;
             }
             result.interface.seek_wave = file_interface.seek_wave orelse true;
+            result.interface.window_buttons = file_interface.window_buttons orelse false;
             result.interface.controls_opacity = file_interface.controls_opacity orelse 100;
             if (file_interface.cursor_autohide) |text| {
                 result.interface.cursor_autohide = settings.parseCursorAutohide(text) orelse return error.InvalidSettingValue;
@@ -333,7 +335,8 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
 
 /// The lowest version that covers the file, so older builds can still read it.
 fn fileVersion(prefs: *const Preferences) u32 {
-    return if (prefs.interface.seek_wave and prefs.interface.controls_opacity == 100) 2 else 3;
+    const interface = &prefs.interface;
+    return if (interface.seek_wave and !interface.window_buttons and interface.controls_opacity == 100) 2 else 3;
 }
 
 pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseError![]u8 {
@@ -381,6 +384,7 @@ pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseE
         .theme = if (prefs.interface.theme != .follow_pearl) appearance.themeModeText(prefs.interface.theme) else null,
         .controls_hide = if (prefs.interface.controls_hide != .always) prefs.interface.controls_hide.text() else null,
         .seek_wave = if (prefs.interface.seek_wave) null else false,
+        .window_buttons = if (prefs.interface.window_buttons) true else null,
         .controls_opacity = if (prefs.interface.controls_opacity != 100) prefs.interface.controls_opacity else null,
         .cursor_autohide = if (prefs.interface.cursor_autohide) |value| value.text() else null,
         .cursor_autohide_fs_only = prefs.interface.cursor_autohide_fs_only,
@@ -784,6 +788,7 @@ test "preferences round-trip interface preferences and reject invalid values" {
     prefs.interface.theme = .native_gtk;
     prefs.interface.controls_hide = .fullscreen_only;
     prefs.interface.seek_wave = false;
+    prefs.interface.window_buttons = true;
     try prefs.interface.setValue(allocator, .interface_cursor_autohide, .{ .choice = "2000" });
     try prefs.interface.setValue(allocator, .interface_cursor_autohide_fs_only, .{ .flag = true });
     try prefs.interface.setValue(allocator, .interface_start_fullscreen, .{ .flag = true });
@@ -801,13 +806,16 @@ test "preferences round-trip interface preferences and reject invalid values" {
     try std.testing.expectEqual(appearance.ThemeMode.native_gtk, parsed.interface.theme);
     try std.testing.expectEqual(settings.ControlsHide.fullscreen_only, parsed.interface.controls_hide);
     try std.testing.expect(!parsed.interface.seek_wave);
+    try std.testing.expect(parsed.interface.window_buttons);
 
-    // Version 2 builds refuse the seek_wave key, so files without it stay at 2.
+    // Version 2 builds refuse the newer keys, so files without them stay at 2.
     parsed.interface.seek_wave = true;
+    parsed.interface.window_buttons = false;
     const older = try serialize(allocator, &parsed);
     defer allocator.free(older);
     try std.testing.expect(std.mem.indexOf(u8, older, "\"version\": 2") != null);
     try std.testing.expect(std.mem.indexOf(u8, older, "seek_wave") == null);
+    try std.testing.expect(std.mem.indexOf(u8, older, "window_buttons") == null);
     try std.testing.expectEqual(settings.CursorAutohide.ms2000, parsed.interface.cursor_autohide.?);
     try std.testing.expectEqual(@as(?bool, true), parsed.interface.cursor_autohide_fs_only);
     try std.testing.expectEqual(@as(?bool, true), parsed.interface.start_fullscreen);

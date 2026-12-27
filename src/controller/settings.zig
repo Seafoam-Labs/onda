@@ -1000,6 +1000,8 @@ pub const Interface = struct {
     theme: appearance.ThemeMode = .follow_pearl,
     controls_hide: ControlsHide = .always,
     seek_wave: bool = true,
+    /// Shows them even when the compositor asks apps to leave them out.
+    window_buttons: bool = false,
     controls_opacity: u8 = 100,
     cursor_autohide: ?CursorAutohide = null,
     cursor_autohide_fs_only: ?bool = null,
@@ -1009,6 +1011,7 @@ pub const Interface = struct {
         return self.theme == .follow_pearl and
             self.controls_hide == .always and
             self.seek_wave and
+            !self.window_buttons and
             self.controls_opacity == 100 and
             self.cursor_autohide == null and
             self.cursor_autohide_fs_only == null and
@@ -1620,6 +1623,7 @@ test "interface catalog maps mpv options and keeps app preferences separate" {
     interface.controls_hide = .fullscreen_only;
     try std.testing.expect(!interface.isEmpty());
     try std.testing.expect(!(Interface{ .seek_wave = false }).isEmpty());
+    try std.testing.expect(!(Interface{ .window_buttons = true }).isEmpty());
     try std.testing.expect(!(Interface{ .controls_opacity = 80 }).isEmpty());
     try interface.setValue(allocator, .interface_cursor_autohide, .{ .choice = "2000" });
     try interface.setValue(allocator, .interface_cursor_autohide_fs_only, .{ .flag = true });

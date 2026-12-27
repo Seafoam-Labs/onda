@@ -235,6 +235,8 @@ pub const SettingsScreen = struct {
     theme_dropdown: ?*gtk.DropDown = null,
     controls_hide_dropdown: ?*gtk.DropDown = null,
     seek_wave_switch: ?*gtk.Switch = null,
+    window_buttons_switch: ?*gtk.Switch = null,
+    window_buttons_row: ?*gtk.Widget = null,
     opacity_scale: ?*gtk.Scale = null,
     opacity_label: ?*gtk.Label = null,
     opacity_loading: bool = false,
@@ -703,6 +705,15 @@ pub const SettingsScreen = struct {
         );
         self.controls_hide_dropdown = controls_dropdown;
 
+        const window_buttons = gtk.Switch.new();
+        self.window_buttons_switch = window_buttons;
+        self.window_buttons_row = pearl.widgets.formLine(
+            controls_card,
+            i18n.tr("Window buttons"),
+            i18n.tr("Show them even though this desktop asks apps not to."),
+            window_buttons.as(gtk.Widget),
+        ).as(gtk.Widget);
+
         const seek_wave = gtk.Switch.new();
         const seek_wave_widget = seek_wave.as(gtk.Widget);
         seek_wave_widget.setHalign(.end);
@@ -922,6 +933,7 @@ pub const SettingsScreen = struct {
             dropdown.setSelected(@intCast(controlsHideIndex(prefs.interface.controls_hide)));
         }
         if (self.seek_wave_switch) |toggle| toggle.setActive(@intFromBool(prefs.interface.seek_wave));
+        if (self.window_buttons_switch) |toggle| toggle.setActive(@intFromBool(prefs.interface.window_buttons));
         if (self.opacity_scale) |scale| {
             self.opacity_loading = true;
             defer self.opacity_loading = false;
@@ -1045,6 +1057,12 @@ pub const SettingsScreen = struct {
         return self.visible;
     }
 
+    /// The choice only matters where the compositor asks to leave the buttons out.
+    pub fn offerWindowButtons(self: *SettingsScreen, offered: bool) void {
+        const row = self.window_buttons_row orelse return;
+        row.setVisible(@intFromBool(offered));
+    }
+
     /// A small window gets thinner margins, and a narrow one a sidebar of icons.
     pub fn fit(self: *SettingsScreen, width: c_int, height: c_int) void {
         const root = self.root orelse return;
@@ -1141,6 +1159,7 @@ pub const SettingsScreen = struct {
                 .always;
         }
         if (self.seek_wave_switch) |toggle| out.seek_wave = toggle.getActive() != 0;
+        if (self.window_buttons_switch) |toggle| out.window_buttons = toggle.getActive() != 0;
         if (self.opacity_scale) |scale| out.controls_opacity = @intFromFloat(@round(scale.as(gtk.Range).getValue()));
     }
 

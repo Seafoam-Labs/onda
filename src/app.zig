@@ -649,6 +649,7 @@ pub const App = struct {
             &self.preferences,
             &initial_effective,
         );
+        self.settings_screen.offerWindowButtons(self.compositor_decorates);
         if (self.settings_screen.root) |settings_widget| {
             overlay.addOverlay(settings_widget);
             overlay.setMeasureOverlay(settings_widget, 0);
@@ -2176,8 +2177,8 @@ pub const App = struct {
     }
 
     fn syncWindowButtons(self: *App) void {
-        const wanted = !self.compositor_decorates and !self.isFullscreen();
-        self.top_bar.setWindowButtons(if (wanted) self.window_buttons else null);
+        const wanted = !self.compositor_decorates or self.preferences.interface.window_buttons;
+        self.top_bar.setWindowButtons(if (wanted and !self.isFullscreen()) self.window_buttons else null);
     }
 
     fn applyWindowControls(self: *App, native_surface: *gdk.Surface) void {

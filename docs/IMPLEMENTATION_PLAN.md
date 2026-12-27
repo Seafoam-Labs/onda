@@ -152,9 +152,9 @@ persistent chrome and common feedback are Pearl.
     `last-good.json`; strict schema v2 with typed optional player overrides plus
     raw `mpv_options`, v1 migration preserving `mpv_options`, validation,
     atomic save, and last-known-good/defaults recovery (probe 10 resolved).
-    Schema v3 adds `interface.seek_wave` and `interface.controls_opacity` and is
-    written only when one of them differs from its default, so v2 builds can
-    still read every other file.
+    Schema v3 adds `interface.seek_wave`, `interface.controls_opacity` and
+    `interface.window_buttons` and is written only when one of them differs from
+    its default, so v2 builds can still read every other file.
 
 ---
 
@@ -643,7 +643,8 @@ The binding stays mpv's; the window action is onda's projection.
   The bar has the window controls, except in fullscreen and when a Wayland
   compositor asks for server-side decorations by default; the compositor then
   draws a title bar or leaves it out. This is decided once, when the window is
-  created.
+  created. `interface.window_buttons` (default off) shows the window controls
+  anyway, and its switch is only offered under such a compositor.
 - Control strip: a strip across the full window width whose top edge is
   the seek line. It holds Pearl `iconButton`s (prev, play/pause as the filled
   primary button, next, stop, volume/mute, fullscreen), elapsed and total time,
@@ -708,7 +709,8 @@ The binding stays mpv's; the window action is onda's projection.
   `audio-pitch-correction`, `audio-normalize-downmix`, `audio-delay`,
   `audio-channels`, `volume-max`), Subtitles (`sub-auto`, `slang`,
   `embeddedfonts`, `sub-font-size`, `sub-pos`, `sub-delay`), Interface (theme
-  modes, Controls opacity, player bar visibility, Seekbar wave, Start fullscreen,
+  modes, Controls opacity, player bar visibility, Window buttons,
+  Seekbar wave, Start fullscreen,
   cursor auto-hide) and
   Advanced (extra `mpv_options` editor). Player settings are explicit overrides
   over mpv effective values/Onda-scoped `mpv.conf`; untouched controls are not

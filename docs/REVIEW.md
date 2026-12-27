@@ -3,6 +3,15 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Window buttons amendment: proposed December 27, 2026
+
+- Reviewer: pending
+- Change: a compositor can ask every app to leave out its window buttons, but has
+  no way to except one app. `interface.window_buttons` shows Onda's buttons there
+  anyway. It is off by default, and its switch is hidden under other compositors.
+- Sections updated: §3 item 16, §9.1
+- Diagram: unchanged
+
 ## Settings layout amendment: proposed December 27, 2026
 
 - Reviewer: pending
