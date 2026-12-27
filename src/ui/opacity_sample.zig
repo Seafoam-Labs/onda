@@ -41,7 +41,6 @@ pub const OpacitySample = struct {
         const bar = pearl.widgets.row(4);
         const widget = bar.as(gtk.Widget);
         widget.addCssClass("onda-top-bar");
-        widget.addCssClass("onda-top-bar-overlay");
         widget.setValign(.start);
         const title = pearl.widgets.label(i18n.tr("Your video").ptr, "onda-top-bar-title");
         title.as(gtk.Widget).setHexpand(1);

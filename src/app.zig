@@ -473,13 +473,46 @@ pub const App = struct {
 
     fn syncOpacity(self: *App) void {
         const percent = self.preferences.interface.controls_opacity;
-        const strip_opacity = @as(f64, @floatFromInt(percent)) / 100;
         self.overlay_style.setOpacity(percent);
+        const docked = self.barsDocked();
+        const strip_opacity = if (docked) 1 else @as(f64, @floatFromInt(percent)) / 100;
         self.control_bar.setOpacity(strip_opacity);
         self.welcome.setStripOpacity(strip_opacity);
         // Compositors may blend in linear light, which changes how see-through controls look.
         if (self.offload) |offload| offload.setEnabled(if (percent < 100) .disabled else .enabled);
-        self.playlist_panel.setBottomInset(control_bar.strip_height, self.control_bar.line.shown and percent < 100);
+        const translucent = percent < 100 and !docked;
+        self.playlist_panel.setInsets(
+            .{ .size = self.top_bar.height(), .ends_there = translucent and self.top_bar.shown() },
+            .{ .size = control_bar.strip_height, .ends_there = translucent and self.control_bar.line.shown },
+        );
+    }
+
+    /// Whether the bars never hide, so the video sits between them.
+    fn barsDocked(self: *const App) bool {
+        return switch (self.preferences.interface.controls_hide) {
+            .always => false,
+            .fullscreen_only => !self.isFullscreen(),
+            .never => true,
+        };
+    }
+
+    fn isFullscreen(self: *const App) bool {
+        return if (self.window) |window| window.isFullscreen() != 0 else self.cache.fullscreen;
+    }
+
+    /// Places the video under the bars or between them.
+    fn syncBars(self: *App) void {
+        self.top_bar.setFullscreen(self.isFullscreen());
+        const height = self.top_bar.height();
+        self.settings_screen.setTopMargin(height);
+        self.toast.setTopMargin(24 + height);
+        const docked = self.barsDocked();
+        if (self.offload) |offload| {
+            offload.as(gtk.Widget).setMarginTop(if (docked) height else 0);
+            offload.as(gtk.Widget).setMarginBottom(if (docked) control_bar.strip_height else 0);
+        }
+        const overlay = if (self.overlay) |overlay| overlay.as(gtk.Widget) else return;
+        if (docked) overlay.addCssClass("onda-docked") else overlay.removeCssClass("onda-docked");
     }
 
     fn onThemeChanged(context: *anyopaque) void {
@@ -547,10 +580,11 @@ pub const App = struct {
         self.style.apply(window.as(gtk.Widget));
         if (self.appearance_reduced_motion) window.as(gtk.Widget).addCssClass("pearl-reduced-motion");
         const compositor_decorates = window_controls.compositorDecorates(window.as(gtk.Widget).getDisplay());
-        self.top_bar.init(self.topBarHandlers(), compositor_decorates);
-        if (self.top_bar.titlebar) |header| {
-            if (!compositor_decorates) window.setTitlebar(header.as(gtk.Widget));
-            self.attachTopBarHover(header.as(gtk.Widget));
+        if (!compositor_decorates) {
+            // Keeps GTK from adding a title bar above the video.
+            const placeholder = gtk.Box.new(.horizontal, 0).as(gtk.Widget);
+            placeholder.setVisible(0);
+            window.setTitlebar(placeholder);
         }
         _ = gobject.Object.signals.notify.connect(window.as(gobject.Object), *App, onWindowNotify, self, .{});
         _ = gtk.Widget.signals.realize.connect(window.as(gtk.Widget), *App, onWindowRealize, self, .{});
@@ -560,6 +594,8 @@ pub const App = struct {
 
         const overlay = gtk.Overlay.new();
         overlay.as(gtk.Widget).addCssClass("onda-overlay");
+        // The hidden bars slide out of the window, not over its shadow.
+        overlay.as(gtk.Widget).setOverflow(.hidden);
         const area = self.surface.init(&self.player, .{ .context = self, .callback = onSurfaceContext });
         self.input.init(self.allocator, &self.player, window, area);
         self.input.setActivityHandler(.{ .context = @ptrCast(self), .callback = onInputActivity });
@@ -615,12 +651,10 @@ pub const App = struct {
             overlay.addOverlay(settings_widget);
             overlay.setMeasureOverlay(settings_widget, 0);
         }
-        if (self.top_bar.overlay) |topbar_overlay| {
-            const topbar_widget = topbar_overlay.as(gtk.Widget);
-            self.attachTopBarHover(topbar_widget);
-            overlay.addOverlay(topbar_widget);
-            overlay.setMeasureOverlay(topbar_widget, 0);
-        }
+        const top_bar_widget = self.top_bar.init(self.topBarHandlers(), !compositor_decorates);
+        self.attachTopBarHover(top_bar_widget);
+        overlay.addOverlay(top_bar_widget);
+        overlay.setMeasureOverlay(top_bar_widget, 0);
         self.status_overlay.init(overlay);
         self.toast.init(overlay);
         const pointer_motion = gtk.EventControllerMotion.new();
@@ -638,15 +672,7 @@ pub const App = struct {
         drop.setGtypes(&drop_types, drop_types.len);
         _ = gtk.DropTarget.signals.drop.connect(drop, *App, onDrop, self, .{});
         overlay.as(gtk.Widget).addController(drop.as(gtk.EventController));
-        if (compositor_decorates) {
-            const content = gtk.Box.new(.vertical, 0);
-            if (self.top_bar.titlebar) |header| content.append(header.as(gtk.Widget));
-            overlay.as(gtk.Widget).setVexpand(1);
-            content.append(overlay.as(gtk.Widget));
-            window.setChild(content.as(gtk.Widget));
-        } else {
-            window.setChild(overlay.as(gtk.Widget));
-        }
+        window.setChild(overlay.as(gtk.Widget));
 
         self.window = window;
         self.overlay = overlay;
@@ -658,7 +684,6 @@ pub const App = struct {
             cursor_autohide.parsePolicy(self.cache.cursor_autohide),
             self.cache.cursor_autohide_fs_only,
         );
-        self.syncFullscreenChrome();
         self.applyControlsVisibility();
         self.ui_initialized = true;
         self.top_bar.setTitle(app_name);
@@ -757,7 +782,7 @@ pub const App = struct {
         // mpv redraws for this, which would hold up the first frame.
         if (!self.playback_started or self.awaiting_playback_restart) return;
         const height: f64 = @floatFromInt(self.surface.area.as(gtk.Widget).getHeight());
-        const offset = if (self.control_bar.line.shown) waterline.subtitleOffset(control_bar.strip_height, height) else 0;
+        const offset = if (self.control_bar.line.shown and !self.barsDocked()) waterline.subtitleOffset(control_bar.strip_height, height) else 0;
         if (offset == self.subtitle_offset) return;
         self.subtitle_offset = offset;
         self.player.setPropertyInt64("sub-margin-y-offset", offset) catch |err| {
@@ -939,13 +964,8 @@ pub const App = struct {
 
     fn applyControlsVisibility(self: *App) void {
         const root = self.control_bar.root orelse return;
-        const fullscreen = if (self.window) |window| window.isFullscreen() != 0 else self.cache.fullscreen;
-        const allow_hide = switch (self.preferences.interface.controls_hide) {
-            .always => true,
-            .fullscreen_only => fullscreen,
-            .never => false,
-        };
-        const awake = !self.settings_visible and (!allow_hide or self.visibility.visible or self.welcome.shown);
+        self.syncBars();
+        const awake = !self.settings_visible and (self.barsDocked() or self.visibility.visible or self.welcome.shown);
         self.top_bar.setControlsVisible(awake);
         // With an empty playlist the controls have nothing to act on.
         const visible = awake and !(self.welcome.shown and self.welcome.queued != true);
@@ -2120,7 +2140,6 @@ pub const App = struct {
         if (self.shutting_down) return;
         const name = std.mem.span(pspec.f_name orelse return);
         if (!std.mem.eql(u8, name, gtk.Window.properties.fullscreened.name)) return;
-        self.syncFullscreenChrome();
         if (self.ui_initialized) self.applyControlsVisibility();
     }
 
@@ -2153,8 +2172,7 @@ pub const App = struct {
     }
 
     fn applyWindowControls(self: *App, native_surface: *gdk.Surface) void {
-        const header = self.top_bar.titlebar orelse return;
-        window_controls.apply(header, native_surface);
+        if (self.top_bar.header) |header| window_controls.apply(header, native_surface);
     }
 
     fn clearWindowControls(self: *App) void {
@@ -2190,7 +2208,6 @@ pub const App = struct {
     fn applyFullscreen(self: *App, fullscreen: bool) void {
         const window = self.window orelse return;
         if (fullscreen) window.fullscreen() else window.unfullscreen();
-        self.syncFullscreenChrome();
         const had_top_bar_pointer = self.top_bar_hovered;
         self.top_bar_hovered = false;
         if (self.controls_hovered or self.panel_hovered or had_top_bar_pointer) {
@@ -2201,13 +2218,9 @@ pub const App = struct {
         self.applyControlsVisibility();
     }
 
-    fn syncFullscreenChrome(self: *App) void {
-        const fullscreen = if (self.window) |window| window.isFullscreen() != 0 else self.cache.fullscreen;
-        self.top_bar.setFullscreen(fullscreen);
-        const fullscreen_inset = if (fullscreen) self.top_bar.height() else 0;
-        self.playlist_panel.setTopMargin(fullscreen_inset);
-        self.settings_screen.setTopMargin(fullscreen_inset);
-        self.toast.setTopMargin(24 + fullscreen_inset);
+    /// Height the bars take from the video.
+    fn dockedHeight(self: *App) c_int {
+        return if (self.barsDocked()) self.top_bar.height() + control_bar.strip_height else 0;
     }
 
     fn minimumWindowSize(self: *App) window_sizing.Size {
@@ -2240,7 +2253,7 @@ pub const App = struct {
         const video_width = self.player.getPropertyInt64("dwidth") catch return orelse return;
         const video_height = self.player.getPropertyInt64("dheight") catch return orelse return;
         const size = window_bridge.scaledSize(video_width, video_height, scale) orelse return;
-        window.setDefaultSize(size.width, size.height + self.top_bar.height());
+        window.setDefaultSize(size.width, size.height + self.dockedHeight());
         self.applied_window_scale = scale;
     }
 
@@ -2268,7 +2281,7 @@ pub const App = struct {
             self.minimumWindowSize();
         const target = window_sizing.atLeast(.{
             .width = base.width,
-            .height = base.height + self.top_bar.height(),
+            .height = base.height + self.dockedHeight(),
         }, minimum);
         window.setDefaultSize(target.width, target.height);
         self.applied_video_width = video_width;

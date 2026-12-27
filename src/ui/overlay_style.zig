@@ -18,19 +18,40 @@ const stylesheet =
     \\  --onda-bar-blur: none;
     \\  --onda-shadow: none;
     \\}
-    \\.onda-top-bar-overlay,
+    \\.onda-top-bar,
     \\.onda-control-row,
     \\.onda-playlist-panel {
     \\  text-shadow: var(--onda-shadow);
     \\  -gtk-icon-shadow: var(--onda-shadow);
     \\}
     \\.onda-top-bar {
-    \\  background: var(--pearl-container);
+    \\  background: alpha(var(--pearl-container), var(--onda-opacity));
+    \\  backdrop-filter: var(--onda-bar-blur);
+    \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
+    \\  transform: translateY(0px);
+    \\  opacity: 1;
     \\  color: var(--pearl-text);
     \\  min-height: 46px;
     \\  padding: 0 12px;
     \\  border-bottom: none;
     \\  box-shadow: none;
+    \\}
+    \\.onda-top-bar.onda-topbar-hidden {
+    \\  transition: transform 200ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in;
+    \\  transform: translateY(-72px);
+    \\  opacity: 0;
+    \\}
+    \\.onda-top-bar.onda-settings-open {
+    \\  background: alpha(var(--pearl-container), var(--onda-text-opacity));
+    \\  backdrop-filter: var(--onda-blur);
+    \\}
+    \\.onda-overlay.onda-docked > .onda-top-bar,
+    \\.onda-overlay.onda-docked > .onda-control-bar {
+    \\  --onda-opacity: 1;
+    \\  --onda-text-opacity: 1;
+    \\  --onda-blur: none;
+    \\  --onda-bar-blur: none;
+    \\  --onda-shadow: none;
     \\}
     \\.onda-top-bar .onda-top-bar-title {
     \\  font-weight: 600;
@@ -62,18 +83,6 @@ const stylesheet =
     \\  min-width: 28px;
     \\  min-height: 28px;
     \\  padding: 0;
-    \\}
-    \\.onda-top-bar-overlay {
-    \\  background: alpha(var(--pearl-container), var(--onda-opacity));
-    \\  backdrop-filter: var(--onda-bar-blur);
-    \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
-    \\  transform: translateY(0px);
-    \\  opacity: 1;
-    \\}
-    \\.onda-top-bar-overlay.onda-topbar-hidden {
-    \\  transition: transform 200ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in;
-    \\  transform: translateY(-72px);
-    \\  opacity: 0;
     \\}
     \\.onda-control-bar {
     \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
@@ -394,7 +403,7 @@ const stylesheet =
     \\.onda-settings-error {
     \\  color: var(--pearl-error);
     \\}
-    \\.pearl-reduced-motion .onda-top-bar-overlay,
+    \\.pearl-reduced-motion .onda-top-bar,
     \\.pearl-reduced-motion .onda-control-bar,
     \\.pearl-reduced-motion .onda-playlist-panel,
     \\.pearl-reduced-motion .onda-settings-screen,
@@ -459,7 +468,7 @@ pub const OverlayStyle = struct {
                 if (percent < 100)
                     // Muted text is too faint over the video.
                     ".onda-control-row, .onda-playlist-panel { --pearl-secondary: var(--pearl-text); }\n" ++
-                        ".onda-top-bar-overlay.onda-topbar-hidden { opacity: 1; }\n"
+                        ".onda-top-bar.onda-topbar-hidden { opacity: 1; }\n"
                 else
                     "",
             },

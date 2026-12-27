@@ -679,18 +679,18 @@ pub const SettingsScreen = struct {
         controls_card.append(controls_title.as(gtk.Widget));
 
         const controls_labels = [_][:0]const u8{
-            i18n.tr("Auto-hide controls"),
+            i18n.tr("Auto-hide"),
             i18n.tr("Auto-hide in fullscreen only"),
             i18n.tr("Always visible"),
         };
         const controls_dropdown = buildMenuDropDown(&controls_labels);
         controls_dropdown.as(gtk.Widget).setHalign(.end);
         controls_dropdown.as(gtk.Widget).setValign(.center);
-        pearl.widgets.name(controls_dropdown.as(gtk.Widget), i18n.tr("Bottom bar").ptr);
+        pearl.widgets.name(controls_dropdown.as(gtk.Widget), i18n.tr("Player bars").ptr);
         pearl.widgets.formRow(
             controls_card,
-            i18n.tr("Bottom bar"),
-            i18n.tr("Choose when the bottom control bar and fullscreen top bar auto-hide after inactivity."),
+            i18n.tr("Player bars"),
+            i18n.tr("Hide the top and bottom bars after inactivity, or keep the video between them."),
             controls_dropdown.as(gtk.Widget),
         );
         self.controls_hide_dropdown = controls_dropdown;

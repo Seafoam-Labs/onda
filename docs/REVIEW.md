@@ -3,6 +3,17 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Top bar over the video amendment: proposed December 27, 2026
+
+- Reviewer: pending
+- Change: the windowed titlebar and its fullscreen copy become one top bar over
+  the video that hides with the control strip, so the video fills the window and
+  the bar follows Controls opacity everywhere. Bars that never hide sit above and
+  below the video instead. Dragging the video moves the window, as in mpv, because
+  the bar is not always there to drag.
+- Sections updated: §7.2, §7.6, §9.1, §12 Phase 5
+- Diagram: updated input node
+
 ## Video offload amendment: proposed December 27, 2026
 
 - Reviewer: pending

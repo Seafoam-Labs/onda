@@ -13,68 +13,32 @@ pub const Handlers = struct {
     preferences_toggle: *const fn (context: *anyopaque) void,
 };
 
-const BuiltBar = struct {
-    header: *gtk.HeaderBar,
-    playlist_button: *gtk.ToggleButton,
-    preferences_button: *gtk.ToggleButton,
-    title: *gtk.Label,
-};
-
+/// The title, Open, Playlist and Preferences. It lies over the video and shows
+/// with the controls, in a window and in fullscreen.
 pub const TopBar = struct {
     handlers: Handlers = undefined,
-    /// Below the compositor's title bar, if any, instead of being the title bar.
-    embedded: bool = false,
-    titlebar: ?*gtk.HeaderBar = null,
-    overlay: ?*gtk.HeaderBar = null,
-    titlebar_title: ?*gtk.Label = null,
-    overlay_title: ?*gtk.Label = null,
-    titlebar_playlist: ?*gtk.ToggleButton = null,
-    overlay_playlist: ?*gtk.ToggleButton = null,
-    titlebar_preferences: ?*gtk.ToggleButton = null,
-    overlay_preferences: ?*gtk.ToggleButton = null,
+    header: ?*gtk.HeaderBar = null,
+    title: ?*gtk.Label = null,
+    playlist_button: ?*gtk.ToggleButton = null,
+    preferences_button: ?*gtk.ToggleButton = null,
+    /// Off when the compositor draws them.
+    window_buttons: bool = true,
     updating_playlist: bool = false,
     updating_preferences: bool = false,
-    overlay_allowed: bool = false,
     controls_visible: bool = true,
     pinned_visible: bool = false,
     pointer_suppressed: bool = false,
     shutting_down: bool = false,
 
-    pub fn init(self: *TopBar, handlers: Handlers, embedded: bool) void {
-        self.* = .{ .handlers = handlers, .embedded = embedded };
-
-        const titlebar = self.buildBar(!embedded);
-        self.titlebar = titlebar.header;
-        self.titlebar_title = titlebar.title;
-        self.titlebar_playlist = titlebar.playlist_button;
-        self.titlebar_preferences = titlebar.preferences_button;
-
-        const overlay = self.buildBar(false);
-        self.overlay = overlay.header;
-        self.overlay_title = overlay.title;
-        self.overlay_playlist = overlay.playlist_button;
-        self.overlay_preferences = overlay.preferences_button;
-        const overlay_widget = overlay.header.as(gtk.Widget);
-        overlay_widget.addCssClass("onda-top-bar-overlay");
-        overlay_widget.addCssClass("onda-topbar-hidden");
-        overlay_widget.setHalign(.fill);
-        overlay_widget.setValign(.start);
-        overlay_widget.setHexpand(1);
-        overlay_widget.setCanTarget(0);
-        overlay_widget.setCanFocus(0);
-
-        self.updateOverlay();
-    }
-
-    fn buildBar(self: *TopBar, with_window_controls: bool) BuiltBar {
+    pub fn init(self: *TopBar, handlers: Handlers, window_buttons: bool) *gtk.Widget {
+        self.* = .{ .handlers = handlers, .window_buttons = window_buttons };
         const header = gtk.HeaderBar.new();
         const bar_widget = header.as(gtk.Widget);
         bar_widget.addCssClass("onda-top-bar");
-        if (with_window_controls) {
-            bar_widget.addCssClass("onda-top-bar-titlebar");
-        } else {
-            header.setShowTitleButtons(0);
-        }
+        bar_widget.setHalign(.fill);
+        bar_widget.setValign(.start);
+        bar_widget.setHexpand(1);
+        header.setShowTitleButtons(@intFromBool(window_buttons));
 
         const title_spacer = gtk.Label.new("");
         header.setTitleWidget(title_spacer.as(gtk.Widget));
@@ -114,12 +78,12 @@ pub const TopBar = struct {
         _ = gtk.Button.signals.clicked.connect(open, *TopBar, onOpenClicked, self, .{});
         header.packEnd(open.as(gtk.Widget));
 
-        return .{
-            .header = header,
-            .playlist_button = playlist,
-            .preferences_button = preferences,
-            .title = title,
-        };
+        self.header = header;
+        self.title = title;
+        self.playlist_button = playlist;
+        self.preferences_button = preferences;
+        self.update();
+        return bar_widget;
     }
 
     pub fn shutdown(self: *TopBar) void {
@@ -127,15 +91,12 @@ pub const TopBar = struct {
     }
 
     pub fn minimumSize(self: *const TopBar) window_sizing.Size {
-        // An embedded bar is hidden in fullscreen, and then measures as 0.
-        const header = (if (self.embedded) self.overlay else self.titlebar) orelse return .{ .width = 1, .height = 1 };
+        const header = self.header orelse return .{ .width = 1, .height = 1 };
         const widget = header.as(gtk.Widget);
         var min_width: c_int = 0;
-        var natural_width: c_int = 0;
-        widget.measure(.horizontal, -1, &min_width, &natural_width, null, null);
+        widget.measure(.horizontal, -1, &min_width, null, null, null);
         var min_height: c_int = 0;
-        var natural_height: c_int = 0;
-        widget.measure(.vertical, -1, &min_height, &natural_height, null, null);
+        widget.measure(.vertical, -1, &min_height, null, null, null);
         return .{ .width = @max(1, min_width), .height = @max(1, min_height) };
     }
 
@@ -144,77 +105,66 @@ pub const TopBar = struct {
     }
 
     pub fn setTitle(self: *TopBar, text: [*:0]const u8) void {
-        if (self.titlebar_title) |label| label.setText(text);
-        if (self.overlay_title) |label| label.setText(text);
+        if (self.title) |label| label.setText(text);
     }
 
     pub fn setPlaylistOpen(self: *TopBar, open: bool) void {
+        const button = self.playlist_button orelse return;
         self.updating_playlist = true;
-        if (self.titlebar_playlist) |button| self.syncPlaylistButton(button, open);
-        if (self.overlay_playlist) |button| self.syncPlaylistButton(button, open);
+        button.setActive(@intFromBool(open));
         self.updating_playlist = false;
 
         const tooltip = if (open) i18n.tr("Hide playlist") else i18n.tr("Show playlist");
-        if (self.titlebar_playlist) |button| self.syncPlaylistTooltip(button, tooltip);
-        if (self.overlay_playlist) |button| self.syncPlaylistTooltip(button, tooltip);
-    }
-
-    fn syncPlaylistButton(_: *TopBar, button: *gtk.ToggleButton, open: bool) void {
-        if (button.getActive() != @intFromBool(open)) button.setActive(@intFromBool(open));
-    }
-
-    fn syncPlaylistTooltip(_: *TopBar, button: *gtk.ToggleButton, tooltip: [:0]const u8) void {
         const widget = button.as(gtk.Widget);
         widget.setTooltipText(tooltip.ptr);
         pearl.widgets.name(widget, tooltip.ptr);
     }
 
     pub fn setPreferencesOpen(self: *TopBar, open: bool) void {
+        // The bar then looks like part of the settings screen.
+        if (self.header) |header| {
+            const widget = header.as(gtk.Widget);
+            if (open) widget.addCssClass("onda-settings-open") else widget.removeCssClass("onda-settings-open");
+        }
+        const button = self.preferences_button orelse return;
         self.updating_preferences = true;
-        if (self.titlebar_preferences) |button| self.syncToggle(button, open);
-        if (self.overlay_preferences) |button| self.syncToggle(button, open);
+        button.setActive(@intFromBool(open));
         self.updating_preferences = false;
     }
 
-    fn syncToggle(_: *TopBar, button: *gtk.ToggleButton, active: bool) void {
-        if (button.getActive() != @intFromBool(active)) button.setActive(@intFromBool(active));
+    pub fn shown(self: *const TopBar) bool {
+        return self.controls_visible or self.pinned_visible;
     }
 
     pub fn setControlsVisible(self: *TopBar, visible: bool) void {
         self.controls_visible = visible;
-        self.updateOverlay();
+        self.update();
     }
 
     pub fn setPinnedVisible(self: *TopBar, visible: bool) void {
         self.pinned_visible = visible;
-        self.updateOverlay();
+        self.update();
     }
 
     pub fn setFullscreen(self: *TopBar, fullscreen: bool) void {
-        self.overlay_allowed = fullscreen;
-        // GTK does this for a real title bar.
-        if (self.embedded) {
-            if (self.titlebar) |header| header.as(gtk.Widget).setVisible(@intFromBool(!fullscreen));
-        }
-        self.updateOverlay();
+        if (self.header) |header| header.setShowTitleButtons(@intFromBool(self.window_buttons and !fullscreen));
     }
 
     pub fn setPointerSuppressed(self: *TopBar, suppressed: bool) void {
         if (self.pointer_suppressed == suppressed) return;
         self.pointer_suppressed = suppressed;
-        self.updateOverlay();
+        self.update();
     }
 
-    fn updateOverlay(self: *TopBar) void {
-        const overlay = self.overlay orelse return;
-        const widget = overlay.as(gtk.Widget);
-        const show = self.overlay_allowed and (self.controls_visible or self.pinned_visible);
-        if (show) {
+    fn update(self: *TopBar) void {
+        const header = self.header orelse return;
+        const widget = header.as(gtk.Widget);
+        if (self.shown()) {
             widget.removeCssClass("onda-topbar-hidden");
         } else {
             widget.addCssClass("onda-topbar-hidden");
         }
-        const interactive = show and !self.pointer_suppressed;
+        const interactive = self.shown() and !self.pointer_suppressed;
         widget.setCanTarget(@intFromBool(interactive));
         widget.setCanFocus(@intFromBool(interactive));
     }

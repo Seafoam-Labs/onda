@@ -5,6 +5,25 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Top bar over the video, December 27, 2026
+
+Implements the proposed Top bar over the video amendment (§7.2, §9.1), which still
+needs review.
+
+- `src/ui/top_bar.zig`, `src/app.zig`: one bar replaces the titlebar and its
+  fullscreen copy. It hides with the control strip.
+- Bars that never hide are solid and the video sits between them. The window size
+  then includes them; otherwise it is the size of the video.
+- `src/ui/input.zig`: dragging the video moves the window, unless it is fullscreen
+  or mpv's `window-dragging` is off.
+- `src/ui/playlist_panel.zig`: the panel ends at both translucent bars.
+- Checks actually run: unit tests; headless in light and dark, windowed,
+  fullscreen and floating, with hidden, shown and permanent bars, the playlist,
+  settings and Stop, with and without `force_ssd`; window sizes for a 720p video;
+  dragging, `window-dragging=no`, and clicks bound to pause before and after a
+  drag.
+- Not run: KWin, GNOME, X11, touch.
+
 ## Video through the compositor, December 27, 2026
 
 Implements the proposed Video offload amendment (§9.1), which still needs review.
