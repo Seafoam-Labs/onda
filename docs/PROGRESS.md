@@ -5,6 +5,12 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## libpearl 0.1.5 requirement, December 27, 2026
+
+- Both Devario recipes now require `libpearl>=0.1.5`, the release with the
+  player icons from [libpearl#11](https://github.com/Seafoam-Labs/libpearl/pull/11).
+- Checks actually run: `bash -n` on both PKGBUILDs and `git diff --check`.
+
 ## Window buttons, December 27, 2026
 
 Implements the proposed Window buttons amendment (§3, §9.1), which still needs
