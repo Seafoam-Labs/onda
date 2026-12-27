@@ -3,6 +3,16 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Settings layout amendment: proposed December 27, 2026
+
+- Reviewer: pending
+- Change: the settings screen takes the layout of Pearl's own settings and covers
+  the whole window, with its own back and Close buttons instead of the player's top
+  bar. The opacity slider previews in two small pictures, the player and settings.
+  The pages and what they store stay the same.
+- Sections updated: §9.1
+- Diagram: unchanged
+
 ## Top bar over the video amendment: proposed December 27, 2026
 
 - Reviewer: pending

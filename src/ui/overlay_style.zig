@@ -8,12 +8,14 @@ const gtk = @import("gtk4");
 /// and USER+3 for layers. Keep onda's per-widget overrides at the app sheet.
 pub const priority: c_uint = gtk.STYLE_PROVIDER_PRIORITY_USER + 2;
 
-/// `--onda-opacity` is the Controls opacity setting; `--onda-text-opacity` is for
-/// pages, menus and cards. The settings screen's sample has the unsaved values.
+/// `--onda-opacity` is the Controls opacity setting, `--onda-text-opacity` is for
+/// pages and menus, and `--onda-layer-opacity` for the panel on top of a page.
+/// The settings screen's sample has the unsaved values.
 const stylesheet =
     \\.onda-overlay {
     \\  --onda-opacity: 1;
     \\  --onda-text-opacity: 1;
+    \\  --onda-layer-opacity: 1;
     \\  --onda-blur: none;
     \\  --onda-bar-blur: none;
     \\  --onda-shadow: none;
@@ -41,15 +43,9 @@ const stylesheet =
     \\  transform: translateY(-72px);
     \\  opacity: 0;
     \\}
-    \\.onda-top-bar.onda-settings-open {
-    \\  background: alpha(var(--pearl-container), var(--onda-text-opacity));
-    \\  backdrop-filter: var(--onda-blur);
-    \\}
     \\.onda-overlay.onda-docked > .onda-top-bar,
     \\.onda-overlay.onda-docked > .onda-control-bar {
     \\  --onda-opacity: 1;
-    \\  --onda-text-opacity: 1;
-    \\  --onda-blur: none;
     \\  --onda-bar-blur: none;
     \\  --onda-shadow: none;
     \\}
@@ -291,6 +287,7 @@ const stylesheet =
     \\  color: var(--pearl-text);
     \\}
     \\.onda-settings-screen {
+    \\  --onda-settings-field: alpha(var(--pearl-outline), 0.1);
     \\  background: none;
     \\  color: var(--pearl-text);
     \\  transition: backdrop-filter 180ms ease;
@@ -298,48 +295,64 @@ const stylesheet =
     \\.onda-settings-screen:not(.onda-settings-hidden) {
     \\  backdrop-filter: var(--onda-blur);
     \\}
-    \\.onda-settings-screen > box {
+    \\.onda-settings-shell {
+    \\  background: alpha(var(--pearl-low), var(--onda-text-opacity));
     \\  transition: transform 240ms cubic-bezier(0.25, 1, 0.5, 1), opacity 180ms ease;
     \\  transform: translateY(0px);
     \\  opacity: 1;
     \\}
-    \\.onda-settings-screen.onda-settings-hidden > box {
+    \\.onda-settings-hidden > .onda-settings-shell {
     \\  transition: transform 180ms cubic-bezier(0.4, 0, 1, 1), opacity 140ms ease-in;
     \\  transform: translateY(16px);
     \\  opacity: 0;
     \\}
+    \\.onda-settings-screen .pearl-secondary {
+    \\  font-size: 0.92em;
+    \\}
+    \\.onda-settings-screen button,
+    \\.onda-settings-screen entry,
+    \\.onda-settings-screen spinbutton {
+    \\  border-radius: 8px;
+    \\}
     \\.onda-settings-sidebar {
-    \\  background: alpha(var(--pearl-low), var(--onda-text-opacity));
-    \\  border-right: 1px solid alpha(var(--pearl-outline), 0.18);
+    \\  min-width: 252px;
     \\}
     \\.onda-settings-sidebar-header {
-    \\  padding: 20px 16px 10px;
+    \\  min-height: 34px;
+    \\  padding: 6px 20px 6px 17px;
+    \\  margin: 19px 0 6px;
+    \\}
+    \\.onda-settings-sidebar-header button.pearl-icon {
+    \\  background: transparent;
+    \\  border-color: transparent;
+    \\  padding: 6px;
+    \\}
+    \\.onda-settings-sidebar-header button.pearl-icon:hover,
+    \\.onda-settings-screen button.onda-settings-nav-item:hover {
+    \\  background: alpha(var(--pearl-text), 0.08);
     \\}
     \\.onda-settings-sidebar-title {
-    \\  font-size: 1.35em;
-    \\  font-weight: 600;
-    \\  letter-spacing: -0.2px;
+    \\  font-size: 15px;
+    \\  font-weight: 700;
     \\}
     \\.onda-settings-nav {
-    \\  padding: 0 10px 16px;
+    \\  padding: 0 20px 18px 12px;
     \\}
-    \\.onda-settings-nav-group {
-    \\  font-size: 0.78em;
+    \\.onda-settings-screen .onda-settings-nav-group {
+    \\  font-size: 0.86em;
     \\  font-weight: 600;
-    \\  letter-spacing: 0.8px;
-    \\  padding: 14px 12px 6px;
+    \\  margin: 12px 12px 4px;
     \\}
     \\.onda-settings-screen button.onda-settings-nav-item {
     \\  background: transparent;
     \\  color: var(--pearl-text);
-    \\  border: 1px solid var(--pearl-control-outline, transparent);
-    \\  border-radius: var(--pearl-radius-control, 12px);
-    \\  padding: 8px 12px;
-    \\  min-height: 24px;
+    \\  border: none;
+    \\  padding: 0 12px;
+    \\  min-height: 44px;
     \\  box-shadow: none;
     \\}
-    \\.onda-settings-screen button.onda-settings-nav-item:hover {
-    \\  background: alpha(var(--pearl-text), 0.08);
+    \\.onda-settings-nav-item label {
+    \\  font-weight: normal;
     \\}
     \\.onda-settings-screen button.onda-settings-nav-item:checked {
     \\  background: var(--pearl-primary-container);
@@ -348,66 +361,148 @@ const stylesheet =
     \\.onda-settings-nav-item image {
     \\  color: var(--pearl-primary);
     \\}
-    \\.onda-settings-main {
-    \\  background: alpha(var(--pearl-container), var(--onda-text-opacity));
+    \\.onda-settings-content {
+    \\  background: alpha(var(--pearl-container), var(--onda-layer-opacity));
+    \\  border: 1px solid alpha(var(--pearl-outline), 0.25);
+    \\  border-radius: 24px;
+    \\  margin: 0 28px 16px 0;
+    \\}
+    \\.onda-settings-title-strip {
+    \\  min-height: 16px;
     \\}
     \\.onda-settings-header {
-    \\  padding: 24px 24px 16px;
+    \\  padding: 12px 30px 16px;
     \\}
     \\.onda-settings-heading {
     \\  font-size: 2em;
     \\  font-weight: 500;
     \\  letter-spacing: -0.6px;
     \\}
+    \\.onda-settings-screen button.onda-settings-close {
+    \\  background: var(--pearl-high);
+    \\  border: 1px solid alpha(var(--pearl-outline), 0.25);
+    \\  border-radius: 999px;
+    \\  margin: 8px;
+    \\  padding: 5px;
+    \\  min-width: 18px;
+    \\  min-height: 18px;
+    \\}
+    \\.onda-settings-screen button.onda-settings-close:hover {
+    \\  background: mix(var(--pearl-high), var(--pearl-text), 0.12);
+    \\}
+    \\.onda-settings-close image {
+    \\  -gtk-icon-size: 16px;
+    \\}
     \\.onda-settings-page {
-    \\  padding: 0 24px 24px;
+    \\  padding: 0 30px 24px;
+    \\}
+    \\.onda-settings-section {
+    \\  margin: 18px 6px 0;
+    \\}
+    \\.onda-settings-section:first-child {
+    \\  margin-top: 0;
+    \\}
+    \\.onda-settings-section-title {
+    \\  font-size: 1.2em;
+    \\  font-weight: 600;
     \\}
     \\.onda-settings-card {
-    \\  background: alpha(var(--pearl-high), var(--onda-text-opacity));
-    \\  border: 1px solid alpha(var(--pearl-outline), 0.15);
-    \\  border-radius: 16px;
-    \\  padding: 16px;
-    \\  box-shadow: none;
+    \\  background: var(--pearl-high);
+    \\  border-radius: 14px;
+    \\}
+    \\.onda-settings-card .settings-form-row {
+    \\  padding: 10px 20px;
+    \\}
+    \\.onda-settings-card .settings-form-row > flowboxchild {
+    \\  padding: 0;
+    \\}
+    \\.onda-settings-card .settings-form-row + .settings-form-row {
+    \\  border-top: 1px solid alpha(var(--pearl-outline), 0.2);
+    \\}
+    \\.onda-settings-card .settings-row-title {
+    \\  font-weight: 500;
+    \\}
+    \\.onda-settings-card-body {
+    \\  padding: 16px 20px 20px;
     \\}
     \\.onda-settings-card scale trough {
     \\  background: mix(var(--pearl-high), var(--pearl-text), 0.24);
     \\}
-    \\.onda-settings-card dropdown > button {
-    \\  background: transparent;
-    \\}
-    \\.onda-settings-card dropdown > button:hover {
-    \\  background: alpha(var(--pearl-text), 0.08);
-    \\}
-    \\.onda-settings-card entry {
-    \\  background: alpha(var(--pearl-container), var(--onda-text-opacity));
-    \\  color: var(--pearl-text);
-    \\  border: 1px solid alpha(var(--pearl-outline), 0.28);
-    \\}
+    \\.onda-settings-card entry,
+    \\.onda-settings-card spinbutton,
+    \\.onda-settings-card dropdown > button,
     \\.onda-settings-card button.onda-settings-add-option,
     \\.onda-settings-card button.onda-settings-option-remove {
-    \\  background: alpha(var(--pearl-container), var(--onda-text-opacity));
-    \\  border: 1px solid alpha(var(--pearl-outline), 0.18);
+    \\  background: var(--onda-settings-field);
+    \\  color: var(--pearl-text);
+    \\  border: 1px solid alpha(var(--pearl-outline), 0.15);
     \\  box-shadow: none;
     \\}
+    \\.onda-settings-card entry:focus-within,
+    \\.onda-settings-card spinbutton:focus-within {
+    \\  border-color: var(--pearl-primary);
+    \\}
+    \\.onda-settings-card dropdown > button:hover,
     \\.onda-settings-card button.onda-settings-add-option:hover,
     \\.onda-settings-card button.onda-settings-option-remove:hover {
-    \\  background: alpha(var(--pearl-primary), 0.16);
+    \\  background: alpha(var(--pearl-outline), 0.18);
     \\}
     \\.onda-settings-footer {
-    \\  border-top: 1px solid alpha(var(--pearl-outline), 0.18);
-    \\  padding: 12px 24px;
+    \\  border-top: 1px solid alpha(var(--pearl-outline), 0.25);
+    \\  padding: 9px 24px;
+    \\}
+    \\.onda-settings-footer button {
+    \\  padding: 4px 14px;
+    \\}
+    \\.onda-settings-screen .onda-settings-error {
+    \\  color: var(--pearl-error);
+    \\}
+    \\.onda-settings-compact .onda-settings-sidebar {
+    \\  min-width: 212px;
+    \\}
+    \\.onda-settings-compact .onda-settings-content,
+    \\.onda-settings-narrow .onda-settings-content {
+    \\  margin: 0 12px 12px 0;
+    \\  border-radius: 18px;
+    \\}
+    \\.onda-settings-compact .onda-settings-title-strip,
+    \\.onda-settings-narrow .onda-settings-title-strip {
+    \\  min-height: 12px;
+    \\}
+    \\.onda-settings-compact .onda-settings-header,
+    \\.onda-settings-narrow .onda-settings-header {
+    \\  padding: 8px 20px 16px;
+    \\}
+    \\.onda-settings-compact .onda-settings-page,
+    \\.onda-settings-narrow .onda-settings-page {
+    \\  padding: 0 20px 18px;
+    \\}
+    \\.onda-settings-narrow .onda-settings-sidebar {
+    \\  min-width: 0;
+    \\}
+    \\.onda-settings-narrow .onda-settings-sidebar-header {
+    \\  padding: 6px;
+    \\}
+    \\.onda-settings-narrow .onda-settings-nav {
+    \\  padding: 0 6px 12px;
+    \\}
+    \\.onda-settings-narrow button.onda-settings-nav-item {
+    \\  padding: 0 7px;
+    \\}
+    \\.onda-settings-narrow .onda-settings-card .settings-form-row {
+    \\  padding: 10px 14px;
     \\}
     \\.onda-opacity-sample {
-    \\  border-radius: 12px;
+    \\  padding: 12px 20px 16px;
     \\}
-    \\.onda-settings-error {
-    \\  color: var(--pearl-error);
+    \\.onda-opacity-picture {
+    \\  border-radius: 14px;
     \\}
     \\.pearl-reduced-motion .onda-top-bar,
     \\.pearl-reduced-motion .onda-control-bar,
     \\.pearl-reduced-motion .onda-playlist-panel,
     \\.pearl-reduced-motion .onda-settings-screen,
-    \\.pearl-reduced-motion .onda-settings-screen > box {
+    \\.pearl-reduced-motion .onda-settings-shell {
     \\  transition: none;
     \\  animation: none;
     \\}
@@ -482,7 +577,11 @@ pub const OverlayStyle = struct {
         pub fn format(self: Values, writer: *std.Io.Writer) std.Io.Writer.Error!void {
             const opacity = @as(f64, @floatFromInt(self.percent)) / 100;
             // Halfway to solid, so pages of small text stay readable over the video.
-            try writer.print("--onda-opacity: {d:.2}; --onda-text-opacity: {d:.3};", .{ opacity, (1 + opacity) / 2 });
+            try writer.print("--onda-opacity: {d:.2}; --onda-text-opacity: {d:.3}; --onda-layer-opacity: {d:.3};", .{
+                opacity,
+                (1 + opacity) / 2,
+                (1 + 3 * opacity) / 4,
+            });
             if (self.percent == 100) return writer.writeAll(" --onda-blur: none; --onda-bar-blur: none; --onda-shadow: none;");
             // The bar's blur goes away with its background.
             try writer.print(" --onda-blur: blur(24px); --onda-bar-blur: blur({d}px);", .{@min(24, self.percent)});
@@ -507,9 +606,9 @@ pub const OverlayStyle = struct {
 test "opacity rules fit the buffer" {
     var buffer: [1024]u8 = undefined;
     const solid = try OverlayStyle.opacityCss(&buffer, 100, 100);
-    try std.testing.expect(std.mem.startsWith(u8, solid, ".onda-overlay { --onda-opacity: 1.00; --onda-text-opacity: 1.000; --onda-blur: none; --onda-bar-blur: none; --onda-shadow: none; }"));
+    try std.testing.expect(std.mem.startsWith(u8, solid, ".onda-overlay { --onda-opacity: 1.00; --onda-text-opacity: 1.000; --onda-layer-opacity: 1.000; --onda-blur: none; --onda-bar-blur: none; --onda-shadow: none; }"));
     const clear = try OverlayStyle.opacityCss(&buffer, 0, 1);
-    try std.testing.expect(std.mem.startsWith(u8, clear, ".onda-overlay { --onda-opacity: 0.00; --onda-text-opacity: 0.500; --onda-blur: blur(24px); --onda-bar-blur: blur(0px); --onda-shadow: 0 0 2px"));
+    try std.testing.expect(std.mem.startsWith(u8, clear, ".onda-overlay { --onda-opacity: 0.00; --onda-text-opacity: 0.500; --onda-layer-opacity: 0.250; --onda-blur: blur(24px); --onda-bar-blur: blur(0px); --onda-shadow: 0 0 2px"));
 }
 
 test "overlay style declarations compile" {

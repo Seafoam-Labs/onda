@@ -5,6 +5,23 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Settings layout, December 27, 2026
+
+Implements the proposed Settings layout amendment (§9.1), which still needs review.
+
+- `src/ui/settings_screen.zig`, `src/ui/overlay_style.zig`: sidebar and page panel
+  after Pearl's settings, with a fixed page header, a Close button, and margins
+  that shrink with the window. The cursor settings share a card with the window and
+  controls.
+- `src/ui/opacity_sample.zig`: draws the player and settings at full size and
+  scales them down, side by side or stacked in a narrow window.
+- Checks actually run: unit tests; headless in light and dark at 0, 20, 60 and 100
+  percent opacity, from 620x760 to 1918x1046, windowed, fullscreen and floating;
+  the slider changes only the pictures until Save; Close, Cancel, Save, Escape and
+  the back button; dragging the window by both headers; the playlist returns
+  after closing. The Interface page fits at 1918x1046 without scrolling.
+- Not run: screen reader, high contrast, touch.
+
 ## Top bar over the video, December 27, 2026
 
 Implements the proposed Top bar over the video amendment (§7.2, §9.1), which still

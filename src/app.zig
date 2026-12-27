@@ -84,6 +84,9 @@ pub const App = struct {
     controls_hovered: bool = false,
     panel_hovered: bool = false,
     top_bar_hovered: bool = false,
+    compositor_decorates: bool = false,
+    /// The buttons the compositor supports, once known.
+    window_buttons: ?[*:0]const u8 = null,
     suppressed_press_fullscreen: bool = false,
     visibility: overlay_visibility.Visibility = .{},
     cursor: cursor_autohide.CursorAutohide = .{},
@@ -479,10 +482,10 @@ pub const App = struct {
         self.control_bar.setOpacity(strip_opacity);
         self.welcome.setStripOpacity(strip_opacity);
         // Compositors may blend in linear light, which changes how see-through controls look.
-        if (self.offload) |offload| offload.setEnabled(if (percent < 100) .disabled else .enabled);
+        if (self.offload) |offload| offload.setEnabled(if (percent >= 100) .enabled else .disabled);
         const translucent = percent < 100 and !docked;
         self.playlist_panel.setInsets(
-            .{ .size = self.top_bar.height(), .ends_there = translucent and self.top_bar.shown() },
+            .{ .size = self.top_bar.height(), .ends_there = translucent and self.top_bar.shown },
             .{ .size = control_bar.strip_height, .ends_there = translucent and self.control_bar.line.shown },
         );
     }
@@ -502,9 +505,8 @@ pub const App = struct {
 
     /// Places the video under the bars or between them.
     fn syncBars(self: *App) void {
-        self.top_bar.setFullscreen(self.isFullscreen());
+        self.syncWindowButtons();
         const height = self.top_bar.height();
-        self.settings_screen.setTopMargin(height);
         self.toast.setTopMargin(24 + height);
         const docked = self.barsDocked();
         if (self.offload) |offload| {
@@ -579,8 +581,8 @@ pub const App = struct {
         window.setDefaultSize(800, 450);
         self.style.apply(window.as(gtk.Widget));
         if (self.appearance_reduced_motion) window.as(gtk.Widget).addCssClass("pearl-reduced-motion");
-        const compositor_decorates = window_controls.compositorDecorates(window.as(gtk.Widget).getDisplay());
-        if (!compositor_decorates) {
+        self.compositor_decorates = window_controls.compositorDecorates(window.as(gtk.Widget).getDisplay());
+        if (!self.compositor_decorates) {
             // Keeps GTK from adding a title bar above the video.
             const placeholder = gtk.Box.new(.horizontal, 0).as(gtk.Widget);
             placeholder.setVisible(0);
@@ -651,7 +653,7 @@ pub const App = struct {
             overlay.addOverlay(settings_widget);
             overlay.setMeasureOverlay(settings_widget, 0);
         }
-        const top_bar_widget = self.top_bar.init(self.topBarHandlers(), !compositor_decorates);
+        const top_bar_widget = self.top_bar.init(self.topBarHandlers());
         self.attachTopBarHover(top_bar_widget);
         overlay.addOverlay(top_bar_widget);
         overlay.setMeasureOverlay(top_bar_widget, 0);
@@ -691,7 +693,6 @@ pub const App = struct {
         self.playlist_panel.setEntries(&self.cache.playlist);
         self.playlist_panel.setVisible(self.playlist_visible);
         self.top_bar.setPlaylistOpen(self.playlist_visible);
-        self.top_bar.setPreferencesOpen(self.settings_visible);
         self.control_bar.updateTracks(&self.cache.tracks);
         self.feedback.resetBaseline(self.feedbackSnapshot());
         self.seek_tick_source = glib.timeoutAdd(@intCast(seekbar.tick_poll_ms), onSeekTick, @ptrCast(self));
@@ -771,7 +772,11 @@ pub const App = struct {
         if (self.visibility.tick(now_ms, self.seekbar.dragging or self.control_bar.menuOpen())) self.applyControlsVisibility();
         self.toast.tick(now_ms);
         self.syncWelcome(now_ms);
-        if (self.overlay) |overlay| self.control_bar.fitWidth(overlay.as(gtk.Widget).getWidth());
+        if (self.overlay) |overlay| {
+            const widget = overlay.as(gtk.Widget);
+            self.control_bar.fitWidth(widget.getWidth());
+            self.settings_screen.fit(widget.getWidth(), widget.getHeight());
+        }
         self.syncSubtitleOffset();
         self.syncCursor(now_ms);
         return @intFromBool(glib.SOURCE_CONTINUE);
@@ -966,7 +971,7 @@ pub const App = struct {
         const root = self.control_bar.root orelse return;
         self.syncBars();
         const awake = !self.settings_visible and (self.barsDocked() or self.visibility.visible or self.welcome.shown);
-        self.top_bar.setControlsVisible(awake);
+        self.top_bar.setShown(awake);
         // With an empty playlist the controls have nothing to act on.
         const visible = awake and !(self.welcome.shown and self.welcome.queued != true);
         self.control_bar.setShown(visible);
@@ -1221,7 +1226,7 @@ pub const App = struct {
             .context = @ptrCast(self),
             .open_file = onOpenFileAction,
             .playlist_toggle = onPlaylistToggleAction,
-            .preferences_toggle = onSettingsToggle,
+            .preferences_open = onSettingsToggle,
         };
     }
 
@@ -1259,13 +1264,12 @@ pub const App = struct {
         self.settings_visible = visible;
         self.settings_screen.setVisible(visible);
         self.input.setKeyForwardingEnabled(!visible);
-        self.top_bar.setPreferencesOpen(visible);
         self.top_bar.setPlaylistOpen(self.playlist_visible and !visible);
-        self.top_bar.setPinnedVisible(visible);
         if (visible) {
             self.reloadSettingsScreen();
             self.controls_hovered = false;
             self.panel_hovered = false;
+            self.top_bar_hovered = false;
             self.suppress_pause_feedback_events = 0;
             self.settings_resume_playback = !self.cache.pause and !self.cache.idle_active;
             if (self.settings_resume_playback) {
@@ -2171,8 +2175,14 @@ pub const App = struct {
         if (self.window_surface) |native_surface| self.applyWindowControls(native_surface);
     }
 
+    fn syncWindowButtons(self: *App) void {
+        const wanted = !self.compositor_decorates and !self.isFullscreen();
+        self.top_bar.setWindowButtons(if (wanted) self.window_buttons else null);
+    }
+
     fn applyWindowControls(self: *App, native_surface: *gdk.Surface) void {
-        if (self.top_bar.header) |header| window_controls.apply(header, native_surface);
+        self.window_buttons = window_controls.surfaceLayout(native_surface);
+        self.syncWindowButtons();
     }
 
     fn clearWindowControls(self: *App) void {

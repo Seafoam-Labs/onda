@@ -635,11 +635,11 @@ The binding stays mpv's; the window action is onda's projection.
   passes to the video (§7.2).
 - Top bar: one `GtkHeaderBar` over the video, in a window and in fullscreen, with
   the ellipsized `media-title` (`Onda` while idle), which the window title also
-  follows, and Open, Playlist toggle, and Preferences toggle
+  follows, and Open, Playlist toggle, and Preferences button
   (`pearl-emblem-system-symbolic`, localized tooltip). It shows and hides with the
-  control strip, with the same slide/fade treatment, and is pinned while settings
-  is open. Open/Playlist actions close the settings screen first. The window's
-  titlebar is a hidden placeholder, so GTK adds none of its own.
+  control strip, with the same slide/fade treatment, and is hidden while settings
+  is open. The window's titlebar is a hidden placeholder, so GTK adds none of its
+  own.
   The bar has the window controls, except in fullscreen and when a Wayland
   compositor asks for server-side decorations by default; the compositor then
   draws a title bar or leaves it out. This is decided once, when the window is
@@ -668,9 +668,10 @@ The binding stays mpv's; the window action is onda's projection.
   `interface.controls_opacity` (0 to 100 percent, default 100) sets the opacity
   of the backgrounds of the strip, the playlist panel and the top bar.
   Settings, track menus, the error card and toasts hold more text and stay halfway
-  between that value and solid. GTK 4.22 and newer blur the video behind settings
-  and the top bar. The seek line, text and buttons stay solid, with a soft shadow
-  below 60 percent to keep them readable.
+  between that value and solid, while the cards in settings are always solid. GTK
+  4.22 and newer blur the video behind settings and the top bar. The seek line,
+  text and buttons stay solid, with a soft shadow below 60 percent to keep them
+  readable.
 - Welcome screen: covers the video while `idle-active` and no failure is shown.
   It draws the seek line at about 60% of the height with the app icon's wave on
   it, one line of text, and an Open files button. The line falls to the control
@@ -681,14 +682,17 @@ The binding stays mpv's; the window action is onda's projection.
   strip. The playing row shows a wave glyph in place of its index and an accented
   title; the drag handle and Remove appear when a row is hovered or focused. The
   top-bar toggle closes the panel.
-- Preferences: opened from the top-bar Preferences toggle or `Ctrl+,` (toggles
-  closed). A dedicated full-content `settings_screen.zig` overlay renders below
-  the top bar: sidebar with `Player` (Playback, Video, Audio, Subtitles) and
-  `Application` (Interface, Advanced) navigation groups, page header, scrollable
-  page area, and a persistent footer with the error line plus Cancel/Save.
+- Preferences: opened from the top bar's Preferences button or `Ctrl+,` (toggles
+  closed). A dedicated `settings_screen.zig` overlay in the style of Pearl's own
+  settings covers the whole window: a sidebar with a back button and the `Player`
+  (Playback, Video, Audio, Subtitles) and `Application` (Interface, Advanced)
+  navigation groups, and a panel with a fixed page header, a Close button, a
+  scrollable page area, and a persistent footer with the error line plus
+  Cancel/Save. The sidebar and page headers move the window. Small windows get
+  thinner margins, and windows under 680 px wide a sidebar of icons.
   Opening settings pauses active playback with standard mpv `set pause yes` and
   resumes with `set pause no` on close only if settings paused it; while open,
-  controls and playlist are hidden, the top bar is pinned, the cursor
+  the bars and the playlist are hidden, the cursor
   stays visible, and keyboard input goes to GTK widgets (§7.2). Opening reloads
   every page from saved preferences plus mpv's effective values; Cancel
   discards edits on the next open. Save validates first (including duplicate,
@@ -696,8 +700,8 @@ The binding stays mpv's; the window action is onda's projection.
   applies changed mpv options at runtime when possible, reports restart-required
   and rejected options via error line/toast, saves schema v2 atomically, applies
   theme/interface preferences live, and closes.
-  A small picture of the player below the Controls opacity slider shows the
-  unsaved opacity; the player changes on Save.
+  Small pictures of the player and of settings below the Controls opacity slider
+  show the unsaved opacity; the app changes on Save.
 - Settings pages: Playback (`keep-open`, `keep-open-pause`, `pause`, `shuffle`,
   `hr-seek`), Video (`hwdec`, `deinterlace`, `video-rotate`, `interpolation`,
   brightness/contrast/gamma/saturation/hue), Audio (`alang`,

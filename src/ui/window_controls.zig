@@ -12,10 +12,10 @@ pub fn layout(minimize: bool, maximize: bool) [*:0]const u8 {
     return "menu:close";
 }
 
-pub fn apply(header: *gtk.HeaderBar, surface: *gdk.Surface) void {
-    const toplevel = gobject.ext.cast(gdk.Toplevel, surface) orelse return;
+pub fn surfaceLayout(surface: *gdk.Surface) ?[*:0]const u8 {
+    const toplevel = gobject.ext.cast(gdk.Toplevel, surface) orelse return null;
     const caps = toplevel.getCapabilities();
-    header.setDecorationLayout(layout(caps.minimize, caps.maximize));
+    return layout(caps.minimize, caps.maximize);
 }
 
 /// Whether the compositor asks windows to leave out their own title bar. GTK only
