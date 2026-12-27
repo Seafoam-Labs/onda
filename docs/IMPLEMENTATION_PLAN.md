@@ -625,7 +625,8 @@ The binding stays mpv's; the window action is onda's projection.
 ### 9.1 Layout
 
 - Window: `GtkApplicationWindow` (libpearl `Style.apply`). Central `GtkOverlay`:
-  main child = `GtkGLArea` (video); overlay = welcome screen, optional playlist
+  main child = `GtkGLArea` (video) in a `GtkGraphicsOffload`, enabled only at 100
+  percent Controls opacity; overlay = welcome screen, optional playlist
   panel (side), control strip (bottom), top bar, status/toast, and the dedicated
   settings screen. Overlay children capture input only on their bounds; the rest
   passes to the video (§7.2).

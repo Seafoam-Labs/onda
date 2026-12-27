@@ -3,6 +3,15 @@
 Sign-off record for specification and architecture reviews. This file does not
 override `docs/IMPLEMENTATION_PLAN.md`; the specification is normative.
 
+## Video offload amendment: proposed December 27, 2026
+
+- Reviewer: pending
+- Change: the video sits in a `GtkGraphicsOffload`, so the compositor can show it
+  without GTK drawing it again. It is on only at 100 percent Controls opacity,
+  because compositors may blend translucent controls differently from GTK.
+- Sections updated: §9.1
+- Diagram: unchanged
+
 ## Hardware decoding default amendment: proposed December 27, 2026
 
 - Reviewer: pending

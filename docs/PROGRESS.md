@@ -5,6 +5,20 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Video through the compositor, December 27, 2026
+
+Implements the proposed Video offload amendment (§9.1), which still needs review.
+
+- `src/app.zig` puts the video in a `GtkGraphicsOffload`, so the compositor can
+  show it without GTK drawing it again. It is on only while Controls opacity is
+  100, because compositors may blend translucent controls differently from GTK.
+- Measured on an Intel GPU at 1080p24, player plus compositor, in million GPU
+  cycles per second, good to about 20%: 108 to 71 with the controls hidden, 141
+  to 64 with them visible.
+- Checks actually run: unit tests; headless at 40 and 100 percent opacity, Stop,
+  Play, fullscreen and software rendering; by hand on Umbriel 1.1.0, no flicker.
+- Not run: NVIDIA, AMD, fractional scaling, other compositors.
+
 ## Hardware decoding by default, December 27, 2026
 
 Implements the proposed Hardware decoding default amendment, which still needs

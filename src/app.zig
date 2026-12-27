@@ -71,6 +71,7 @@ pub const App = struct {
     theme_observer: theme_observer.ThemeObserver = .{},
     player: player.Player = undefined,
     surface: surface.Surface = undefined,
+    offload: ?*gtk.GraphicsOffload = null,
     input: input.Input = undefined,
     top_bar: top_bar.TopBar = .{},
     control_bar: control_bar.ControlBar = .{},
@@ -476,6 +477,8 @@ pub const App = struct {
         self.overlay_style.setOpacity(percent);
         self.control_bar.setOpacity(strip_opacity);
         self.welcome.setStripOpacity(strip_opacity);
+        // Compositors may blend in linear light, which changes how see-through controls look.
+        if (self.offload) |offload| offload.setEnabled(if (percent < 100) .disabled else .enabled);
         self.playlist_panel.setBottomInset(control_bar.strip_height, self.control_bar.line.shown and percent < 100);
     }
 
@@ -569,7 +572,11 @@ pub const App = struct {
         settings_escape.as(gtk.EventController).setPropagationPhase(.capture);
         _ = gtk.EventControllerKey.signals.key_pressed.connect(settings_escape, *App, onWindowKeyPressed, self, .{});
         window.as(gtk.Widget).addController(settings_escape.as(gtk.EventController));
-        overlay.setChild(area.as(gtk.Widget));
+        // Lets the compositor show the video without GTK drawing it again.
+        const offload = gtk.GraphicsOffload.new(area.as(gtk.Widget));
+        offload.setBlackBackground(1);
+        self.offload = offload;
+        overlay.setChild(offload.as(gtk.Widget));
         self.welcome.init(overlay, .{
             .context = @ptrCast(self),
             .open_file = onOpenFileAction,
@@ -2170,6 +2177,7 @@ pub const App = struct {
         // possibly-disposed surface during destroy.
         self.window_capabilities_handler = 0;
         self.window_surface = null;
+        self.offload = null;
         self.window = null;
     }
 
