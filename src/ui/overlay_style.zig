@@ -46,9 +46,6 @@ const stylesheet =
     \\  min-height: 28px;
     \\  padding: 0;
     \\}
-    \\.onda-top-bar windowcontrols button:hover {
-    \\  background: alpha(var(--pearl-text), 0.08);
-    \\}
     \\.onda-top-bar-overlay {
     \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
     \\  transform: translateY(0px);

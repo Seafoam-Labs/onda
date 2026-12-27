@@ -32,6 +32,8 @@ Implements the proposed Waterline amendment (§9.1), which still needs review.
   holds up the first frame while the window is not drawing yet.
 - `src/ui/playlist_panel.zig`: drawer layout, playing marker, row actions on hover
   or focus.
+- `src/ui/overlay_style.zig`: window buttons lose Onda's square hover behind
+  libpearl's round one.
 - `interface.seek_wave` in the settings schema, preferences file and Interface
   page; on by default. A file that turns it off is written as schema v3, which
   0.1.1 leaves alone instead of resetting.
