@@ -14,6 +14,7 @@ pub const Track = struct {
     external: bool = false,
     forced: bool = false,
     default: bool = false,
+    secondary: bool = false,
 
     pub fn deinit(self: *Track, allocator: std.mem.Allocator) void {
         if (self.title) |value| allocator.free(value);
@@ -34,6 +35,18 @@ pub const Track = struct {
         return null;
     }
 };
+
+pub const SubtitleKind = enum { plain, styled, image };
+
+/// mpv styles plain text itself, so only plain text follows its subtitle margin.
+fn subtitleKind(codec: []const u8) SubtitleKind {
+    if (std.mem.eql(u8, codec, "ass") or std.mem.eql(u8, codec, "null")) return .styled;
+    const images = [_][]const u8{ "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "dvb_teletext", "xsub", "arib_caption" };
+    for (images) |image| {
+        if (std.mem.eql(u8, codec, image)) return .image;
+    }
+    return .plain;
+}
 
 pub const TrackList = struct {
     audio: std.ArrayList(Track) = .empty,
@@ -100,6 +113,13 @@ pub const TrackList = struct {
         }
         return null;
     }
+
+    pub fn shownSubtitle(self: *const TrackList) ?SubtitleKind {
+        for (self.subtitles.items) |track| {
+            if (track.selected and !track.secondary) return subtitleKind(track.codec orelse "");
+        }
+        return null;
+    }
 };
 
 fn clearList(list: *std.ArrayList(Track), allocator: std.mem.Allocator) void {
@@ -125,6 +145,7 @@ fn parseTrack(allocator: std.mem.Allocator, value: *const node.Value, id: i64) s
         .external = mapFlag(value, "external"),
         .forced = mapFlag(value, "forced"),
         .default = mapFlag(value, "default"),
+        .secondary = mapInt(value, "main-selection") == 1,
     };
 }
 
@@ -190,6 +211,26 @@ test "track labels and selections are resolved per kind" {
     try std.testing.expect(list.selectedId(.sub) == null);
     list.subtitles.items[0].selected = true;
     try std.testing.expectEqual(@as(?i64, 1), list.selectedId(.sub));
+}
+
+test "the kind of the shown subtitle ignores the secondary one" {
+    const allocator = std.testing.allocator;
+    var list: TrackList = .{};
+    defer list.deinit(allocator);
+
+    try list.subtitles.append(allocator, try testTrack(allocator, 1, null, null, "ass"));
+    try list.subtitles.append(allocator, try testTrack(allocator, 2, null, null, "subrip"));
+    try list.subtitles.append(allocator, try testTrack(allocator, 3, null, null, "hdmv_pgs_subtitle"));
+    const items = list.subtitles.items;
+    try std.testing.expect(list.shownSubtitle() == null);
+    items[0].selected = true;
+    try std.testing.expectEqual(SubtitleKind.styled, list.shownSubtitle().?);
+    items[0].secondary = true;
+    items[1].selected = true;
+    try std.testing.expectEqual(SubtitleKind.plain, list.shownSubtitle().?);
+    items[1].selected = false;
+    items[2].selected = true;
+    try std.testing.expectEqual(SubtitleKind.image, list.shownSubtitle().?);
 }
 
 test "non-array track updates clear previous tracks" {

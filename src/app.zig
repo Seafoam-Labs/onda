@@ -80,6 +80,9 @@ pub const App = struct {
     welcome_after_ms: i64 = 0,
     playback_started: bool = false,
     subtitle_offset: i64 = 0,
+    subtitle_shift: f64 = 0,
+    subtitle_pos: f64 = 0,
+    resume_options: ?[:0]u8 = null,
     controls_hovered: bool = false,
     panel_hovered: bool = false,
     top_bar_hovered: bool = false,
@@ -366,6 +369,7 @@ pub const App = struct {
             self.file_chooser = null;
         }
         if (self.ui_initialized) {
+            self.setSubtitleShift(0);
             self.settings_screen.shutdown();
             self.top_bar.shutdown();
             self.control_bar.shutdown();
@@ -771,22 +775,69 @@ pub const App = struct {
             self.control_bar.fitWidth(widget.getWidth());
             self.settings_screen.fit(widget.getWidth(), widget.getHeight());
         }
-        self.syncSubtitleOffset();
+        self.syncSubtitleShift();
         self.syncCursor(now_ms);
         return @intFromBool(glib.SOURCE_CONTINUE);
     }
 
-    /// Keeps text subtitles above the visible control strip.
-    fn syncSubtitleOffset(self: *App) void {
+    /// Keeps subtitles clear of the visible controls. The margin moves plain text at
+    /// the top as well; styled and image subtitles only follow `sub-pos`.
+    fn syncSubtitleShift(self: *App) void {
         // mpv redraws for this, which would hold up the first frame.
         if (!self.playback_started or self.awaiting_playback_restart) return;
         const height: f64 = @floatFromInt(self.surface.area.as(gtk.Widget).getHeight());
-        const offset = if (self.control_bar.line.shown and !self.barsDocked()) waterline.subtitleOffset(control_bar.strip_height, height) else 0;
+        const covered = self.control_bar.line.shown and !self.barsDocked() and !self.settings_visible;
+        const kind = if (covered) self.cache.tracks.shownSubtitle() else null;
+        self.setSubtitleOffset(if (kind == .plain) waterline.subtitleOffset(control_bar.strip_height, height) else 0);
+        self.setSubtitleShift(if (kind == .styled or kind == .image) waterline.subtitleShift(control_bar.strip_height, height) else 0);
+    }
+
+    fn setSubtitleOffset(self: *App, offset: i64) void {
         if (offset == self.subtitle_offset) return;
         self.subtitle_offset = offset;
         self.player.setPropertyInt64("sub-margin-y-offset", offset) catch |err| {
             std.log.warn("could not move subtitles: {s}", .{@errorName(err)});
         };
+    }
+
+    /// The user can change `sub-pos` too, so this adds to their value instead of replacing it.
+    fn setSubtitleShift(self: *App, wanted: f64) void {
+        if (wanted == self.subtitle_shift) return;
+        const current = (self.player.getPropertyDouble("sub-pos") catch null) orelse return;
+        const own = current + self.subtitle_shift;
+        const shift = @min(wanted, own);
+        if (shift == self.subtitle_shift) return;
+        self.keepShiftOutOfResume(shift != 0);
+        self.player.setPropertyDouble("sub-pos", own - shift) catch |err| {
+            std.log.warn("could not move subtitles: {s}", .{@errorName(err)});
+            self.keepShiftOutOfResume(self.subtitle_shift != 0);
+            return;
+        };
+        self.subtitle_shift = shift;
+        self.subtitle_pos = own - shift;
+    }
+
+    /// mpv saves `sub-pos` with the position to resume a file from.
+    fn keepShiftOutOfResume(self: *App, shifted: bool) void {
+        if (shifted) {
+            if (self.resume_options != null) return;
+            self.resume_options = self.player.getPropertyString("watch-later-options") catch null;
+            if (self.resume_options == null) return;
+            self.player.command(&.{ "change-list", "watch-later-options", "remove", "sub-pos" }) catch {};
+        } else if (self.resume_options) |options| {
+            self.player.setPropertyString("watch-later-options", options) catch {};
+            self.allocator.free(options);
+            self.resume_options = null;
+        }
+    }
+
+    /// A resumed file can bring its own `sub-pos`, which replaces the shifted one.
+    fn adoptResumedSubtitlePos(self: *App) void {
+        if (self.subtitle_shift == 0) return;
+        const current = (self.player.getPropertyDouble("sub-pos") catch null) orelse return;
+        if (@abs(current - self.subtitle_pos) < 0.001) return;
+        self.keepShiftOutOfResume(false);
+        self.subtitle_shift = 0;
     }
 
     fn syncWelcome(self: *App, now_ms: i64) void {
@@ -1102,7 +1153,10 @@ pub const App = struct {
         const self: *App = @ptrCast(@alignCast(context orelse return));
         if (self.shutting_down) return;
         switch (action) {
-            .quit => self.runCommand(&.{"quit"}),
+            .quit => {
+                self.setSubtitleShift(0);
+                self.runCommand(&.{"quit"});
+            },
             .open => self.openFileChooser(.open),
             .preferences => self.setSettingsVisible(!self.settings_visible),
         }
@@ -1260,6 +1314,7 @@ pub const App = struct {
         self.input.setKeyForwardingEnabled(!visible);
         self.top_bar.setPlaylistOpen(self.playlist_visible and !visible);
         if (visible) {
+            self.setSubtitleShift(0);
             self.reloadSettingsScreen();
             self.controls_hovered = false;
             self.panel_hovered = false;
@@ -1961,6 +2016,8 @@ pub const App = struct {
             .append => "append",
             .append_play => "append+play",
         };
+        // mpv can save the position of the file that this replaces.
+        if (action_kind == .replace) self.setSubtitleShift(0);
         self.player.command(&.{ "loadfile", file, action }) catch |err| {
             std.log.err("loadfile failed for {s}: {s}", .{ file, @errorName(err) });
             self.showToastFormatted(i18n.tr("Load failed: {error}"), @errorName(err));
@@ -2013,6 +2070,7 @@ pub const App = struct {
             if (self.seek_latched) self.seek_restarted = true;
             if (self.awaiting_playback_restart) {
                 self.awaiting_playback_restart = false;
+                self.adoptResumedSubtitlePos();
                 self.feedback.finishLoad(self.feedbackSnapshot());
             }
         }
