@@ -95,6 +95,7 @@ pub const App = struct {
     window: ?*gtk.Window = null,
     window_surface: ?*gdk.Surface = null,
     window_capabilities_handler: c_ulong = 0,
+    window_layout_handler: c_ulong = 0,
     overlay: ?*gtk.Overlay = null,
     file_chooser: ?*gtk.FileChooserNative = null,
     file_chooser_mode: FileChooserMode = .open,
@@ -124,6 +125,8 @@ pub const App = struct {
     cache: state.State = .{},
     applied_window_scale: ?f64 = null,
     window_scale_event_seen: bool = false,
+    window_scale_delayed: bool = false,
+    fullscreen_layout: bool = false,
     applied_window_minimized: bool = false,
     applied_window_maximized: bool = false,
     min_window_size: window_sizing.Size = .{ .width = 0, .height = 0 },
@@ -788,6 +791,7 @@ pub const App = struct {
             self.settings_screen.fit(widget.getWidth(), widget.getHeight());
         }
         self.syncSubtitleShift();
+        self.applyDelayedSize();
         self.syncCursor(now_ms);
         return @intFromBool(glib.SOURCE_CONTINUE);
     }
@@ -2239,6 +2243,11 @@ pub const App = struct {
             self,
             .{ .detail = "capabilities" },
         );
+        self.window_layout_handler = gdk.Surface.signals.layout.connect(native_surface, *App, onWindowLayout, self, .{});
+    }
+
+    fn onWindowLayout(_: *gdk.Surface, _: c_int, _: c_int, self: *App) callconv(.c) void {
+        self.fullscreen_layout = self.isFullscreen();
     }
 
     fn onWindowCapabilities(_: *gobject.Object, _: *gobject.ParamSpec, self: *App) callconv(.c) void {
@@ -2261,19 +2270,25 @@ pub const App = struct {
                 gobject.signalHandlerDisconnect(native_surface.as(gobject.Object), self.window_capabilities_handler);
             self.window_capabilities_handler = 0;
         }
+        if (self.window_layout_handler != 0) {
+            if (self.window_surface) |native_surface|
+                gobject.signalHandlerDisconnect(native_surface.as(gobject.Object), self.window_layout_handler);
+            self.window_layout_handler = 0;
+        }
         self.window_surface = null;
     }
 
     fn onWindowUnrealize(_: *gtk.Widget, self: *App) callconv(.c) void {
         // The unrealize signal runs before GTK destroys the GdkSurface in the
-        // class closure, so the capability handler can still be detached here.
+        // class closure, so its handlers can still be detached here.
         self.clearWindowControls();
     }
 
     fn onWindowDestroy(_: *gtk.Widget, self: *App) callconv(.c) void {
-        // The surface owns the capability handler; do not disconnect from a
+        // The surface owns its handlers; do not disconnect from a
         // possibly-disposed surface during destroy.
         self.window_capabilities_handler = 0;
+        self.window_layout_handler = 0;
         self.window_surface = null;
         self.offload = null;
         self.window = null;
@@ -2303,6 +2318,18 @@ pub const App = struct {
         return if (self.barsDocked()) self.top_bar.height() + control_bar.strip_height else 0;
     }
 
+    /// GTK drops a size that is set in fullscreen, or after it before the window has
+    /// its new layout. Such a size waits until then.
+    fn sizeHasToWait(self: *const App) bool {
+        return self.isFullscreen() or self.fullscreen_layout;
+    }
+
+    fn applyDelayedSize(self: *App) void {
+        if (self.sizeHasToWait()) return;
+        if (self.applied_video_width == null) self.applyVideoSizing();
+        if (self.window_scale_delayed) self.applyWindowScale();
+    }
+
     fn minimumWindowSize(self: *App) window_sizing.Size {
         const bar = self.control_bar.minimumSize();
         const header = self.top_bar.minimumSize();
@@ -2330,6 +2357,8 @@ pub const App = struct {
             if (self.applied_window_scale == scale) return;
         }
         const window = self.window orelse return;
+        self.window_scale_delayed = self.sizeHasToWait();
+        if (self.window_scale_delayed) return;
         const video_width = self.player.getPropertyInt64("dwidth") catch return orelse return;
         const video_height = self.player.getPropertyInt64("dheight") catch return orelse return;
         const size = window_bridge.scaledSize(video_width, video_height, scale) orelse return;
@@ -2355,6 +2384,11 @@ pub const App = struct {
         };
         if (self.applied_video_width == video_width and self.applied_video_height == video_height) return;
         const window = self.window orelse return;
+        if (self.sizeHasToWait()) {
+            self.applied_video_width = null;
+            self.applied_video_height = null;
+            return;
+        }
         const minimum = if (self.min_window_size.width > 0 and self.min_window_size.height > 0)
             self.min_window_size
         else
