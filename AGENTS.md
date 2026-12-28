@@ -1,6 +1,27 @@
 # Project instructions
 
-onda is a Zig project. These instructions apply throughout the repository.
+onda is a GTK 4 video player in Zig, built on libpearl and libmpv. These instructions apply throughout the repository.
+
+## Build and test
+
+- Clone libpearl next to this repository; `build.zig.zon` reads it from `../libpearl`.
+- Test with `zig build test -Dsystem-core=false` and build with `zig build -Dsystem-core=false`. Without that option, the build links the installed libpearl.
+- CI also runs `zig fmt --check build.zig src tools` and requires the Zig version in `.zigversion`. It has no display, so tests must not need one.
+- Add each new source file to the `test` block in `src/main.zig`. Tests in a file missing there can be skipped without an error.
+- Try a build with `zig-out/bin/onda --config-dir=DIR FILE` to leave the user's settings alone. Close a running onda first, or it opens the file instead.
+- Change the `gobject` and `translate_c` versions in `build.zig.zon` only together with libpearl's, so both use the same copy.
+
+## Layout
+
+| Path | Holds |
+|---|---|
+| `src/app.zig` | The application: window, events, startup and shutdown order |
+| `src/player/` | libmpv wrapper: options, commands and events |
+| `src/controller/` | State and logic without widgets: mpv state, settings, preferences, seekbar, theme |
+| `src/ui/` | Widgets, key and pointer input, and the video surface |
+| `src/bootstrap/` | Command line, translations, and files waiting for the video surface |
+| `src/mpris.zig` | Desktop media controls |
+| `po/`, `tools/i18n.zig` | Translations, and the tool that extracts, checks and compiles them |
 
 ## Language policy
 
@@ -11,16 +32,13 @@ onda is a Zig project. These instructions apply throughout the repository.
 - Keep non-Zig integration code minimal, limit it to the required integration boundary, and document why it is necessary.
 - Existing code in another language is not a reason to introduce more of it. Prefer Zig for new implementation and changes whenever feasible.
 
-## Specification-first workflow
+## Player rules
 
-- `docs/IMPLEMENTATION_PLAN.md` is the normative specification for onda. Read it before changing code. Nothing in other documentation overrides it.
-- The specification is read-only for agents: do not edit it unless the user explicitly requests a specification change. Specification changes are deliberate and reviewed.
-- When a specification change is requested, keep `docs/ONDA.mmd` aligned with it — the diagram is documentation — and record the review in `docs/REVIEW.md`.
-- When sources disagree, precedence is: **reality > specification > diagrams > historical docs**. Report a conflict instead of silently choosing a side.
-- If a task hits an open `[PROBE]` item (spec §13), stop and report it. Do not implement around an open probe, and do not invent APIs; see spec §14 ("Do NOT invent").
-- Follow the fidelity principle (spec §1): mpv owns playback; onda is a read-only projection and a sender of standard mpv commands. Do not add new player features.
-- Follow the threading and lifecycle rules in spec §4, §8, §9, and §10. Never call mpv or GTK from mpv callbacks; callbacks only schedule coalesced work on the main loop.
-- Cite the relevant specification section(s) in explanations and in pull request descriptions.
+- Follow the fidelity principle: mpv owns playback; onda is a read-only projection and a sender of standard mpv commands. Do not add playback features that mpv lacks.
+- Never call mpv or GTK from mpv callbacks; callbacks only schedule coalesced work on the main loop.
+- Free the render context before calling `mpv_terminate_destroy`.
+- mpv owns the key and mouse bindings. onda keeps only `Ctrl+O`, `Ctrl+Q` and `Ctrl+,`; do not add playback shortcuts.
+- Options that `mpv.conf` must not change go in `option_overrides` in `src/player/player.zig`. Leave the rest at mpv's defaults.
 
 ## Repository workflow
 
@@ -28,9 +46,9 @@ onda is a Zig project. These instructions apply throughout the repository.
 - Agents never merge pull requests. Leave changes in the working tree for the user to review and commit.
 - When asked to investigate or diagnose, report findings and a proposed fix only; wait for an explicit request before editing files.
 - Keep changes scoped to the request. Do not add local notes or personal paths/emails to tracked files.
-- Record implemented work and verification evidence in `docs/PROGRESS.md`, and keep probe status in `docs/PROBES.md` up to date. The normative probe list remains spec §13.
 
 ## Translation catalogs
 
-- Route user-facing strings through libpearl-i18n catalogs from day one; ship English only initially (spec §3.15).
+- Wrap user-facing strings in `i18n.tr` or `i18n.format` from `src/bootstrap/i18n.zig`. English is the source text.
+- After changing a string, run `zig build extract-translations -Dsystem-core=false`. The tests fail while `po/onda.pot` is out of date.
 - Do not hand-edit generated `.pot` files or translator-owned `.po` files once translation catalogs exist.

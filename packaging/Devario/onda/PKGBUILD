@@ -21,7 +21,7 @@ sha256sums=('SKIP')
 
 prepare() {
     # libpearl is a packaged build dependency. The path dependencies in
-    # build.zig.zon resolve against its installed source tree (§11.2).
+    # build.zig.zon resolve against its installed source tree.
     ln -sfn "${LIBPEARL_PREFIX:-/usr/share/zig/libpearl}" "$srcdir/libpearl"
     cd "$srcdir/onda-$pkgver"
     export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$srcdir/zig-cache}"
