@@ -3,8 +3,17 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+    # Nothing here is read by the build or the tests.
+    paths-ignore: &unbuilt
+      - "**.md"
+      - "docs/**"
+      - "packaging/Devario/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - "LICENSE"
+      - ".gitignore"
   push:
     branches: [main]
+    paths-ignore: *unbuilt
   workflow_dispatch:
 
 permissions:
