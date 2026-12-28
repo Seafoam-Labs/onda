@@ -72,13 +72,32 @@ const stylesheet =
     \\  color: var(--pearl-on-container);
     \\  -gtk-icon-shadow: none;
     \\}
-    \\.onda-top-bar windowcontrols button {
+    \\.onda-top-bar windowcontrols {
+    \\  margin: 0;
+    \\}
+    \\.onda-top-bar windowcontrols > button {
     \\  background: transparent;
-    \\  border: 1px solid transparent;
+    \\  border: none;
     \\  box-shadow: none;
-    \\  min-width: 28px;
-    \\  min-height: 28px;
     \\  padding: 0;
+    \\  color: var(--pearl-text);
+    \\}
+    \\.onda-top-bar windowcontrols > button > image {
+    \\  -gtk-icon-size: 20px;
+    \\  padding: 9px;
+    \\  background: transparent;
+    \\}
+    \\.onda-top-bar windowcontrols > button:hover > image {
+    \\  background: alpha(var(--pearl-text), 0.08);
+    \\}
+    \\.onda-top-bar windowcontrols > button:active > image {
+    \\  background: alpha(var(--pearl-text), 0.14);
+    \\}
+    \\.onda-top-bar windowcontrols > button.close:hover {
+    \\  color: var(--pearl-error);
+    \\}
+    \\.onda-top-bar windowcontrols > button.close:hover > image {
+    \\  background: var(--pearl-error-container);
     \\}
     \\.onda-control-bar {
     \\  transition: transform 250ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
