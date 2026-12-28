@@ -9,7 +9,6 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const mpv = @import("mpv");
 const pearl = @import("pearl");
-const version = @import("version.zig");
 const cli = @import("bootstrap/cli.zig");
 const i18n = @import("bootstrap/i18n.zig");
 const pending = @import("bootstrap/pending.zig");
@@ -81,6 +80,9 @@ pub const App = struct {
     welcome_after_ms: i64 = 0,
     playback_started: bool = false,
     subtitle_offset: i64 = 0,
+    subtitle_shift: f64 = 0,
+    subtitle_pos: f64 = 0,
+    resume_options: ?[:0]u8 = null,
     controls_hovered: bool = false,
     panel_hovered: bool = false,
     top_bar_hovered: bool = false,
@@ -93,6 +95,7 @@ pub const App = struct {
     window: ?*gtk.Window = null,
     window_surface: ?*gdk.Surface = null,
     window_capabilities_handler: c_ulong = 0,
+    window_layout_handler: c_ulong = 0,
     overlay: ?*gtk.Overlay = null,
     file_chooser: ?*gtk.FileChooserNative = null,
     file_chooser_mode: FileChooserMode = .open,
@@ -122,6 +125,8 @@ pub const App = struct {
     cache: state.State = .{},
     applied_window_scale: ?f64 = null,
     window_scale_event_seen: bool = false,
+    window_scale_delayed: bool = false,
+    fullscreen_layout: bool = false,
     applied_window_minimized: bool = false,
     applied_window_maximized: bool = false,
     min_window_size: window_sizing.Size = .{ .width = 0, .height = 0 },
@@ -141,7 +146,6 @@ pub const App = struct {
             .style = undefined,
             .overlay_style = undefined,
         };
-        self.gtk_app.as(gio.Application).setVersion(version.string);
 
         // Register before creating the player, theme observer or MPRIS owner.
         // A remote second instance must only forward its command line; it must
@@ -368,6 +372,8 @@ pub const App = struct {
             self.file_chooser = null;
         }
         if (self.ui_initialized) {
+            self.setSubtitleShift(0);
+            self.savePosition();
             self.settings_screen.shutdown();
             self.top_bar.shutdown();
             self.control_bar.shutdown();
@@ -381,6 +387,17 @@ pub const App = struct {
         self.player.beginShutdown();
     }
 
+    /// Closing the video output ends a file without sound, and mpv then has no position left to save.
+    fn savePosition(self: *App) void {
+        const wanted = (self.player.getPropertyFlag("save-position-on-quit") catch null) orelse false;
+        if (!wanted) return;
+        self.player.command(&.{"write-watch-later-config"}) catch |err| {
+            std.log.warn("could not save the position: {s}", .{@errorName(err)});
+            return;
+        };
+        self.player.setPropertyFlag("save-position-on-quit", false) catch {};
+    }
+
     fn requestShutdown(self: *App) void {
         self.beginTeardown();
         self.gtk_app.as(gio.Application).quit();
@@ -391,20 +408,17 @@ pub const App = struct {
         self.showWindow();
     }
 
-    fn preferDark(settings: *gtk.Settings) bool {
-        var value = gobject.ext.Value.new(bool);
-        defer value.unset();
-        gobject.Object.getProperty(
-            settings.as(gobject.Object),
-            gtk.Settings.properties.gtk_application_prefer_dark_theme.name,
-            &value,
-        );
-        return gobject.ext.Value.get(&value, bool);
+    /// Goes by the text color, since a dark theme does not have to set GTK's dark preference.
+    fn gtkVariant() appearance.Variant {
+        const probe = gtk.Window.new();
+        defer probe.destroy();
+        var text: gdk.RGBA = undefined;
+        probe.as(gtk.Widget).getColor(&text);
+        return appearance.fromTextColor(text.f_red, text.f_green, text.f_blue);
     }
 
     fn syncAppearance(self: *App) void {
-        const settings = self.gtk_settings orelse return;
-        const gtk_variant = appearance.fromPreferDark(preferDark(settings));
+        const gtk_variant = gtkVariant();
         const observed_variant = self.theme_observer.variant(gtk_variant);
         const mode = self.preferences.interface.theme;
         const resolved = appearance.resolveTheme(
@@ -527,8 +541,10 @@ pub const App = struct {
     fn onSettingsNotify(_: *gobject.Object, pspec: *gobject.ParamSpec, self: *App) callconv(.c) void {
         if (self.shutting_down) return;
         const name = std.mem.span(pspec.f_name orelse return);
-        if (!std.mem.eql(u8, name, gtk.Settings.properties.gtk_application_prefer_dark_theme.name)) return;
-        self.syncAppearance();
+        const theme_settings = [_][]const u8{ "gtk-theme-name", "gtk-application-prefer-dark-theme", "gtk-interface-color-scheme" };
+        for (theme_settings) |setting| {
+            if (std.mem.eql(u8, name, setting)) return self.syncAppearance();
+        }
     }
 
     fn onCommandLine(_: *gio.Application, command_line: *gio.ApplicationCommandLine, self: *App) callconv(.c) c_int {
@@ -542,11 +558,6 @@ pub const App = struct {
         defer self.allocator.free(args);
         for (raw_args[0..arg_count], 0..) |arg, index| {
             args[index] = std.mem.span(arg);
-        }
-
-        if (cli.wantsHelp(args)) {
-            command_line.printLiteral(i18n.tr("Usage: onda [OPTIONS...] [FILES...]\n\n  --config-dir=DIR  Use DIR as XDG_CONFIG_HOME for this process\n  --help, -h        Show this help\n  --version         Show version\n").ptr);
-            return 0;
         }
 
         self.showWindow();
@@ -779,22 +790,73 @@ pub const App = struct {
             self.control_bar.fitWidth(widget.getWidth());
             self.settings_screen.fit(widget.getWidth(), widget.getHeight());
         }
-        self.syncSubtitleOffset();
+        self.syncSubtitleShift();
+        self.applyDelayedSize();
         self.syncCursor(now_ms);
         return @intFromBool(glib.SOURCE_CONTINUE);
     }
 
-    /// Keeps text subtitles above the visible control strip.
-    fn syncSubtitleOffset(self: *App) void {
+    /// Keeps subtitles clear of the visible controls. The margin moves plain text at
+    /// the top as well; styled and image subtitles only follow `sub-pos`.
+    fn syncSubtitleShift(self: *App) void {
         // mpv redraws for this, which would hold up the first frame.
         if (!self.playback_started or self.awaiting_playback_restart) return;
         const height: f64 = @floatFromInt(self.surface.area.as(gtk.Widget).getHeight());
-        const offset = if (self.control_bar.line.shown and !self.barsDocked()) waterline.subtitleOffset(control_bar.strip_height, height) else 0;
+        const covered = self.control_bar.line.shown and !self.barsDocked() and !self.settings_visible;
+        const kind = if (covered) self.cache.tracks.shownSubtitle() else null;
+        self.setSubtitleOffset(if (kind == .plain) waterline.subtitleOffset(control_bar.strip_height, height) else 0);
+        self.setSubtitleShift(if (kind == .styled or kind == .image) waterline.subtitleShift(control_bar.strip_height, height) else 0);
+    }
+
+    /// The user can set the offset too, so this adds to their value instead of replacing it.
+    fn setSubtitleOffset(self: *App, offset: i64) void {
         if (offset == self.subtitle_offset) return;
-        self.subtitle_offset = offset;
-        self.player.setPropertyInt64("sub-margin-y-offset", offset) catch |err| {
+        const current = (self.player.getPropertyInt64("sub-margin-y-offset") catch null) orelse return;
+        self.player.setPropertyInt64("sub-margin-y-offset", current - self.subtitle_offset + offset) catch |err| {
             std.log.warn("could not move subtitles: {s}", .{@errorName(err)});
+            return;
         };
+        self.subtitle_offset = offset;
+    }
+
+    /// Adds to the user's value as well.
+    fn setSubtitleShift(self: *App, wanted: f64) void {
+        if (wanted == self.subtitle_shift) return;
+        const current = (self.player.getPropertyDouble("sub-pos") catch null) orelse return;
+        const own = current + self.subtitle_shift;
+        const shift = @min(wanted, own);
+        if (shift == self.subtitle_shift) return;
+        self.keepShiftOutOfResume(shift != 0);
+        self.player.setPropertyDouble("sub-pos", own - shift) catch |err| {
+            std.log.warn("could not move subtitles: {s}", .{@errorName(err)});
+            self.keepShiftOutOfResume(self.subtitle_shift != 0);
+            return;
+        };
+        self.subtitle_shift = shift;
+        self.subtitle_pos = own - shift;
+    }
+
+    /// mpv saves `sub-pos` with the position to resume a file from.
+    fn keepShiftOutOfResume(self: *App, shifted: bool) void {
+        if (shifted) {
+            if (self.resume_options != null) return;
+            self.resume_options = self.player.getPropertyString("watch-later-options") catch null;
+            if (self.resume_options == null) return;
+            self.player.command(&.{ "change-list", "watch-later-options", "remove", "sub-pos" }) catch {};
+        } else if (self.resume_options) |options| {
+            self.player.setPropertyString("watch-later-options", options) catch {};
+            self.allocator.free(options);
+            self.resume_options = null;
+        }
+    }
+
+    /// A resumed file can bring its own `sub-pos`, which replaces the shifted one.
+    fn adoptResumedSubtitlePos(self: *App) void {
+        if (self.subtitle_shift == 0) return;
+        const current = (self.player.getPropertyDouble("sub-pos") catch null) orelse return;
+        if (@abs(current - self.subtitle_pos) < 0.001) return;
+        self.keepShiftOutOfResume(false);
+        self.subtitle_shift = 0;
     }
 
     fn syncWelcome(self: *App, now_ms: i64) void {
@@ -1110,7 +1172,10 @@ pub const App = struct {
         const self: *App = @ptrCast(@alignCast(context orelse return));
         if (self.shutting_down) return;
         switch (action) {
-            .quit => self.runCommand(&.{"quit"}),
+            .quit => {
+                self.setSubtitleShift(0);
+                self.runCommand(&.{"quit"});
+            },
             .open => self.openFileChooser(.open),
             .preferences => self.setSettingsVisible(!self.settings_visible),
         }
@@ -1268,6 +1333,8 @@ pub const App = struct {
         self.input.setKeyForwardingEnabled(!visible);
         self.top_bar.setPlaylistOpen(self.playlist_visible and !visible);
         if (visible) {
+            self.setSubtitleOffset(0);
+            self.setSubtitleShift(0);
             self.reloadSettingsScreen();
             self.controls_hovered = false;
             self.panel_hovered = false;
@@ -1969,6 +2036,8 @@ pub const App = struct {
             .append => "append",
             .append_play => "append+play",
         };
+        // mpv can save the position of the file that this replaces.
+        if (action_kind == .replace) self.setSubtitleShift(0);
         self.player.command(&.{ "loadfile", file, action }) catch |err| {
             std.log.err("loadfile failed for {s}: {s}", .{ file, @errorName(err) });
             self.showToastFormatted(i18n.tr("Load failed: {error}"), @errorName(err));
@@ -2021,6 +2090,7 @@ pub const App = struct {
             if (self.seek_latched) self.seek_restarted = true;
             if (self.awaiting_playback_restart) {
                 self.awaiting_playback_restart = false;
+                self.adoptResumedSubtitlePos();
                 self.feedback.finishLoad(self.feedbackSnapshot());
             }
         }
@@ -2173,6 +2243,11 @@ pub const App = struct {
             self,
             .{ .detail = "capabilities" },
         );
+        self.window_layout_handler = gdk.Surface.signals.layout.connect(native_surface, *App, onWindowLayout, self, .{});
+    }
+
+    fn onWindowLayout(_: *gdk.Surface, _: c_int, _: c_int, self: *App) callconv(.c) void {
+        self.fullscreen_layout = self.isFullscreen();
     }
 
     fn onWindowCapabilities(_: *gobject.Object, _: *gobject.ParamSpec, self: *App) callconv(.c) void {
@@ -2195,19 +2270,25 @@ pub const App = struct {
                 gobject.signalHandlerDisconnect(native_surface.as(gobject.Object), self.window_capabilities_handler);
             self.window_capabilities_handler = 0;
         }
+        if (self.window_layout_handler != 0) {
+            if (self.window_surface) |native_surface|
+                gobject.signalHandlerDisconnect(native_surface.as(gobject.Object), self.window_layout_handler);
+            self.window_layout_handler = 0;
+        }
         self.window_surface = null;
     }
 
     fn onWindowUnrealize(_: *gtk.Widget, self: *App) callconv(.c) void {
         // The unrealize signal runs before GTK destroys the GdkSurface in the
-        // class closure, so the capability handler can still be detached here.
+        // class closure, so its handlers can still be detached here.
         self.clearWindowControls();
     }
 
     fn onWindowDestroy(_: *gtk.Widget, self: *App) callconv(.c) void {
-        // The surface owns the capability handler; do not disconnect from a
+        // The surface owns its handlers; do not disconnect from a
         // possibly-disposed surface during destroy.
         self.window_capabilities_handler = 0;
+        self.window_layout_handler = 0;
         self.window_surface = null;
         self.offload = null;
         self.window = null;
@@ -2237,6 +2318,18 @@ pub const App = struct {
         return if (self.barsDocked()) self.top_bar.height() + control_bar.strip_height else 0;
     }
 
+    /// GTK drops a size that is set in fullscreen, or after it before the window has
+    /// its new layout. Such a size waits until then.
+    fn sizeHasToWait(self: *const App) bool {
+        return self.isFullscreen() or self.fullscreen_layout;
+    }
+
+    fn applyDelayedSize(self: *App) void {
+        if (self.sizeHasToWait()) return;
+        if (self.applied_video_width == null) self.applyVideoSizing();
+        if (self.window_scale_delayed) self.applyWindowScale();
+    }
+
     fn minimumWindowSize(self: *App) window_sizing.Size {
         const bar = self.control_bar.minimumSize();
         const header = self.top_bar.minimumSize();
@@ -2264,6 +2357,8 @@ pub const App = struct {
             if (self.applied_window_scale == scale) return;
         }
         const window = self.window orelse return;
+        self.window_scale_delayed = self.sizeHasToWait();
+        if (self.window_scale_delayed) return;
         const video_width = self.player.getPropertyInt64("dwidth") catch return orelse return;
         const video_height = self.player.getPropertyInt64("dheight") catch return orelse return;
         const size = window_bridge.scaledSize(video_width, video_height, scale) orelse return;
@@ -2289,6 +2384,11 @@ pub const App = struct {
         };
         if (self.applied_video_width == video_width and self.applied_video_height == video_height) return;
         const window = self.window orelse return;
+        if (self.sizeHasToWait()) {
+            self.applied_video_width = null;
+            self.applied_video_height = null;
+            return;
+        }
         const minimum = if (self.min_window_size.width > 0 and self.min_window_size.height > 0)
             self.min_window_size
         else

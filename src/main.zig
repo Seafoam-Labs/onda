@@ -8,6 +8,7 @@ const pearl = @import("pearl");
 const app = @import("app.zig");
 const cli = @import("bootstrap/cli.zig");
 const i18n = @import("bootstrap/i18n.zig");
+const version = @import("version.zig");
 
 fn failConfigDir(message: [:0]const u8) noreturn {
     std.log.err("{s}", .{message});
@@ -34,6 +35,18 @@ pub fn main(init: std.process.Init) u8 {
     const args = init.minimal.args.toSlice(init.arena.allocator()) catch return 1;
     i18n.init(std.heap.c_allocator);
     defer i18n.deinit();
+    // Both have to work without a display.
+    switch (cli.infoOption(args)) {
+        .none => {},
+        .help => {
+            glib.print("%s", i18n.tr("Usage: onda [OPTIONS...] [FILES...]\n\n  --config-dir=DIR  Use DIR as XDG_CONFIG_HOME for this process\n  --help, -h        Show this help\n  --version         Show version\n").ptr);
+            return 0;
+        },
+        .version => {
+            glib.print("onda %s\n", version.string.ptr);
+            return 0;
+        },
+    }
     applyConfigDir(init, args);
 
     gtk.init();

@@ -53,6 +53,19 @@ test "subtitle offset scales with the window" {
     try std.testing.expectEqual(@as(i64, 0), subtitleOffset(62, 0));
 }
 
+/// How far to raise subtitles to clear `strip`, in whole percent of the window height.
+pub fn subtitleShift(strip: f64, height: f64) f64 {
+    if (height <= 0) return 0;
+    return @min(@ceil(strip * 100 / height), 100);
+}
+
+test "subtitle shift scales with the window" {
+    try std.testing.expectEqual(@as(f64, 9), subtitleShift(62, 720));
+    try std.testing.expectEqual(@as(f64, 18), subtitleShift(62, 360));
+    try std.testing.expectEqual(@as(f64, 100), subtitleShift(62, 50));
+    try std.testing.expectEqual(@as(f64, 0), subtitleShift(62, 0));
+}
+
 test "ease settles on the target and ignores negative time" {
     try std.testing.expectEqual(@as(f64, 1), ease(1, 0, -1, 9));
     try std.testing.expectEqual(@as(f64, 0), ease(1, 0, 10, 9));

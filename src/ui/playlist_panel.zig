@@ -5,6 +5,7 @@ const gdk = @import("gdk4");
 const gio = @import("gio2");
 const glib = @import("glib2");
 const gobject = @import("gobject2");
+const graphene = @import("graphene1");
 const gtk = @import("gtk4");
 const pearl = @import("pearl");
 const i18n = @import("../bootstrap/i18n.zig");
@@ -12,6 +13,7 @@ const playlist = @import("../controller/playlist.zig");
 
 const row_index_key: [:0]const u8 = "onda-playlist-row-index";
 const row_watched_key: [:0]const u8 = "onda-playlist-row-watched";
+const row_pointed_key: [:0]const u8 = "onda-playlist-row-pointed";
 const remove_index_key: [:0]const u8 = "onda-playlist-remove-index";
 const drag_payload_prefix: []const u8 = "onda-playlist:";
 const animation_ms: c_uint = 240;
@@ -361,7 +363,22 @@ pub const PlaylistPanel = struct {
     fn onActivate(_: *gtk.ListView, position: c_uint, self: *PlaylistPanel) callconv(.c) void {
         if (self.shutting_down or self.syncing) return;
         if (position >= self.entry_count) return;
+        self.releaseHeldRow(position);
         self.handlers.play_index(self.handlers.context, position);
+    }
+
+    /// A held row keeps the focus, and with it its actions, when another row is tapped.
+    fn releaseHeldRow(self: *PlaylistPanel, played: c_uint) void {
+        const list_view = self.list_view orelse return;
+        const root = list_view.as(gtk.Widget).getRoot() orelse return;
+        const focused = root.getFocus() orelse return;
+        if (focused.isAncestor(list_view.as(gtk.Widget)) == 0) return;
+        if (self.row_widgets.get(played)) |row| {
+            if (row.getParent()) |holder| {
+                if (holder == focused or focused.isAncestor(holder) != 0) return;
+            }
+        }
+        root.setFocus(null);
     }
 
     fn onAddClicked(_: *gtk.Button, self: *PlaylistPanel) callconv(.c) void {
@@ -428,6 +445,17 @@ pub const PlaylistPanel = struct {
         _ = gtk.DragSource.signals.drag_end.connect(source, *PlaylistPanel, onRowDragEnd, self, .{});
         row_widget.addController(source.as(gtk.EventController));
 
+        const motion = gtk.EventControllerMotion.new();
+        _ = gtk.EventControllerMotion.signals.enter.connect(motion, ?*anyopaque, onRowEnter, null, .{});
+        _ = gtk.EventControllerMotion.signals.leave.connect(motion, ?*anyopaque, onRowLeave, null, .{});
+        row_widget.addController(motion.as(gtk.EventController));
+
+        const hold = gtk.GestureLongPress.new();
+        hold.as(gtk.GestureSingle).setTouchOnly(1);
+        _ = gtk.GestureLongPress.signals.pressed.connect(hold, ?*anyopaque, onRowHeld, null, .{});
+        row_widget.addController(hold.as(gtk.EventController));
+        hold.as(gtk.Gesture).group(source.as(gtk.Gesture));
+
         const target = gtk.DropTarget.new(gobject.ext.types.string, .{ .move = true });
         _ = gtk.DropTarget.signals.enter.connect(target, *PlaylistPanel, onRowDropEnter, self, .{});
         _ = gtk.DropTarget.signals.motion.connect(target, *PlaylistPanel, onRowDropMotion, self, .{});
@@ -476,6 +504,8 @@ pub const PlaylistPanel = struct {
             const holder_object = holder.as(gobject.Object);
             if (holder_object.getData(row_watched_key.ptr) == null) {
                 holder_object.setData(row_watched_key.ptr, holder);
+                // Focus shows the actions, and a tap should only play the row.
+                holder.setFocusOnClick(0);
                 _ = gtk.Widget.signals.state_flags_changed.connect(holder, ?*anyopaque, onRowStateChanged, null, .{});
             }
         }
@@ -485,11 +515,54 @@ pub const PlaylistPanel = struct {
         item.setAccessibleLabel(text);
     }
 
-    /// Hidden actions take no input, so a tap on the end of a title plays the row.
     fn onRowStateChanged(holder: *gtk.Widget, _: gtk.StateFlags, _: ?*anyopaque) callconv(.c) void {
-        const parts = RowParts.of(holder.getFirstChild() orelse return) orelse return;
-        const flags = holder.getStateFlags();
-        parts.actions.setCanTarget(@intFromBool(flags.prelight or flags.focus_within));
+        syncRowActions(holder.getFirstChild() orelse return);
+    }
+
+    fn onRowEnter(motion: *gtk.EventControllerMotion, _: f64, _: f64, _: ?*anyopaque) callconv(.c) void {
+        const row = motion.as(gtk.EventController).getWidget() orelse return;
+        if (!mouseOver(row)) return;
+        row.as(gobject.Object).setData(row_pointed_key.ptr, row);
+        syncRowActions(row);
+    }
+
+    /// A touch counts as hovering too, but the user has not seen the actions by then.
+    fn mouseOver(row: *gtk.Widget) bool {
+        const native = row.getNative() orelse return false;
+        const surface = native.getSurface() orelse return false;
+        const seat = surface.getDisplay().getDefaultSeat() orelse return false;
+        const mouse = seat.getPointer() orelse return false;
+        var x: f64 = 0;
+        var y: f64 = 0;
+        if (surface.getDevicePosition(mouse, &x, &y, null) == 0) return false;
+        var left: f64 = 0;
+        var top: f64 = 0;
+        native.getSurfaceTransform(&left, &top);
+        var point: graphene.Point = .{ .f_x = @floatCast(x - left), .f_y = @floatCast(y - top) };
+        if (native.as(gtk.Widget).computePoint(row, &point, &point) == 0) return false;
+        return row.contains(point.f_x, point.f_y) != 0;
+    }
+
+    fn onRowLeave(motion: *gtk.EventControllerMotion, _: ?*anyopaque) callconv(.c) void {
+        const row = motion.as(gtk.EventController).getWidget() orelse return;
+        row.as(gobject.Object).setData(row_pointed_key.ptr, null);
+        syncRowActions(row);
+    }
+
+    /// Hidden actions take no input, so a tap on the end of a title plays the row.
+    fn syncRowActions(row: *gtk.Widget) void {
+        const parts = RowParts.of(row) orelse return;
+        const pointed = row.as(gobject.Object).getData(row_pointed_key.ptr) != null;
+        const focused = if (row.getParent()) |holder| holder.getStateFlags().focus_within else false;
+        parts.actions.setCanTarget(@intFromBool(pointed or focused));
+    }
+
+    /// Holding a row on a touchscreen shows its actions without playing it.
+    fn onRowHeld(hold: *gtk.GestureLongPress, _: f64, _: f64, _: ?*anyopaque) callconv(.c) void {
+        const row = hold.as(gtk.EventController).getWidget() orelse return;
+        const holder = row.getParent() orelse return;
+        _ = hold.as(gtk.Gesture).setState(.claimed);
+        _ = holder.grabFocus();
     }
 
     fn onUnbind(_: *gtk.SignalListItemFactory, object: *gobject.Object, self: *PlaylistPanel) callconv(.c) void {
