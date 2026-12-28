@@ -804,15 +804,18 @@ pub const App = struct {
         self.setSubtitleShift(if (kind == .styled or kind == .image) waterline.subtitleShift(control_bar.strip_height, height) else 0);
     }
 
+    /// The user can set the offset too, so this adds to their value instead of replacing it.
     fn setSubtitleOffset(self: *App, offset: i64) void {
         if (offset == self.subtitle_offset) return;
-        self.subtitle_offset = offset;
-        self.player.setPropertyInt64("sub-margin-y-offset", offset) catch |err| {
+        const current = (self.player.getPropertyInt64("sub-margin-y-offset") catch null) orelse return;
+        self.player.setPropertyInt64("sub-margin-y-offset", current - self.subtitle_offset + offset) catch |err| {
             std.log.warn("could not move subtitles: {s}", .{@errorName(err)});
+            return;
         };
+        self.subtitle_offset = offset;
     }
 
-    /// The user can change `sub-pos` too, so this adds to their value instead of replacing it.
+    /// Adds to the user's value as well.
     fn setSubtitleShift(self: *App, wanted: f64) void {
         if (wanted == self.subtitle_shift) return;
         const current = (self.player.getPropertyDouble("sub-pos") catch null) orelse return;
@@ -1326,6 +1329,7 @@ pub const App = struct {
         self.input.setKeyForwardingEnabled(!visible);
         self.top_bar.setPlaylistOpen(self.playlist_visible and !visible);
         if (visible) {
+            self.setSubtitleOffset(0);
             self.setSubtitleShift(0);
             self.reloadSettingsScreen();
             self.controls_hovered = false;
