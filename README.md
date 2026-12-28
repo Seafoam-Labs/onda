@@ -24,6 +24,13 @@ corresponding tags must exist before either package can fetch its source.
 `zig build install --prefix <prefix>` also installs the desktop entry, icon and
 metainfo alongside the executable.
 
+Localization uses gettext PO catalogs in [`po/`](po/README.md). The generated
+template is [`po/onda.pot`](po/onda.pot); add `po/<locale>.po` files for new
+languages. `zig build extract-translations` refreshes the template,
+`zig build check-translations` validates catalogs, and normal builds compile
+and install them to `share/locale/<locale>/LC_MESSAGES/onda.mo`. English source
+strings are the fallback, so no `en.po` is needed.
+
 Architecture diagram: [`docs/ONDA.mmd`](docs/ONDA.mmd).
 
 ## License

@@ -5,6 +5,98 @@ measured, or verified. Include files and commands, observed results, and any
 checks not run with the reason. The normative specification is
 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
+## Brazilian Portuguese translation and autonyms, December 28, 2026
+
+- `po/pt_BR.po`: completed the Brazilian Portuguese catalog in two review
+  batches, with the `pt_BR` header, `X-Language-Name: Português (Brasil)` and
+  `Plural-Forms: nplurals=2; plural=(n > 1);`. All messages are translated;
+  the theme description clarifies that the system GTK theme uses the active
+  GTK theme's colors.
+- Language selector autonyms: `English` is kept untranslated in the language
+  dropdown like other language names. Removed the now-unused `English`
+  message from `po/onda.pot` and `po/pt_BR.po`; template and catalog have 253
+  messages.
+- Packaging: no PKGBUILD changes are required. `zig build install` compiles
+  `po/*.po` through `tools/i18n.zig` and installs
+  `share/locale/pt_BR/LC_MESSAGES/onda.mo`; `zig build test` already runs
+  `check-translations`. A clean `git archive` build installed the `.mo` file.
+  `shelly build --review-only` reported no findings for `onda` and only the
+  pre-existing dynamic `pkgver()` warning for `onda-nightly`.
+- Checks actually run:
+  - `zig build check-translations`: pass.
+  - `msgfmt --check --statistics --output-file=/dev/null po/pt_BR.po`: 253
+    translated, 0 untranslated.
+  - `zig fmt --check build.zig src tools`: clean.
+  - `zig build test`: pass.
+  - `git diff --check`: clean.
+- Not run: live GUI visual check of the translated language selector/restart
+  flow.
+
+## Interface language selector, December 27, 2026
+
+- `src/controller/preferences.zig`, `src/controller/settings.zig`: added
+  `interface.language` (locale code, omitted for system default) in schema v4.
+  Files without a language still serialize as v2/v3; invalid codes are rejected.
+- `src/bootstrap/i18n.zig`: added `initWithLanguage` for the saved startup
+  choice and `discoverLanguages`, which lists System default, English and
+  installed `onda.mo` catalogs from the XDG data dirs. Labels use
+  `X-Language-Name` from the catalog header and fall back to the locale code.
+  `src/app.zig` applies the saved language before building the UI;
+  `po/onda.pot` and `po/README.md` document the header field, and the extractor
+  also sees bare `tr` calls used inside `i18n.zig`.
+- `src/ui/settings_screen.zig`: Language dropdown on the Interface page. Saving
+  a different selection marks that a restart is needed and the existing save
+  toast reports it; the UI is not retranslated live.
+- Checks actually run:
+  - `zig build test -Doptimize=safe -Dsystem-core=false -Dcpu=baseline
+    --summary all`: pass (142 app tests and 5 tool tests).
+  - `zig build check-translations`: pass.
+  - `zig fmt --check build.zig src tools`: clean; `git diff --check`: clean.
+  - Startup with a temporary `po/de.po`, a saved `interface.language = "de"`
+    preference and `LANGUAGE=en`: `onda --help` printed the translated German
+    help and exited 0. Temporary catalog removed.
+- Not run: live GUI visual check of the dropdown and restart flow.
+
+## Translation catalogs, December 27, 2026
+
+Adds the gettext catalog structure behind the existing libpearl-i18n runtime
+(§3.15), shipping English source strings as the fallback.
+
+- `po/onda.pot`: generated template with all 250 user-facing messages from
+  `i18n.tr` and `i18n.format` calls, plus `po/README.md` for the translator
+  workflow. New languages are added as `po/<locale>.po`; the Brazilian
+  Portuguese catalog followed.
+- `tools/i18n.zig`: pure-Zig extraction, validation and PO-to-MO compiler (no
+  GNU gettext build dependency). `extract` scans `src/` and preserves the
+  template header; `check` verifies the template is current and every catalog
+  has known message ids and compatible placeholders; `compile` parses PO
+  headers, singular/plural messages and fuzzy flags, validates placeholders with
+  libpearl-i18n, and writes GNU MO files verified with libpearl-i18n's catalog
+  parser.
+- `build.zig`: `zig build extract-translations` and
+  `zig build check-translations`; `zig build test` runs the template check and
+  the tool tests. Any `po/<locale>.po` found is compiled to MO and installed as
+  `share/locale/<locale>/LC_MESSAGES/onda.mo`, matching the runtime search paths
+  in `src/bootstrap/i18n.zig`. `build.zig.zon` package paths include `po` and
+  `tools`; CI formatting covers `tools`.
+- `src/bootstrap/i18n.zig`: added `render` for templates already passed through
+  `i18n.tr`; `src/app.zig` and `src/main.zig` were adjusted so every
+  translatable key appears as a literal argument of `i18n.tr`/`i18n.format` and
+  is visible to the extractor.
+- Checks actually run:
+  - `zig build extract-translations`: generated `po/onda.pot` with 250
+    messages; `msgfmt --check --output-file=/dev/null po/onda.pot` passed with
+    only standard untranslated-template header warnings.
+  - `zig build check-translations`: pass.
+  - `zig build test --summary all`: pass, **145/145** (140 app + 5 tool tests).
+  - `zig fmt --check build.zig src tools`: clean.
+  - Build/install with a temporary `po/de.po`: installed
+    `share/locale/de/LC_MESSAGES/onda.mo`, readable with `msgunfmt`; running
+    `LANGUAGE=de XDG_DATA_DIRS=<prefix>/share <prefix>/bin/onda --help` printed
+    the translated German help and exited 0. Temporary catalog and prefix were
+    removed.
+- Not run at this scaffolding stage: live GUI string translation.
+
 ## libpearl 0.1.5 requirement, December 27, 2026
 
 - Both Devario recipes now require `libpearl>=0.1.5`, the release with the

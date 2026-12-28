@@ -181,6 +181,7 @@ pub const App = struct {
         self.preferences_recovered = loaded.source == .last_good;
         self.preferences_reset = loaded.source == .defaults and loaded.replaced_invalid;
         self.preferences_unreadable = loaded.read_problem != null;
+        i18n.initWithLanguage(self.allocator, if (self.preferences.interface.language) |code| code else "");
 
         var typed_pairs: std.ArrayList(settings_model.MpvOption) = .empty;
         defer settings_model.deinitMpvOptions(self.allocator, &typed_pairs);
@@ -723,14 +724,14 @@ pub const App = struct {
             const issue = self.option_issues.items[0];
             var buffer: [768]u8 = undefined;
             const template: [:0]const u8 = if (unreadable)
-                "Preferences could not be read; option '{option}' rejected: {error}"
+                i18n.tr("Preferences could not be read; option '{option}' rejected: {error}")
             else if (reset)
-                "Preferences reset; option '{option}' rejected: {error}"
+                i18n.tr("Preferences reset; option '{option}' rejected: {error}")
             else if (recovered)
-                "Preferences recovered; option '{option}' rejected: {error}"
+                i18n.tr("Preferences recovered; option '{option}' rejected: {error}")
             else
-                "Option '{option}' rejected: {error}";
-            const text = i18n.format(
+                i18n.tr("Option '{option}' rejected: {error}");
+            const text = i18n.render(
                 &buffer,
                 template,
                 &.{ .{ .name = "option", .value = issue.name }, .{ .name = "error", .value = issue.detail } },
@@ -1172,7 +1173,7 @@ pub const App = struct {
                 var files = [_][:0]const u8{file};
                 self.pending.accept(self.allocator, &files, self.pendingLoader()) catch |err| {
                     std.log.err("failed to queue MPRIS URI: {s}", .{@errorName(err)});
-                    self.showToastFormatted("Open failed: {error}", @errorName(err));
+                    self.showToastFormatted(i18n.tr("Open failed: {error}"), @errorName(err));
                 };
             },
             .set_volume => |volume| {
@@ -1313,7 +1314,7 @@ pub const App = struct {
         name: []const u8,
     ) void {
         var buffer: [512]u8 = undefined;
-        const text = i18n.format(
+        const text = i18n.render(
             &buffer,
             template,
             &.{.{ .name = "option", .value = name }},
@@ -1322,19 +1323,19 @@ pub const App = struct {
     }
 
     fn showReservedOptionError(screen: *settings_screen.SettingsScreen, name: []const u8) void {
-        showOptionError(screen, "Option '{option}' is reserved and cannot be overridden.", name);
+        showOptionError(screen, i18n.tr("Option '{option}' is reserved and cannot be overridden."), name);
     }
 
     fn showConflictingOptionError(screen: *settings_screen.SettingsScreen, name: []const u8) void {
         showOptionError(
             screen,
-            "Option '{option}' is managed by Settings and cannot also appear in custom options.",
+            i18n.tr("Option '{option}' is managed by Settings and cannot also appear in custom options."),
             name,
         );
     }
 
     fn showDuplicateOptionError(screen: *settings_screen.SettingsScreen, name: []const u8) void {
-        showOptionError(screen, "Option '{option}' is listed more than once.", name);
+        showOptionError(screen, i18n.tr("Option '{option}' is listed more than once."), name);
     }
 
     fn rollbackAppliedOptions(self: *App, applied: *std.ArrayList(AppliedOption)) void {
@@ -1561,6 +1562,7 @@ pub const App = struct {
             }
         }
 
+        const language_changed = !optionalStringsEqual(self.preferences.interface.language, next.interface.language);
         const paths = self.preferences_paths orelse {
             screen.showError(i18n.tr("Preferences storage is unavailable."));
             self.rollbackAppliedOptions(&applied_options);
@@ -1581,6 +1583,7 @@ pub const App = struct {
             self.rollbackAppliedOptions(&applied_options);
             return;
         };
+        if (language_changed) restart_needed = true;
         self.preferences.deinit(self.allocator);
         self.preferences = next;
         next = .{};
@@ -1589,7 +1592,7 @@ pub const App = struct {
         self.setSettingsVisible(false);
         self.toast.show(
             if (restart_needed)
-                i18n.tr("Preferences saved; some options apply after restart")
+                i18n.tr("Preferences saved. Some options apply after restart")
             else
                 i18n.tr("Preferences saved"),
             monotonicMs(),
@@ -1684,12 +1687,12 @@ pub const App = struct {
         if (mode == .append) {
             self.acceptAppendFiles(files.items) catch |err| {
                 std.log.err("failed to queue playlist files: {s}", .{@errorName(err)});
-                self.showToastFormatted("Add failed: {error}", @errorName(err));
+                self.showToastFormatted(i18n.tr("Add failed: {error}"), @errorName(err));
             };
         } else {
             self.acceptFiles(files.items) catch |err| {
                 std.log.err("failed to queue chooser files: {s}", .{@errorName(err)});
-                self.showToastFormatted("Open failed: {error}", @errorName(err));
+                self.showToastFormatted(i18n.tr("Open failed: {error}"), @errorName(err));
             };
         }
     }
@@ -1735,7 +1738,7 @@ pub const App = struct {
         if (accepted.items.len > 0) {
             self.pending.acceptAppend(self.allocator, accepted.items, self.pendingLoader()) catch |err| {
                 std.log.err("failed to queue dropped files: {s}", .{@errorName(err)});
-                self.showToastFormatted("Open failed: {error}", @errorName(err));
+                self.showToastFormatted(i18n.tr("Open failed: {error}"), @errorName(err));
             };
         }
         if (rejected > 0) self.toast.show(i18n.tr("Unsupported file dropped"), monotonicMs());
@@ -1968,13 +1971,13 @@ pub const App = struct {
         };
         self.player.command(&.{ "loadfile", file, action }) catch |err| {
             std.log.err("loadfile failed for {s}: {s}", .{ file, @errorName(err) });
-            self.showToastFormatted("Load failed: {error}", @errorName(err));
+            self.showToastFormatted(i18n.tr("Load failed: {error}"), @errorName(err));
         };
     }
 
     fn reportCommandFailure(self: *App, err: player.MpvError) void {
         std.log.err("command failed: {s}", .{@errorName(err)});
-        self.showToastFormatted("Command failed: {error}", @errorName(err));
+        self.showToastFormatted(i18n.tr("Command failed: {error}"), @errorName(err));
     }
 
     fn runCommand(self: *App, args: []const [:0]const u8) void {
@@ -2113,10 +2116,10 @@ pub const App = struct {
                 const detail = player.errorString(end.error_code);
                 std.log.err("playback error: {s}", .{detail});
                 if (!self.context_failed) {
-                    self.showFailureFormatted(i18n.tr("Playback failed"), "Playback failed: {error}", detail);
+                    self.showFailureFormatted(i18n.tr("Playback failed"), i18n.tr("Playback failed: {error}"), detail);
                 }
                 if (self.cache.playlist.hasNextAfterId(end.playlist_entry_id)) {
-                    self.showToastFormatted("Playback failed: {error}", detail);
+                    self.showToastFormatted(i18n.tr("Playback failed: {error}"), detail);
                 }
             }
             return;
@@ -2354,10 +2357,10 @@ pub const App = struct {
             .track => |track| {
                 const label = self.trackFeedbackLabel(track.kind, track.id, &label_buffer, &value_buffer);
                 const template: [:0]const u8 = switch (track.kind) {
-                    .audio => "Audio: {track}",
-                    .sub => "Subtitles: {track}",
+                    .audio => i18n.tr("Audio: {track}"),
+                    .sub => i18n.tr("Subtitles: {track}"),
                 };
-                const text = i18n.format(&text_buffer, template, &.{.{ .name = "track", .value = label }}) catch return;
+                const text = i18n.render(&text_buffer, template, &.{.{ .name = "track", .value = label }}) catch return;
                 self.toast.show(text, now_ms);
             },
         }
@@ -2378,7 +2381,7 @@ pub const App = struct {
     fn showToastFormatted(self: *App, template: [:0]const u8, detail: []const u8) void {
         if (!self.ui_initialized) return;
         var buffer: [512]u8 = undefined;
-        const text = i18n.format(&buffer, template, &.{.{ .name = "error", .value = detail }}) catch i18n.tr("The operation failed.");
+        const text = i18n.render(&buffer, template, &.{.{ .name = "error", .value = detail }}) catch i18n.tr("The operation failed.");
         self.toast.show(text, monotonicMs());
     }
 
@@ -2401,7 +2404,7 @@ pub const App = struct {
 
     fn showContextFailure(self: *App, detail: []const u8) void {
         if (detail.len > 0) {
-            self.showFailureFormatted(i18n.tr("Video output unavailable"), "Render context failed: {error}", detail);
+            self.showFailureFormatted(i18n.tr("Video output unavailable"), i18n.tr("Render context failed: {error}"), detail);
         } else {
             self.showFailure(i18n.tr("Video output unavailable"), i18n.tr("The render context could not be created; audio playback continues."));
         }
@@ -2410,7 +2413,7 @@ pub const App = struct {
     fn showFailureFormatted(self: *App, title: [:0]const u8, template: [:0]const u8, detail: []const u8) void {
         if (!self.ui_initialized) return;
         var buffer: [512]u8 = undefined;
-        const text = i18n.format(&buffer, template, &.{.{ .name = "error", .value = detail }}) catch i18n.tr("The operation failed.");
+        const text = i18n.render(&buffer, template, &.{.{ .name = "error", .value = detail }}) catch i18n.tr("The operation failed.");
         self.status_overlay.showFailure(title, text);
     }
 
@@ -2419,6 +2422,12 @@ pub const App = struct {
         self.status_overlay.showFailure(title, detail);
     }
 };
+
+fn optionalStringsEqual(a: ?[]const u8, b: ?[]const u8) bool {
+    if (a == null and b == null) return true;
+    if (a == null or b == null) return false;
+    return std.mem.eql(u8, a.?, b.?);
+}
 
 fn typedOptionPresent(options: []const settings_model.MpvOption, name: []const u8) bool {
     for (options) |option| {

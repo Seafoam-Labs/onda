@@ -9,7 +9,7 @@ runs:
 
     - name: Check formatting
       shell: sh
-      run: zig fmt --check build.zig src
+      run: zig fmt --check build.zig src tools
 
     # build.zig.zon resolves libpearl from the ../libpearl sibling.
     - name: Link the installed libpearl source

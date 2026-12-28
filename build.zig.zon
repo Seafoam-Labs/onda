@@ -21,6 +21,8 @@
         "build.zig",
         "build.zig.zon",
         "src",
+        "tools",
+        "po",
         "bindings",
         "resources",
         "packaging",

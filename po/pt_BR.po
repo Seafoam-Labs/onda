@@ -1,0 +1,1108 @@
+# Brazilian Portuguese translation for onda.
+# Copyright (C) 2026 Seafoam Labs
+# This file is distributed under the same license as the onda package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: onda 0.1.1\n"
+"Report-Msgid-Bugs-To: https://github.com/Seafoam-Labs/onda/issues\n"
+"POT-Creation-Date: 2026-12-27 21:29+0000\n"
+"PO-Revision-Date: 2026-12-27 22:03-0300\n"
+"Last-Translator: Vinícius Fonseca <viniqf@proton.me>\n"
+"Language-Team: Portuguese (Brazil) <viniqf@proton.me>\n"
+"Language: pt_BR\n"
+"X-Language-Name: Português (Brasil)\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+"X-Generator: onda-i18n\n"
+
+#: src/ui/settings_screen.zig
+msgid "1 second"
+msgstr "1 segundo"
+
+#: src/ui/settings_screen.zig
+msgid "180°"
+msgstr "180°"
+
+#: src/ui/settings_screen.zig
+msgid "2 seconds"
+msgstr "2 segundos"
+
+#: src/ui/settings_screen.zig
+msgid "270°"
+msgstr "270°"
+
+#: src/ui/settings_screen.zig
+msgid "3 seconds"
+msgstr "3 segundos"
+
+#: src/ui/settings_screen.zig
+msgid "5 seconds"
+msgstr "5 segundos"
+
+#: src/ui/settings_screen.zig
+msgid "5.1"
+msgstr "5.1"
+
+#: src/ui/settings_screen.zig
+msgid "90°"
+msgstr "90°"
+
+#: src/app.zig
+msgid "A setting value is invalid."
+msgstr "Um valor de configuração é inválido."
+
+#: src/ui/settings_screen.zig
+msgid "Absolute seeks"
+msgstr "Buscas absolutas"
+
+#: src/app.zig
+msgid "Add"
+msgstr "Adicionar"
+
+#: src/app.zig
+msgid "Add failed: {error}"
+msgstr "Falha ao adicionar: {error}"
+
+#: src/ui/playlist_panel.zig
+msgid "Add files to playlist"
+msgstr "Adicionar arquivos à lista de reprodução"
+
+#: src/ui/settings_screen.zig
+msgid "Add option"
+msgstr "Adicionar opção"
+
+#: src/app.zig
+msgid "Add to Playlist"
+msgstr "Adicionar à lista de reprodução"
+
+#: src/ui/settings_screen.zig
+msgid "Adjust video brightness (-100 to 100)."
+msgstr "Ajustar o brilho do vídeo (-100 a 100)."
+
+#: src/ui/settings_screen.zig
+msgid "Adjust video contrast (-100 to 100)."
+msgstr "Ajustar o contraste do vídeo (-100 a 100)."
+
+#: src/ui/settings_screen.zig
+msgid "Adjust video gamma (-100 to 100)."
+msgstr "Ajustar a gama do vídeo (-100 a 100)."
+
+#: src/ui/settings_screen.zig
+msgid "Adjust video hue (-100 to 100)."
+msgstr "Ajustar o matiz do vídeo (-100 a 100)."
+
+#: src/ui/settings_screen.zig
+msgid "Adjust video saturation (-100 to 100)."
+msgstr "Ajustar a saturação do vídeo (-100 a 100)."
+
+#: src/ui/settings_screen.zig
+msgid "Advanced"
+msgstr "Avançado"
+
+#: src/ui/settings_screen.zig
+msgid "All files"
+msgstr "Todos os arquivos"
+
+#: src/ui/settings_screen.zig
+msgid "Always pause at end"
+msgstr "Sempre pausar no final"
+
+#: src/ui/settings_screen.zig
+msgid "Always precise"
+msgstr "Sempre precisa"
+
+#: src/ui/settings_screen.zig
+msgid "Always visible"
+msgstr "Sempre visível"
+
+#: src/app.zig
+msgid "An option managed by Settings cannot also appear in custom options."
+msgstr ""
+"Uma opção gerenciada por Configurações não pode aparecer também nas opções "
+"personalizadas."
+
+#: src/app.zig
+msgid "An option was rejected."
+msgstr "Uma opção foi rejeitada."
+
+#: src/ui/settings_screen.zig
+msgid "Appearance"
+msgstr "Aparência"
+
+#: src/ui/settings_screen.zig
+msgid "Application"
+msgstr "Aplicativo"
+
+#: src/ui/opacity_sample.zig src/ui/settings_screen.zig
+msgid "Audio"
+msgstr "Áudio"
+
+#: src/ui/settings_screen.zig
+msgid "Audio channels"
+msgstr "Canais de áudio"
+
+#: src/ui/settings_screen.zig
+msgid "Audio delay"
+msgstr "Atraso do áudio"
+
+#: src/ui/settings_screen.zig
+msgid "Audio delay and volume limit."
+msgstr "Atraso do áudio e limite de volume."
+
+#: src/ui/settings_screen.zig
+msgid "Audio output and track defaults."
+msgstr "Saída de áudio e padrões de faixa."
+
+#: src/app.zig
+msgid ""
+"Audio settings contain an invalid value; language lists are limited to 256 "
+"bytes."
+msgstr ""
+"As configurações de áudio contêm um valor inválido; as listas de idiomas "
+"são limitadas a 256 bytes."
+
+#: src/ui/control_bar.zig
+msgid "Audio track"
+msgstr "Faixa de áudio"
+
+#: src/app.zig
+msgid "Audio: {track}"
+msgstr "Áudio: {track}"
+
+#: src/ui/settings_screen.zig
+msgid "Auto"
+msgstr "Automático"
+
+#: src/ui/settings_screen.zig
+msgid "Auto (copy)"
+msgstr "Automático (cópia)"
+
+#: src/ui/settings_screen.zig
+msgid "Auto (safe)"
+msgstr "Automático (seguro)"
+
+#: src/ui/settings_screen.zig
+msgid "Auto-hide"
+msgstr "Ocultar automaticamente"
+
+#: src/ui/opacity_sample.zig
+msgid "Auto-hide cursor"
+msgstr "Ocultar cursor automaticamente"
+
+#: src/ui/settings_screen.zig
+msgid "Auto-hide in fullscreen only"
+msgstr "Ocultar automaticamente apenas em tela cheia"
+
+#: src/ui/settings_screen.zig
+msgid "Auto-hide the mouse cursor after the selected delay."
+msgstr "Ocultar o cursor do mouse automaticamente após o atraso selecionado."
+
+#: src/ui/settings_screen.zig
+msgid "Auto-load subtitles"
+msgstr "Carregar legendas automaticamente"
+
+#: src/ui/settings_screen.zig
+msgid "Automatic subtitle loading, language preference and embedded fonts."
+msgstr ""
+"Carregamento automático de legendas, preferência de idioma e fontes "
+"incorporadas."
+
+#: src/ui/settings_screen.zig
+msgid "Automatically load external subtitle files."
+msgstr "Carregar automaticamente arquivos de legendas externos."
+
+#: src/ui/settings_screen.zig
+msgid "Back to the player"
+msgstr "Voltar ao reprodutor"
+
+#: src/ui/settings_screen.zig
+msgid "Brightness"
+msgstr "Brilho"
+
+#: src/ui/settings_screen.zig
+msgid "Brightness, contrast, gamma, saturation and hue adjustments."
+msgstr "Ajustes de brilho, contraste, gama, saturação e matiz."
+
+#: src/app.zig src/ui/settings_screen.zig
+msgid "Cancel"
+msgstr "Cancelar"
+
+#: src/ui/settings_screen.zig
+msgid "Changes take effect when you save."
+msgstr "As alterações entram em vigor ao salvar."
+
+#: src/ui/settings_screen.zig
+msgid ""
+"Choose the language for the interface. Restart Onda to apply a change."
+msgstr "Escolha o idioma da interface. Reinicie o Onda para aplicar a alteração."
+
+#: src/ui/settings_screen.zig
+msgid "Choose what happens when the current file ends."
+msgstr "Escolha o que acontece quando o arquivo atual termina."
+
+#: src/ui/settings_screen.zig
+msgid "Clear override and restore default value"
+msgstr "Limpar substituição e restaurar o valor padrão"
+
+#: src/ui/settings_screen.zig
+msgid "Close settings"
+msgstr "Fechar configurações"
+
+#: src/app.zig
+msgid "Command failed: {error}"
+msgstr "Falha no comando: {error}"
+
+#: src/ui/settings_screen.zig
+msgid "Contrast"
+msgstr "Contraste"
+
+#: src/ui/settings_screen.zig
+msgid "Control when the player uses precise seeks beyond keyframes."
+msgstr "Controlar quando o reprodutor usa buscas precisas além dos quadros-chave."
+
+#: src/ui/settings_screen.zig
+msgid "Controls opacity"
+msgstr "Opacidade dos controles"
+
+#: src/ui/settings_screen.zig
+msgid "Current mpv value"
+msgstr "Valor atual do mpv"
+
+#: src/ui/settings_screen.zig
+msgid "Current mpv value ({value})"
+msgstr "Valor atual do mpv ({value})"
+
+#: src/ui/settings_screen.zig
+msgid "Custom options"
+msgstr "Opções personalizadas"
+
+#: src/ui/settings_screen.zig
+msgid "Dark"
+msgstr "Escuro"
+
+#: src/ui/settings_screen.zig
+msgid "Decoding"
+msgstr "Decodificação"
+
+#: src/ui/settings_screen.zig
+msgid "Default"
+msgstr "Padrão"
+
+#: src/ui/settings_screen.zig
+msgid "Deinterlace"
+msgstr "Desentrelaçamento"
+
+#: src/ui/settings_screen.zig
+msgid "Deinterlace interlaced video content."
+msgstr "Desentrelaçar conteúdo de vídeo entrelaçado."
+
+#: src/app.zig
+msgid "Each option may only be listed once."
+msgstr "Cada opção só pode ser listada uma vez."
+
+#: src/ui/settings_screen.zig
+msgid "Embedded fonts"
+msgstr "Fontes incorporadas"
+
+#: src/ui/settings_screen.zig
+msgid "Enable frame interpolation for smoother motion."
+msgstr "Ativar a interpolação de quadros para um movimento mais suave."
+
+#: src/ui/settings_screen.zig
+msgid "Exact match"
+msgstr "Correspondência exata"
+
+#: src/ui/settings_screen.zig
+msgid "Example: option name \"speed\" with value \"1.25\"."
+msgstr "Exemplo: nome da opção \"speed\" com valor \"1.25\"."
+
+#: src/ui/control_bar.zig
+msgid "Exit fullscreen"
+msgstr "Sair da tela cheia"
+
+#: src/ui/settings_screen.zig
+msgid "Fast (keyframes)"
+msgstr "Rápida (quadros-chave)"
+
+#: src/ui/settings_screen.zig
+msgid "Follow Pearl"
+msgstr "Seguir o Pearl"
+
+#: src/ui/settings_screen.zig
+msgid ""
+"Follow Pearl uses Pearl's colors, System GTK theme uses the desktop's."
+msgstr ""
+"Seguir o Pearl usa as cores do Pearl; Tema GTK do sistema usa as cores do "
+"tema GTK atual."
+
+#: src/ui/settings_screen.zig
+msgid ""
+"Force an output channel layout; falls back automatically when needed."
+msgstr ""
+"Forçar um layout de canais de saída; volta ao padrão automaticamente quando "
+"necessário."
+
+#: src/ui/control_bar.zig
+msgid "Fullscreen"
+msgstr "Tela cheia"
+
+#: src/ui/settings_screen.zig
+msgid "Fuzzy match"
+msgstr "Correspondência aproximada"
+
+#: src/ui/settings_screen.zig
+msgid "Gamma"
+msgstr "Gama"
+
+#: src/ui/settings_screen.zig
+msgid "Hardware decoding"
+msgstr "Decodificação por hardware"
+
+#: src/ui/settings_screen.zig
+msgid "Hardware decoding and deinterlacing."
+msgstr "Decodificação por hardware e desentrelaçamento."
+
+#: src/ui/settings_screen.zig
+msgid "Hide cursor after inactivity"
+msgstr "Ocultar cursor após inatividade"
+
+#: src/ui/settings_screen.zig
+msgid "Hide cursor only in fullscreen"
+msgstr "Ocultar cursor apenas em tela cheia"
+
+#: src/ui/top_bar.zig
+msgid "Hide playlist"
+msgstr "Ocultar lista de reprodução"
+
+#: src/ui/settings_screen.zig
+msgid ""
+"Hide the top and bottom bars after inactivity, or keep the video between "
+"them."
+msgstr ""
+"Ocultar as barras superior e inferior após inatividade ou manter o vídeo "
+"entre elas."
+
+#: src/ui/settings_screen.zig
+msgid "How the window, bars and cursor behave."
+msgstr "Como a janela, as barras e o cursor se comportam."
+
+#: src/ui/settings_screen.zig
+msgid "Hue"
+msgstr "Matiz"
+
+#: src/ui/opacity_sample.zig src/ui/settings_screen.zig
+msgid "Interface"
+msgstr "Interface"
+
+#: src/app.zig
+msgid "Interface settings contain an invalid value."
+msgstr "As configurações de interface contêm um valor inválido."
+
+#: src/app.zig
+msgid "Invalid preferences file."
+msgstr "Arquivo de preferências inválido."
+
+#: src/ui/settings_screen.zig
+msgid "Keep audio pitch unchanged when playback speed changes."
+msgstr "Manter o tom do áudio inalterado quando a velocidade de reprodução mudar."
+
+#: src/ui/settings_screen.zig
+msgid "Keep open"
+msgstr "Manter aberto"
+
+#: src/ui/settings_screen.zig
+msgid "Language"
+msgstr "Idioma"
+
+#: src/ui/settings_screen.zig
+msgid "Language preference for automatic audio track selection."
+msgstr "Preferência de idioma para seleção automática de faixa de áudio."
+
+#: src/ui/settings_screen.zig
+msgid ""
+"Language preference list for automatic audio track selection "
+"(comma-separated, for example eng,jpn; up to 256 bytes)."
+msgstr ""
+"Lista de preferência de idiomas para seleção automática de faixa de áudio "
+"(separada por vírgulas, por exemplo eng,jpn; até 256 bytes)."
+
+#: src/ui/settings_screen.zig
+msgid ""
+"Language preference list for automatic subtitle selection (comma-separated, "
+"for example eng,spa; up to 256 bytes)."
+msgstr ""
+"Lista de preferência de idiomas para seleção automática de legendas "
+"(separada por vírgulas, por exemplo eng,spa; até 256 bytes)."
+
+#: src/ui/settings_screen.zig
+msgid ""
+"Let the video show through the controls, the playlist, menus and settings."
+msgstr ""
+"Deixar o vídeo aparecer através dos controles, da lista de reprodução, dos "
+"menus e das configurações."
+
+#: src/ui/settings_screen.zig
+msgid "Light"
+msgstr "Claro"
+
+#: src/app.zig
+msgid "Load failed: {error}"
+msgstr "Falha ao carregar: {error}"
+
+#: src/app.zig src/ui/settings_screen.zig src/ui/status_overlay.zig
+msgid "Loading"
+msgstr "Carregando"
+
+#: src/ui/settings_screen.zig
+msgid "Maximum volume"
+msgstr "Volume máximo"
+
+#: src/ui/settings_screen.zig
+msgid "Mono"
+msgstr "Mono"
+
+#: src/ui/settings_screen.zig
+msgid "Motion interpolation"
+msgstr "Interpolação de movimento"
+
+#: src/ui/control_bar.zig
+msgid "Mute"
+msgstr "Silenciar"
+
+#: src/app.zig
+msgid "Muted"
+msgstr "Sem som"
+
+#: src/ui/settings_screen.zig
+msgid "Never"
+msgstr "Nunca"
+
+#: src/ui/control_bar.zig
+msgid "Next"
+msgstr "Próximo"
+
+#: src/ui/track_menu.zig
+msgid "No audio"
+msgstr "Sem áudio"
+
+#: src/ui/track_menu.zig
+msgid "No subtitles"
+msgstr "Sem legendas"
+
+#: src/ui/settings_screen.zig
+msgid "None"
+msgstr "Nenhum"
+
+#: src/ui/settings_screen.zig
+msgid "Normalize downmix"
+msgstr "Normalizar mixagem"
+
+#: src/ui/settings_screen.zig
+msgid "Normalize volume when downmixing multi-channel audio."
+msgstr "Normalizar o volume ao converter áudio multicanal para menos canais."
+
+#: src/app.zig src/ui/settings_screen.zig
+msgid "Off"
+msgstr "Desligado"
+
+#: src/ui/settings_screen.zig
+msgid "On"
+msgstr "Ligado"
+
+#: src/ui/opacity_sample.zig src/ui/settings_screen.zig
+msgid "Onda Settings"
+msgstr "Configurações do Onda"
+
+#: src/ui/settings_screen.zig
+msgid "Only auto-hide the cursor while fullscreen."
+msgstr "Ocultar o cursor automaticamente apenas em tela cheia."
+
+#: src/app.zig src/ui/top_bar.zig
+msgid "Open"
+msgstr "Abrir"
+
+#: src/app.zig
+msgid "Open File"
+msgstr "Abrir arquivo"
+
+#: src/ui/welcome.zig
+msgid "Open a video, or drop one here"
+msgstr "Abra um vídeo ou solte-o aqui"
+
+#: src/app.zig
+msgid "Open failed: {error}"
+msgstr "Falha ao abrir: {error}"
+
+#: src/ui/welcome.zig
+msgid "Open files"
+msgstr "Abrir arquivos"
+
+#: src/ui/playlist_panel.zig
+msgid "Open files or drop them here to add them."
+msgstr "Abra arquivos ou solte-os aqui para adicioná-los."
+
+#: src/ui/settings_screen.zig
+msgid "Open new files paused instead of starting playback immediately."
+msgstr "Abrir novos arquivos pausados em vez de iniciar a reprodução imediatamente."
+
+#: src/app.zig src/ui/status_overlay.zig
+msgid "Opening media…"
+msgstr "Abrindo mídia…"
+
+#: src/app.zig
+msgid "Option '{option}' is listed more than once."
+msgstr "A opção '{option}' está listada mais de uma vez."
+
+#: src/app.zig
+msgid ""
+"Option '{option}' is managed by Settings and cannot also appear in custom "
+"options."
+msgstr ""
+"A opção '{option}' é gerenciada por Configurações e não pode aparecer "
+"também nas opções personalizadas."
+
+#: src/app.zig
+msgid "Option '{option}' is reserved and cannot be overridden."
+msgstr "A opção '{option}' é reservada e não pode ser substituída."
+
+#: src/app.zig
+msgid "Option '{option}' rejected: {error}"
+msgstr "Opção '{option}' rejeitada: {error}"
+
+#: src/app.zig
+msgid "Option '{option}' was rejected: {error}"
+msgstr "A opção '{option}' foi rejeitada: {error}"
+
+#: src/ui/settings_screen.zig
+msgid "Option name"
+msgstr "Nome da opção"
+
+#: src/app.zig
+msgid ""
+"Option names must be 1 to 64 bytes using only letters, digits, '.', '_' or "
+"'-'."
+msgstr ""
+"Nomes de opção devem ter de 1 a 64 bytes e usar apenas letras, dígitos, "
+"'.', '_' ou '-'."
+
+#: src/ui/settings_screen.zig
+msgid "Option value"
+msgstr "Valor da opção"
+
+#: src/app.zig
+msgid "Option values must be non-empty single-line text up to 512 bytes."
+msgstr "Valores de opção devem ser texto de linha única não vazio com até 512 bytes."
+
+#: src/app.zig src/ui/settings_screen.zig
+msgid "Out of memory."
+msgstr "Memória insuficiente."
+
+#: src/ui/settings_screen.zig
+msgid "Pause at end"
+msgstr "Pausar no final"
+
+#: src/ui/settings_screen.zig
+msgid "Pause at end-of-file when Keep open is active."
+msgstr "Pausar no final do arquivo quando a opção Manter aberto estiver ativa."
+
+#: src/ui/settings_screen.zig
+msgid "Pause when kept open"
+msgstr "Pausar quando mantido aberto"
+
+#: src/app.zig
+msgid "Paused"
+msgstr "Pausado"
+
+#: src/ui/settings_screen.zig
+msgid "Picture"
+msgstr "Imagem"
+
+#: src/ui/settings_screen.zig
+msgid "Pitch, downmix and output channel layout."
+msgstr "Tom, mixagem e layout de canais de saída."
+
+#: src/bootstrap/i18n.zig src/ui/control_bar.zig
+msgid "Play/Pause"
+msgstr "Reproduzir/Pausar"
+
+#: src/ui/opacity_sample.zig src/ui/settings_screen.zig
+msgid "Playback"
+msgstr "Reprodução"
+
+#: src/ui/settings_screen.zig
+msgid "Playback behavior and player defaults."
+msgstr "Comportamento de reprodução e padrões do reprodutor."
+
+#: src/app.zig
+msgid "Playback failed"
+msgstr "Falha na reprodução"
+
+#: src/app.zig
+msgid "Playback failed: {error}"
+msgstr "Falha na reprodução: {error}"
+
+#: src/app.zig
+msgid "Playback settings contain an invalid value."
+msgstr "As configurações de reprodução contêm um valor inválido."
+
+#: src/ui/opacity_sample.zig src/ui/settings_screen.zig
+msgid "Player"
+msgstr "Reprodutor"
+
+#: src/ui/settings_screen.zig
+msgid "Player bars"
+msgstr "Barras do reprodutor"
+
+#: src/app.zig
+msgid "Playing"
+msgstr "Reproduzindo"
+
+#: src/ui/playlist_panel.zig
+msgid "Playlist"
+msgstr "Lista de reprodução"
+
+#: src/ui/playlist_panel.zig
+msgid "Playlist ({count})"
+msgstr "Lista de reprodução ({count})"
+
+#: src/ui/playlist_panel.zig
+msgid "Playlist is empty"
+msgstr "A lista de reprodução está vazia"
+
+#: src/ui/settings_screen.zig
+msgid "Power-user options for the player."
+msgstr "Opções para usuários avançados do reprodutor."
+
+#: src/ui/settings_screen.zig
+msgid "Precise when possible"
+msgstr "Precisa quando possível"
+
+#: src/ui/top_bar.zig
+msgid "Preferences"
+msgstr "Preferências"
+
+#: src/app.zig
+msgid "Preferences are too large."
+msgstr "As preferências são muito grandes."
+
+#: src/app.zig
+msgid "Preferences could not be read; option '{option}' rejected: {error}"
+msgstr "Não foi possível ler as preferências; opção '{option}' rejeitada: {error}"
+
+#: src/app.zig
+msgid "Preferences could not be read; using defaults"
+msgstr "Não foi possível ler as preferências; usando padrões"
+
+#: src/app.zig
+msgid "Preferences could not be read; using the last saved copy"
+msgstr "Não foi possível ler as preferências; usando a última cópia salva"
+
+#: src/app.zig
+msgid "Preferences recovered from last saved copy"
+msgstr "Preferências recuperadas da última cópia salva"
+
+#: src/app.zig
+msgid "Preferences recovered; option '{option}' rejected: {error}"
+msgstr "Preferências recuperadas; opção '{option}' rejeitada: {error}"
+
+#: src/app.zig
+msgid "Preferences reset to defaults due to invalid configuration"
+msgstr "Preferências redefinidas para os padrões devido a uma configuração inválida"
+
+#: src/app.zig
+msgid "Preferences reset; option '{option}' rejected: {error}"
+msgstr "Preferências redefinidas; opção '{option}' rejeitada: {error}"
+
+#: src/app.zig
+msgid "Preferences saved"
+msgstr "Preferências salvas"
+
+#: src/app.zig
+msgid "Preferences saved. Some options apply after restart"
+msgstr "Preferências salvas. Algumas opções serão aplicadas após reiniciar"
+
+#: src/app.zig
+msgid "Preferences storage is unavailable."
+msgstr "Armazenamento de preferências indisponível."
+
+#: src/ui/settings_screen.zig
+msgid "Preferred audio languages"
+msgstr "Idiomas preferidos para áudio"
+
+#: src/ui/settings_screen.zig
+msgid "Preferred subtitle languages"
+msgstr "Idiomas preferidos para legendas"
+
+#: src/ui/settings_screen.zig
+msgid "Preserve pitch"
+msgstr "Preservar tom"
+
+#: src/ui/welcome.zig
+msgid "Press play, or open another video"
+msgstr "Pressione reproduzir ou abra outro vídeo"
+
+#: src/ui/control_bar.zig
+msgid "Previous"
+msgstr "Anterior"
+
+#: src/ui/settings_screen.zig
+msgid "Processing"
+msgstr "Processamento"
+
+#: src/ui/playlist_panel.zig
+msgid "Remove from playlist"
+msgstr "Remover da lista de reprodução"
+
+#: src/ui/settings_screen.zig
+msgid "Remove option"
+msgstr "Remover opção"
+
+#: src/app.zig
+msgid "Render context failed: {error}"
+msgstr "Falha no contexto de renderização: {error}"
+
+#: src/app.zig
+msgid "Reserved options cannot be overridden."
+msgstr "Opções reservadas não podem ser substituídas."
+
+#: src/ui/settings_screen.zig
+msgid "Ripple the played part of the seekbar. Reduced motion stops it."
+msgstr ""
+"Ondular a parte reproduzida da barra de busca. O movimento reduzido "
+"interrompe o efeito."
+
+#: src/ui/settings_screen.zig
+msgid "Rotate the video output."
+msgstr "Girar a saída de vídeo."
+
+#: src/ui/settings_screen.zig
+msgid "Rotate video"
+msgstr "Girar vídeo"
+
+#: src/ui/settings_screen.zig
+msgid "Rotation and motion interpolation."
+msgstr "Rotação e interpolação de movimento."
+
+#: src/ui/settings_screen.zig
+msgid "Saturation"
+msgstr "Saturação"
+
+#: src/ui/settings_screen.zig
+msgid "Save"
+msgstr "Salvar"
+
+#: src/ui/control_bar.zig
+msgid "Seek"
+msgstr "Buscar"
+
+#: src/ui/opacity_sample.zig src/ui/settings_screen.zig
+msgid "Seekbar wave"
+msgstr "Onda da barra de busca"
+
+#: src/ui/settings_screen.zig
+msgid "Seeking precision"
+msgstr "Precisão da busca"
+
+#: src/ui/opacity_sample.zig
+msgid "Settings"
+msgstr "Configurações"
+
+#: src/ui/settings_screen.zig
+msgid "Shift audio timing relative to video, in seconds."
+msgstr "Deslocar o tempo do áudio em relação ao vídeo, em segundos."
+
+#: src/ui/settings_screen.zig
+msgid "Shift subtitle timing relative to video, in seconds."
+msgstr "Deslocar o tempo das legendas em relação ao vídeo, em segundos."
+
+#: src/ui/top_bar.zig
+msgid "Show playlist"
+msgstr "Mostrar lista de reprodução"
+
+#: src/ui/settings_screen.zig
+msgid "Show them even though this desktop asks apps not to."
+msgstr ""
+"Mostrá-los mesmo que este ambiente de trabalho peça aos aplicativos para "
+"não exibi-los."
+
+#: src/ui/settings_screen.zig
+msgid "Shuffle files and loaded playlists."
+msgstr "Embaralhar arquivos e listas de reprodução carregadas."
+
+#: src/ui/settings_screen.zig
+msgid "Shuffle playlist on load"
+msgstr "Embaralhar lista de reprodução ao carregar"
+
+#: src/app.zig
+msgid "Speed: {speed}x"
+msgstr "Velocidade: {speed}x"
+
+#: src/ui/opacity_sample.zig src/ui/settings_screen.zig
+msgid "Start fullscreen"
+msgstr "Iniciar em tela cheia"
+
+#: src/ui/settings_screen.zig
+msgid "Start paused"
+msgstr "Iniciar pausado"
+
+#: src/ui/settings_screen.zig
+msgid "Start the window in fullscreen mode."
+msgstr "Iniciar a janela em modo de tela cheia."
+
+#: src/ui/settings_screen.zig
+msgid "Stereo"
+msgstr "Estéreo"
+
+#: src/ui/control_bar.zig
+msgid "Stop"
+msgstr "Parar"
+
+#: src/ui/settings_screen.zig
+msgid "Stop at end"
+msgstr "Parar no final"
+
+#: src/ui/settings_screen.zig
+msgid "Subtitle delay"
+msgstr "Atraso das legendas"
+
+#: src/ui/settings_screen.zig
+msgid "Subtitle delay relative to video."
+msgstr "Atraso das legendas em relação ao vídeo."
+
+#: src/ui/settings_screen.zig
+msgid "Subtitle display and track defaults."
+msgstr "Exibição de legendas e padrões de faixa."
+
+#: src/ui/settings_screen.zig
+msgid "Subtitle font size"
+msgstr "Tamanho da fonte das legendas"
+
+#: src/ui/settings_screen.zig
+msgid "Subtitle font size (1 to 9000)."
+msgstr "Tamanho da fonte das legendas (1 a 9000)."
+
+#: src/ui/settings_screen.zig
+msgid "Subtitle position"
+msgstr "Posição das legendas"
+
+#: src/app.zig
+msgid ""
+"Subtitle settings contain an invalid value; language lists are limited to "
+"256 bytes."
+msgstr ""
+"As configurações de legendas contêm um valor inválido; as listas de idiomas "
+"são limitadas a 256 bytes."
+
+#: src/ui/settings_screen.zig
+msgid "Subtitle size and vertical position."
+msgstr "Tamanho das legendas e posição vertical."
+
+#: src/ui/settings_screen.zig
+msgid "Subtitle vertical position (0 is top, 100 is bottom, up to 150)."
+msgstr "Posição vertical das legendas (0 é o topo, 100 é a parte inferior, até 150)."
+
+#: src/ui/control_bar.zig src/ui/settings_screen.zig
+msgid "Subtitles"
+msgstr "Legendas"
+
+#: src/app.zig
+msgid "Subtitles: {track}"
+msgstr "Legendas: {track}"
+
+#: src/ui/settings_screen.zig
+msgid "Sync and volume"
+msgstr "Sincronização e volume"
+
+#: src/ui/settings_screen.zig
+msgid "System GTK theme"
+msgstr "Tema GTK do sistema"
+
+#: src/bootstrap/i18n.zig
+msgid "System default"
+msgstr "Padrão do sistema"
+
+#: src/app.zig
+msgid "The operation failed."
+msgstr "A operação falhou."
+
+#: src/app.zig
+msgid "The render context could not be created; audio playback continues."
+msgstr ""
+"Não foi possível criar o contexto de renderização; a reprodução do áudio "
+"continua."
+
+#: src/ui/settings_screen.zig
+msgid "Theme"
+msgstr "Tema"
+
+#: src/ui/settings_screen.zig
+msgid ""
+"These options are passed directly to the player engine using the same "
+"option names and values as an mpv.conf line. They are saved in onda's "
+"preferences and apply only to onda; options managed by the pages above "
+"should be changed there. Options that cannot change while playing, and "
+"removed options, apply after restart."
+msgstr ""
+"Essas opções são passadas diretamente ao motor do reprodutor usando os "
+"mesmos nomes e valores de uma linha do mpv.conf. Elas são salvas nas "
+"preferências do Onda e valem apenas para o Onda; as opções gerenciadas "
+"pelas páginas acima devem ser alteradas nelas. Opções que não podem ser "
+"alteradas durante a reprodução e opções removidas são aplicadas após "
+"reiniciar."
+
+#: src/app.zig
+msgid ""
+"These preferences were saved by a newer onda version and were not changed."
+msgstr ""
+"Essas preferências foram salvas por uma versão mais recente do Onda e não "
+"foram alteradas."
+
+#: src/ui/settings_screen.zig
+msgid "Timing"
+msgstr "Sincronia"
+
+#: src/app.zig src/ui/settings_screen.zig
+msgid "Too many custom options."
+msgstr "Muitas opções personalizadas."
+
+#: src/app.zig src/ui/track_menu.zig
+msgid "Track"
+msgstr "Faixa"
+
+#: src/ui/settings_screen.zig
+msgid "Track defaults"
+msgstr "Padrões de faixa"
+
+#: src/app.zig src/ui/track_menu.zig
+msgid "Track {id}"
+msgstr "Faixa {id}"
+
+#: src/ui/settings_screen.zig
+msgid "Transform"
+msgstr "Transformação"
+
+#: src/ui/settings_screen.zig
+msgid "Unable to load custom options."
+msgstr "Não foi possível carregar as opções personalizadas."
+
+#: src/app.zig
+msgid "Unable to read custom options."
+msgstr "Não foi possível ler as opções personalizadas."
+
+#: src/app.zig
+msgid "Unable to save preferences: {error}"
+msgstr "Não foi possível salvar as preferências: {error}"
+
+#: src/ui/settings_screen.zig
+msgid "Unknown"
+msgstr "Desconhecido"
+
+#: src/app.zig
+msgid "Unmuted"
+msgstr "Com som"
+
+#: src/app.zig
+msgid "Unsupported file dropped"
+msgstr "Arquivo não suportado foi descartado"
+
+#: src/app.zig
+msgid "Unsupported preferences version."
+msgstr "Versão de preferências não suportada."
+
+#: src/ui/settings_screen.zig
+msgid "Upper limit for volume in percent (100 to 1000)."
+msgstr "Limite máximo de volume em porcentagem (100 a 1000)."
+
+#: src/app.zig
+msgid ""
+"Usage: onda [OPTIONS...] [FILES...]\n"
+"\n"
+"  --config-dir=DIR  Use DIR as XDG_CONFIG_HOME for this process\n"
+"  --help, -h        Show this help\n"
+"  --version         Show version\n"
+msgstr ""
+"Uso: onda [OPÇÕES...] [ARQUIVOS...]\n"
+"\n"
+"  --config-dir=DIR  Usa DIR como XDG_CONFIG_HOME neste processo\n"
+"  --help, -h        Mostra esta ajuda\n"
+"  --version         Mostra a versão\n"
+
+#: src/ui/settings_screen.zig
+msgid "Use fonts embedded in subtitle files."
+msgstr "Usar fontes incorporadas nos arquivos de legendas."
+
+#: src/ui/settings_screen.zig
+msgid ""
+"Use hardware video decoding when available; falls back to software if "
+"needed."
+msgstr ""
+"Usar decodificação de vídeo por hardware quando disponível; volta ao "
+"software se necessário."
+
+#: src/ui/opacity_sample.zig src/ui/settings_screen.zig
+msgid "Video"
+msgstr "Vídeo"
+
+#: src/ui/settings_screen.zig
+msgid "Video output and rendering."
+msgstr "Saída de vídeo e renderização."
+
+#: src/app.zig
+msgid "Video output unavailable"
+msgstr "Saída de vídeo indisponível"
+
+#: src/app.zig
+msgid "Video settings contain an invalid value."
+msgstr "As configurações de vídeo contêm um valor inválido."
+
+#: src/ui/control_bar.zig
+msgid "Volume"
+msgstr "Volume"
+
+#: src/app.zig
+msgid "Volume: {value}%"
+msgstr "Volume: {value}%"
+
+#: src/ui/settings_screen.zig
+msgid "Window and controls"
+msgstr "Janela e controles"
+
+#: src/ui/opacity_sample.zig src/ui/settings_screen.zig
+msgid "Window and interface preferences."
+msgstr "Preferências de janela e interface."
+
+#: src/ui/settings_screen.zig
+msgid "Window buttons"
+msgstr "Botões da janela"
+
+#: src/ui/opacity_sample.zig
+msgid "Your video"
+msgstr "Seu vídeo"
+
+#: src/ui/settings_screen.zig
+msgid "eng,jpn"
+msgstr "eng,jpn"
+
+#: src/main.zig
+msgid "onda: --config-dir requires a non-empty directory"
+msgstr "onda: --config-dir requer um diretório não vazio"
+
+#: src/main.zig
+msgid "onda: unable to determine working directory for --config-dir"
+msgstr "onda: não foi possível determinar o diretório de trabalho para --config-dir"
+
+#: src/main.zig
+msgid "onda: unable to resolve --config-dir"
+msgstr "onda: não foi possível resolver --config-dir"
+
+#: src/main.zig
+msgid "onda: unable to set XDG_CONFIG_HOME for --config-dir"
+msgstr "onda: não foi possível definir XDG_CONFIG_HOME para --config-dir"
+
+#: src/app.zig
+msgid ""
+"onda: unknown option: {option}\n"
+msgstr "onda: opção desconhecida: {option}\n"
