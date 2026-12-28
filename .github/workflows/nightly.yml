@@ -15,28 +15,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  validate:
-    name: Build and test all packages
-    uses: ./.github/workflows/ci.yml
-
-  publish:
-    name: Publish nightly prerelease
-    needs: validate
+  check:
+    name: Check whether main moved
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
+    timeout-minutes: 5
+    outputs:
+      unchanged: ${{ steps.check.outputs.unchanged }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Skip when the prerelease already covers HEAD
+      - name: Compare HEAD with the nightly tag
         id: check
         run: |
           tag='onda-nightly'
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           head=$(git rev-parse HEAD)
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
             tagged=$(git rev-parse "refs/tags/$tag^{commit}")
@@ -49,21 +43,30 @@ jobs:
             echo 'unchanged=false' >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Move the nightly tag to HEAD
-        if: steps.check.outputs.unchanged == 'false'
-        run: |
-          git tag -f "${{ steps.check.outputs.tag }}" HEAD
-          git push -f origin "refs/tags/${{ steps.check.outputs.tag }}"
+  validate:
+    name: Build and test all packages
+    needs: check
+    if: needs.check.outputs.unchanged == 'false'
+    uses: ./.github/workflows/ci.yml
 
-      - name: Create or refresh the prerelease
-        if: steps.check.outputs.unchanged == 'false'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  publish:
+    name: Move the nightly tag
+    needs: [check, validate]
+    # A manual run can select any branch; only the default branch may publish.
+    if: needs.check.outputs.unchanged == 'false' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Releases are immutable, which pins their tag to one commit, so the
+      # nightly stays a plain tag. The PKGBUILD consumes the tag only.
+      - name: Move the nightly tag to HEAD
         run: |
-          tag='${{ steps.check.outputs.tag }}'
-          notes="Nightly prerelease of $(git rev-parse --short HEAD) ($(date -u +%Y-%m-%d)). Validated by the Nightly workflow; not a release candidate."
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --prerelease --title 'Nightly prerelease' --notes "$notes"
-          else
-            gh release create "$tag" --prerelease --title 'Nightly prerelease' --notes "$notes"
-          fi
+          git tag -f onda-nightly HEAD
+          git push -f origin refs/tags/onda-nightly
