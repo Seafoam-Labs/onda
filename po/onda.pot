@@ -977,7 +977,7 @@ msgstr ""
 msgid "Upper limit for volume in percent (100 to 1000)."
 msgstr ""
 
-#: src/app.zig
+#: src/main.zig
 msgid ""
 "Usage: onda [OPTIONS...] [FILES...]\n"
 "\n"

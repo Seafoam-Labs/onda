@@ -9,7 +9,6 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const mpv = @import("mpv");
 const pearl = @import("pearl");
-const version = @import("version.zig");
 const cli = @import("bootstrap/cli.zig");
 const i18n = @import("bootstrap/i18n.zig");
 const pending = @import("bootstrap/pending.zig");
@@ -141,7 +140,6 @@ pub const App = struct {
             .style = undefined,
             .overlay_style = undefined,
         };
-        self.gtk_app.as(gio.Application).setVersion(version.string);
 
         // Register before creating the player, theme observer or MPRIS owner.
         // A remote second instance must only forward its command line; it must
@@ -542,11 +540,6 @@ pub const App = struct {
         defer self.allocator.free(args);
         for (raw_args[0..arg_count], 0..) |arg, index| {
             args[index] = std.mem.span(arg);
-        }
-
-        if (cli.wantsHelp(args)) {
-            command_line.printLiteral(i18n.tr("Usage: onda [OPTIONS...] [FILES...]\n\n  --config-dir=DIR  Use DIR as XDG_CONFIG_HOME for this process\n  --help, -h        Show this help\n  --version         Show version\n").ptr);
-            return 0;
         }
 
         self.showWindow();

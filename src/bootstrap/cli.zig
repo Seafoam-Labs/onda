@@ -47,13 +47,16 @@ pub const ParseResult = struct {
     }
 };
 
-pub fn wantsHelp(args: []const []const u8) bool {
+pub const InfoOption = enum { none, help, version };
+
+pub fn infoOption(args: anytype) InfoOption {
     for (args, 0..) |arg, index| {
         if (index == 0) continue;
         if (std.mem.eql(u8, arg, "--")) break;
-        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return true;
+        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return .help;
+        if (std.mem.eql(u8, arg, "--version")) return .version;
     }
-    return false;
+    return .none;
 }
 
 pub fn parse(allocator: std.mem.Allocator, args: []const []const u8, cwd: []const u8) !ParseResult {
@@ -135,13 +138,15 @@ test "cli records unknown options and honors --" {
     try std.testing.expectEqualStrings("/work/--not-an-option", result.files[1]);
 }
 
-test "cli detects help before --" {
+test "cli detects help and version before --" {
     const help_args = [_][]const u8{ "onda", "--help" };
     const short_help = [_][]const u8{ "onda", "-h" };
     const file_help = [_][]const u8{ "onda", "--", "--help" };
-    try std.testing.expect(wantsHelp(&help_args));
-    try std.testing.expect(wantsHelp(&short_help));
-    try std.testing.expect(!wantsHelp(&file_help));
+    const version_args = [_][]const u8{ "onda", "video.mkv", "--version" };
+    try std.testing.expectEqual(InfoOption.help, infoOption(&help_args));
+    try std.testing.expectEqual(InfoOption.help, infoOption(&short_help));
+    try std.testing.expectEqual(InfoOption.version, infoOption(&version_args));
+    try std.testing.expectEqual(InfoOption.none, infoOption(&file_help));
 }
 
 test "cli recognizes config-dir and resolves it against cwd" {
