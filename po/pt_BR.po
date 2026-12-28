@@ -311,10 +311,6 @@ msgstr "Fontes incorporadas"
 msgid "Enable frame interpolation for smoother motion."
 msgstr "Ativar a interpolação de quadros para um movimento mais suave."
 
-#: src/bootstrap/i18n.zig
-msgid "English"
-msgstr ""
-
 #: src/ui/settings_screen.zig
 msgid "Exact match"
 msgstr "Correspondência exata"

@@ -94,7 +94,8 @@ pub fn discoverLanguages(allocator: std.mem.Allocator, extra_code: ?[]const u8) 
         options.deinit(allocator);
     }
     try appendLanguageOption(allocator, &options, "", tr("System default"));
-    try appendLanguageOption(allocator, &options, "en", tr("English"));
+    // Language names are autonyms and stay untranslated.
+    try appendLanguageOption(allocator, &options, "en", "English");
 
     var roots = try collectLocaleRoots(allocator);
     defer {
