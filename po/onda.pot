@@ -702,7 +702,7 @@ msgid "Preferences saved"
 msgstr ""
 
 #: src/app.zig
-msgid "Preferences saved; some options apply after restart"
+msgid "Preferences saved. Some options apply after restart"
 msgstr ""
 
 #: src/app.zig

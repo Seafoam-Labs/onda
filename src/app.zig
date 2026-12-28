@@ -1592,7 +1592,7 @@ pub const App = struct {
         self.setSettingsVisible(false);
         self.toast.show(
             if (restart_needed)
-                i18n.tr("Preferences saved; some options apply after restart")
+                i18n.tr("Preferences saved. Some options apply after restart")
             else
                 i18n.tr("Preferences saved"),
             monotonicMs(),
