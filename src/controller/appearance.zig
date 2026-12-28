@@ -67,8 +67,9 @@ pub fn resolveTheme(
     };
 }
 
-pub fn fromPreferDark(prefer_dark: bool) Variant {
-    return if (prefer_dark) .dark else .light;
+/// Light text means a dark theme.
+pub fn fromTextColor(red: f32, green: f32, blue: f32) Variant {
+    return if (0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.5) .dark else .light;
 }
 
 pub fn scope(variant: Variant) [:0]const u8 {
@@ -187,9 +188,11 @@ pub fn parsePublished(allocator: std.mem.Allocator, bytes: []const u8) ParseErro
     return result;
 }
 
-test "appearance maps GTK prefer-dark to Pearl scope" {
-    try std.testing.expectEqual(Variant.dark, fromPreferDark(true));
-    try std.testing.expectEqual(Variant.light, fromPreferDark(false));
+test "appearance maps the GTK text color to Pearl scope" {
+    try std.testing.expectEqual(Variant.dark, fromTextColor(1, 1, 1));
+    try std.testing.expectEqual(Variant.dark, fromTextColor(0.8, 0.84, 0.96));
+    try std.testing.expectEqual(Variant.light, fromTextColor(0, 0, 0));
+    try std.testing.expectEqual(Variant.light, fromTextColor(0.18, 0.2, 0.21));
     try std.testing.expectEqualStrings("pearl-dark", scope(.dark));
     try std.testing.expectEqualStrings("pearl-light", scope(.light));
 }

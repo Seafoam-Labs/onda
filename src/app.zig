@@ -389,20 +389,17 @@ pub const App = struct {
         self.showWindow();
     }
 
-    fn preferDark(settings: *gtk.Settings) bool {
-        var value = gobject.ext.Value.new(bool);
-        defer value.unset();
-        gobject.Object.getProperty(
-            settings.as(gobject.Object),
-            gtk.Settings.properties.gtk_application_prefer_dark_theme.name,
-            &value,
-        );
-        return gobject.ext.Value.get(&value, bool);
+    /// Goes by the text color, since a dark theme does not have to set GTK's dark preference.
+    fn gtkVariant() appearance.Variant {
+        const probe = gtk.Window.new();
+        defer probe.destroy();
+        var text: gdk.RGBA = undefined;
+        probe.as(gtk.Widget).getColor(&text);
+        return appearance.fromTextColor(text.f_red, text.f_green, text.f_blue);
     }
 
     fn syncAppearance(self: *App) void {
-        const settings = self.gtk_settings orelse return;
-        const gtk_variant = appearance.fromPreferDark(preferDark(settings));
+        const gtk_variant = gtkVariant();
         const observed_variant = self.theme_observer.variant(gtk_variant);
         const mode = self.preferences.interface.theme;
         const resolved = appearance.resolveTheme(
@@ -525,8 +522,10 @@ pub const App = struct {
     fn onSettingsNotify(_: *gobject.Object, pspec: *gobject.ParamSpec, self: *App) callconv(.c) void {
         if (self.shutting_down) return;
         const name = std.mem.span(pspec.f_name orelse return);
-        if (!std.mem.eql(u8, name, gtk.Settings.properties.gtk_application_prefer_dark_theme.name)) return;
-        self.syncAppearance();
+        const theme_settings = [_][]const u8{ "gtk-theme-name", "gtk-application-prefer-dark-theme", "gtk-interface-color-scheme" };
+        for (theme_settings) |setting| {
+            if (std.mem.eql(u8, name, setting)) return self.syncAppearance();
+        }
     }
 
     fn onCommandLine(_: *gio.Application, command_line: *gio.ApplicationCommandLine, self: *App) callconv(.c) c_int {
