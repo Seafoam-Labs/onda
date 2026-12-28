@@ -1074,8 +1074,8 @@ pub const SettingsScreen = struct {
         }
     }
 
-    pub fn setColors(self: *SettingsScreen, colors: seek_line.Colors) void {
-        self.opacity_sample.setColors(colors);
+    pub fn setSampleColors(self: *SettingsScreen, colors: seek_line.Colors, over_video: bool) void {
+        self.opacity_sample.setColors(colors, over_video);
     }
 
     pub fn isVisible(self: *const SettingsScreen) bool {

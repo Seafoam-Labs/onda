@@ -3,28 +3,55 @@
 const std = @import("std");
 const gdk = @import("gdk4");
 const gtk = @import("gtk4");
+const pearl = @import("pearl");
+const appearance = @import("../controller/appearance.zig");
 
 /// libpearl 0.1.3 reserves USER+1 for components, USER+2 for the app sheet,
 /// and USER+3 for layers. Keep onda's per-widget overrides at the app sheet.
 pub const priority: c_uint = gtk.STYLE_PROVIDER_PRIORITY_USER + 2;
 
 /// `--onda-opacity` is the Controls opacity setting, `--onda-text-opacity` is for
-/// pages and menus, and `--onda-layer-opacity` for the panel on top of a page.
+/// pages, `--onda-layer-opacity` for the panel on top of a page, and
+/// `--onda-menu-opacity` for menus, which some compositors blend much brighter.
 /// The settings screen's sample has the unsaved values.
 const stylesheet =
     \\.onda-overlay {
     \\  --onda-opacity: 1;
     \\  --onda-text-opacity: 1;
     \\  --onda-layer-opacity: 1;
+    \\  --onda-menu-opacity: 1;
     \\  --onda-blur: none;
     \\  --onda-bar-blur: none;
-    \\  --onda-shadow: none;
+    \\  --onda-fade: 0;
+    \\  --onda-track: 0.24;
     \\}
-    \\.onda-top-bar,
-    \\.onda-control-row,
-    \\.onda-playlist-panel {
-    \\  text-shadow: var(--onda-shadow);
-    \\  -gtk-icon-shadow: var(--onda-shadow);
+    \\.onda-fades {
+    \\  opacity: var(--onda-fade);
+    \\}
+    \\.onda-fade {
+    \\  opacity: 0;
+    \\  transition: opacity 160ms ease-in;
+    \\}
+    \\.onda-fade.onda-fade-shown {
+    \\  opacity: 1;
+    \\  transition: opacity 200ms ease;
+    \\}
+    \\.onda-fade-top,
+    \\.onda-fade-bottom {
+    \\  min-height: 116px;
+    \\}
+    \\.onda-fade-top {
+    \\  background-image: linear-gradient(to bottom, var(--pearl-surface) 45%, alpha(var(--pearl-surface), 0.7) 62%, alpha(var(--pearl-surface), 0.25) 82%, alpha(var(--pearl-surface), 0));
+    \\}
+    \\.onda-fade-bottom {
+    \\  background-image: linear-gradient(to top, var(--pearl-surface) 55%, alpha(var(--pearl-surface), 0.7) 70%, alpha(var(--pearl-surface), 0.25) 86%, alpha(var(--pearl-surface), 0));
+    \\}
+    \\.onda-fade-side {
+    \\  min-width: 420px;
+    \\  background-image: linear-gradient(to left, var(--pearl-surface) 77%, alpha(var(--pearl-surface), 0.7) 84%, alpha(var(--pearl-surface), 0.25) 93%, alpha(var(--pearl-surface), 0));
+    \\}
+    \\.onda-fade-side:dir(rtl) {
+    \\  background-image: linear-gradient(to right, var(--pearl-surface) 77%, alpha(var(--pearl-surface), 0.7) 84%, alpha(var(--pearl-surface), 0.25) 93%, alpha(var(--pearl-surface), 0));
     \\}
     \\.onda-top-bar {
     \\  background: alpha(var(--pearl-container), var(--onda-opacity));
@@ -47,7 +74,7 @@ const stylesheet =
     \\.onda-overlay.onda-docked > .onda-control-bar {
     \\  --onda-opacity: 1;
     \\  --onda-bar-blur: none;
-    \\  --onda-shadow: none;
+    \\  --onda-track: 0.24;
     \\}
     \\.onda-top-bar .onda-top-bar-title {
     \\  font-weight: 600;
@@ -55,6 +82,7 @@ const stylesheet =
     \\}
     \\.onda-top-bar button.pearl-icon {
     \\  background: transparent;
+    \\  color: var(--pearl-text);
     \\  border: 1px solid transparent;
     \\  box-shadow: none;
     \\  min-width: 24px;
@@ -70,7 +98,6 @@ const stylesheet =
     \\.onda-top-bar button.pearl-icon:checked {
     \\  background: var(--pearl-primary-container);
     \\  color: var(--pearl-on-container);
-    \\  -gtk-icon-shadow: none;
     \\}
     \\.onda-top-bar windowcontrols {
     \\  margin: 0;
@@ -118,6 +145,7 @@ const stylesheet =
     \\}
     \\.onda-control-row button.pearl-icon:hover {
     \\  background: alpha(var(--pearl-text), 0.1);
+    \\  color: var(--pearl-text);
     \\}
     \\.onda-control-row button.pearl-icon:disabled {
     \\  background: transparent;
@@ -128,10 +156,10 @@ const stylesheet =
     \\.onda-control-row button.pearl-icon.pearl-media-primary {
     \\  padding: 9px;
     \\  margin: 0 4px;
-    \\  -gtk-icon-shadow: none;
     \\}
     \\.onda-control-row button.pearl-icon.pearl-media-primary:hover {
     \\  background: mix(var(--pearl-primary), var(--pearl-on-primary), 0.1);
+    \\  color: var(--pearl-on-primary);
     \\}
     \\.onda-time {
     \\  margin-left: 12px;
@@ -149,8 +177,7 @@ const stylesheet =
     \\}
     \\.onda-volume scale trough {
     \\  min-height: 4px;
-    \\  background: mix(var(--pearl-container), var(--pearl-text), 0.24);
-    \\  box-shadow: var(--onda-shadow);
+    \\  background: mix(var(--pearl-container), var(--pearl-text), var(--onda-track));
     \\}
     \\.onda-volume scale highlight {
     \\  min-height: 4px;
@@ -176,7 +203,7 @@ const stylesheet =
     \\  opacity: 0;
     \\}
     \\.onda-seek-bubble {
-    \\  background: alpha(var(--pearl-high), var(--onda-text-opacity));
+    \\  background: alpha(var(--pearl-high), var(--onda-menu-opacity));
     \\  color: var(--pearl-text);
     \\  border-radius: 8px;
     \\  padding: 3px 10px;
@@ -284,7 +311,13 @@ const stylesheet =
     \\  color: var(--pearl-primary);
     \\}
     \\.onda-track-popover > contents {
-    \\  background: alpha(var(--pearl-container), var(--onda-text-opacity));
+    \\  background: alpha(var(--pearl-container), var(--onda-menu-opacity));
+    \\}
+    \\.onda-track-popover .pearl-menu-item {
+    \\  background: transparent;
+    \\  border-color: transparent;
+    \\  box-shadow: none;
+    \\  color: var(--pearl-text);
     \\}
     \\.onda-track-popover .pearl-menu-item:hover {
     \\  background: alpha(var(--pearl-text), 0.1);
@@ -517,6 +550,7 @@ const stylesheet =
     \\.onda-opacity-picture {
     \\  border-radius: 14px;
     \\}
+    \\.pearl-reduced-motion .onda-fade,
     \\.pearl-reduced-motion .onda-top-bar,
     \\.pearl-reduced-motion .onda-control-bar,
     \\.pearl-reduced-motion .onda-playlist-panel,
@@ -527,26 +561,85 @@ const stylesheet =
     \\}
 ;
 
-/// How strong the shadow is that keeps text and icons readable at `opacity`.
-pub fn shadowStrength(opacity: f64) f64 {
-    return @max(0, 1 - opacity / 0.6);
+/// How much of the video a fade and the background on it cover together.
+const cover = 0.65;
+
+/// Height of the bottom fade where it is strong enough to dim subtitles.
+pub const fade_reach: c_int = 100;
+
+/// How strong a fade has to be for text on it and a background of `percent` opacity
+/// to be readable over any video.
+pub fn fadeStrength(percent: u8) f64 {
+    const opacity = @as(f64, @floatFromInt(percent)) / 100;
+    return if (opacity >= cover) 0 else 1 - (1 - cover) / (1 - opacity);
+}
+
+/// How far the empty part of a slider is from its background to its text color.
+/// Bright video behind the background needs more than the `solid` amount.
+pub fn trackAmount(solid: f64, opacity: f64) f64 {
+    return solid + 0.3 * @min(1, (1 - opacity) / (1 - cover));
+}
+
+/// Scope of the palette from `overVideo`.
+pub const over_video_class = "onda-over-video";
+
+/// Whether controls at `percent` opacity need the colors from `overVideo`: below
+/// half, a light background no longer makes up for dark text on dark video.
+pub fn needsOverVideo(palette: pearl.theme.Palette, percent: u8) bool {
+    if (percent >= 50) return false;
+    return !isBright(palette.text);
+}
+
+fn isBright(value: []const u8) bool {
+    var buffer: [64]u8 = undefined;
+    const text = std.mem.printSentinel(&buffer, "{s}", .{value}, 0) catch return true;
+    var color: gdk.RGBA = undefined;
+    if (color.parse(text.ptr) == 0) return true;
+    return appearance.fromTextColor(color.f_red, color.f_green, color.f_blue) == .dark;
+}
+
+/// The dark palette, with the accent of a light one if it has a bright color.
+pub fn overVideo(palette: pearl.theme.Palette) pearl.theme.Palette {
+    var result = pearl.theme.dark;
+    if (std.mem.eql(u8, palette.primary, pearl.theme.light.primary) or !isBright(palette.primary_container)) return result;
+    result.primary = palette.primary_container;
+    result.on_primary = palette.on_container;
+    result.primary_container = palette.primary;
+    result.on_container = palette.on_primary;
+    return result;
+}
+
+pub fn setOverVideo(widget: *gtk.Widget, on: bool) void {
+    if (on) widget.addCssClass(over_video_class) else widget.removeCssClass(over_video_class);
 }
 
 pub const OverlayStyle = struct {
     display: *gdk.Display,
     provider: *gtk.CssProvider,
-    /// Added after `provider`, so its values win at the same priority.
+    /// Added last, so its values win at the same priority.
     opacity_provider: *gtk.CssProvider,
     opacity: u8 = 100,
+    /// Has the palette of `over_video_class`.
+    palette_provider: *gtk.CssProvider,
     sample_opacity: u8 = 100,
 
     pub fn init(display: *gdk.Display) OverlayStyle {
         const provider = gtk.CssProvider.new();
         provider.loadFromString(stylesheet);
         gtk.StyleContext.addProviderForDisplay(display, provider.as(gtk.StyleProvider), priority);
+        const palette_provider = gtk.CssProvider.new();
+        gtk.StyleContext.addProviderForDisplay(display, palette_provider.as(gtk.StyleProvider), priority);
         const opacity_provider = gtk.CssProvider.new();
         gtk.StyleContext.addProviderForDisplay(display, opacity_provider.as(gtk.StyleProvider), priority);
-        return .{ .display = display, .provider = provider, .opacity_provider = opacity_provider };
+        return .{ .display = display, .provider = provider, .opacity_provider = opacity_provider, .palette_provider = palette_provider };
+    }
+
+    pub fn setPalette(self: *OverlayStyle, allocator: std.mem.Allocator, palette: pearl.theme.Palette) void {
+        const vars = pearl.theme.paletteVars(allocator, over_video_class, overVideo(palette)) catch return;
+        defer allocator.free(vars);
+        const sheet = allocator.dupeSentinel(u8, vars, 0) catch return;
+        defer allocator.free(sheet);
+        self.palette_provider.loadFromString(sheet);
     }
 
     /// The control strip draws its own background and is not styled here.
@@ -596,25 +689,25 @@ pub const OverlayStyle = struct {
         pub fn format(self: Values, writer: *std.Io.Writer) std.Io.Writer.Error!void {
             const opacity = @as(f64, @floatFromInt(self.percent)) / 100;
             // Halfway to solid, so pages of small text stay readable over the video.
-            try writer.print("--onda-opacity: {d:.2}; --onda-text-opacity: {d:.3}; --onda-layer-opacity: {d:.3};", .{
+            try writer.print("--onda-opacity: {d:.2}; --onda-text-opacity: {d:.3}; --onda-layer-opacity: {d:.3}; --onda-menu-opacity: {d:.3};", .{
                 opacity,
                 (1 + opacity) / 2,
                 (1 + 3 * opacity) / 4,
+                (9 + opacity) / 10,
             });
-            if (self.percent == 100) return writer.writeAll(" --onda-blur: none; --onda-bar-blur: none; --onda-shadow: none;");
+            if (self.percent == 100) return writer.writeAll(" --onda-blur: none; --onda-bar-blur: none; --onda-fade: 0; --onda-track: 0.24;");
             // The bar's blur goes away with its background.
-            try writer.print(" --onda-blur: blur(24px); --onda-bar-blur: blur({d}px);", .{@min(24, self.percent)});
-            const shadow = shadowStrength(opacity);
-            if (shadow == 0) return writer.writeAll(" --onda-shadow: none;");
-            try writer.writeAll(" --onda-shadow:");
-            for ([_][]const u8{ " 0 0 2px", ", 0 0 2px", ", 0 0 4px", ", 0 0 8px" }) |layer| {
-                try writer.print("{s} alpha(var(--pearl-container), {d:.2})", .{ layer, shadow });
-            }
-            try writer.writeAll(";");
+            try writer.print(" --onda-blur: blur(24px); --onda-bar-blur: blur({d}px); --onda-fade: {d:.3}; --onda-track: {d:.3};", .{
+                @min(24, self.percent),
+                fadeStrength(self.percent),
+                trackAmount(0.24, opacity),
+            });
         }
     };
 
     pub fn deinit(self: *OverlayStyle) void {
+        gtk.StyleContext.removeProviderForDisplay(self.display, self.palette_provider.as(gtk.StyleProvider));
+        self.palette_provider.unref();
         gtk.StyleContext.removeProviderForDisplay(self.display, self.opacity_provider.as(gtk.StyleProvider));
         self.opacity_provider.unref();
         gtk.StyleContext.removeProviderForDisplay(self.display, self.provider.as(gtk.StyleProvider));
@@ -625,9 +718,40 @@ pub const OverlayStyle = struct {
 test "opacity rules fit the buffer" {
     var buffer: [1024]u8 = undefined;
     const solid = try OverlayStyle.opacityCss(&buffer, 100, 100);
-    try std.testing.expect(std.mem.startsWith(u8, solid, ".onda-overlay { --onda-opacity: 1.00; --onda-text-opacity: 1.000; --onda-layer-opacity: 1.000; --onda-blur: none; --onda-bar-blur: none; --onda-shadow: none; }"));
+    try std.testing.expect(std.mem.startsWith(u8, solid, ".onda-overlay { --onda-opacity: 1.00; --onda-text-opacity: 1.000; --onda-layer-opacity: 1.000; --onda-menu-opacity: 1.000; --onda-blur: none; --onda-bar-blur: none; --onda-fade: 0; --onda-track: 0.24; }"));
     const clear = try OverlayStyle.opacityCss(&buffer, 0, 1);
-    try std.testing.expect(std.mem.startsWith(u8, clear, ".onda-overlay { --onda-opacity: 0.00; --onda-text-opacity: 0.500; --onda-layer-opacity: 0.250; --onda-blur: blur(24px); --onda-bar-blur: blur(0px); --onda-shadow: 0 0 2px"));
+    try std.testing.expect(std.mem.startsWith(u8, clear, ".onda-overlay { --onda-opacity: 0.00; --onda-text-opacity: 0.500; --onda-layer-opacity: 0.250; --onda-menu-opacity: 0.900; --onda-blur: blur(24px); --onda-bar-blur: blur(0px); --onda-fade: 0.650; --onda-track: 0.540;"));
+}
+
+test "only a light palette at low opacity changes over video" {
+    try std.testing.expect(needsOverVideo(pearl.theme.light, 0));
+    try std.testing.expect(needsOverVideo(pearl.theme.light, 49));
+    try std.testing.expect(!needsOverVideo(pearl.theme.light, 50));
+    try std.testing.expect(!needsOverVideo(pearl.theme.dark, 0));
+
+    try std.testing.expectEqualDeep(pearl.theme.dark, overVideo(pearl.theme.light));
+    var green = pearl.theme.light;
+    green.primary = "#006d3b";
+    green.primary_container = "#98f7b5";
+    const colors = overVideo(green);
+    try std.testing.expectEqualStrings(green.primary_container, colors.primary);
+    try std.testing.expectEqualStrings(pearl.theme.dark.text, colors.text);
+
+    green.primary_container = "#00391c";
+    try std.testing.expectEqualStrings(pearl.theme.dark.primary, overVideo(green).primary);
+}
+
+test "the fade makes up for a missing background" {
+    try std.testing.expectApproxEqAbs(0.65, fadeStrength(0), 0.001);
+    try std.testing.expectApproxEqAbs(0.3, fadeStrength(50), 0.001);
+    try std.testing.expectEqual(0, fadeStrength(65));
+    try std.testing.expectEqual(0, fadeStrength(100));
+}
+
+test "an empty track stands out more over video" {
+    try std.testing.expectEqual(0.3, trackAmount(0.3, 1));
+    try std.testing.expectApproxEqAbs(0.6, trackAmount(0.3, 0.65), 0.001);
+    try std.testing.expectApproxEqAbs(0.6, trackAmount(0.3, 0), 0.001);
 }
 
 test "overlay style declarations compile" {
