@@ -370,6 +370,7 @@ pub const App = struct {
         }
         if (self.ui_initialized) {
             self.setSubtitleShift(0);
+            self.savePosition();
             self.settings_screen.shutdown();
             self.top_bar.shutdown();
             self.control_bar.shutdown();
@@ -381,6 +382,17 @@ pub const App = struct {
             self.surface.beginShutdown();
         }
         self.player.beginShutdown();
+    }
+
+    /// Closing the video output ends a file without sound, and mpv then has no position left to save.
+    fn savePosition(self: *App) void {
+        const wanted = (self.player.getPropertyFlag("save-position-on-quit") catch null) orelse false;
+        if (!wanted) return;
+        self.player.command(&.{"write-watch-later-config"}) catch |err| {
+            std.log.warn("could not save the position: {s}", .{@errorName(err)});
+            return;
+        };
+        self.player.setPropertyFlag("save-position-on-quit", false) catch {};
     }
 
     fn requestShutdown(self: *App) void {
