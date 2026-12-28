@@ -1,7 +1,8 @@
 # Devario: nightly prerelease variant of the onda package. Tracks the rolling
-# `v<version>-nightly` prerelease tag published by the nightly workflow, not
-# main directly. Provides onda so dependencies resolve against the nightly
-# build; stable and legacy -git packages conflict so only one is installed.
+# `onda-nightly` prerelease tag published by .github/workflows/nightly.yml
+# (scheduled CI), not main directly. Provides onda so dependencies resolve
+# against the nightly build; stable and legacy -git packages conflict so only
+# one is installed.
 pkgname=onda-nightly
 pkgver=0.1.1
 pkgrel=1
@@ -17,12 +18,18 @@ provides=("onda=$pkgver")
 conflicts=('onda' 'onda-git')
 replaces=('onda-git')
 optdepends=('yt-dlp: extract video URLs for streaming sites')
-source=("onda::git+$url.git#tag=v$pkgver-nightly")
+source=("onda::git+$url.git#tag=onda-nightly")
 sha256sums=('SKIP')
 
 pkgver() {
     cd "$srcdir/onda"
-    printf '0.1.1.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+    # The base is the latest stable release tag (pre-release tags are
+    # skipped), so nightlies always sort below the next stable release and
+    # need no edit when it ships.
+    local tag
+    tag=$(git describe --tags --match 'v[0-9]*' --exclude '*-*' --abbrev=0)
+    printf '%s.r%s.g%s' "${tag#v}" \
+        "$(git rev-list --count "$tag..HEAD")" "$(git rev-parse --short HEAD)"
 }
 
 prepare() {
