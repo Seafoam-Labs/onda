@@ -68,6 +68,15 @@ pub const Surface = struct {
         if (self.rc != null and !self.shutting_down.load(.acquire)) self.area.queueRender();
     }
 
+    /// mpv drops the announcement of a frame that waits over 200 ms to be drawn,
+    /// and while paused it sends no other.
+    pub fn drawMissedFrame(self: *Surface) void {
+        if (self.has_frame or self.blank) return;
+        if (self.rc == null or self.shutting_down.load(.acquire)) return;
+        self.has_frame = true;
+        self.area.queueRender();
+    }
+
     pub fn clearUpdateCallback(self: *Surface) void {
         const rc = self.rc orelse return;
         if (!self.makeCurrent()) std.log.warn("clearing render update callback without current GL context", .{});

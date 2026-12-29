@@ -2140,6 +2140,7 @@ pub const App = struct {
             self.seek_restarted = false;
         }
         if (id == mpv.MPV_EVENT_PLAYBACK_RESTART) {
+            if (self.ui_initialized) self.surface.drawMissedFrame();
             if (self.seek_latched) self.seek_restarted = true;
             if (self.awaiting_playback_restart) {
                 self.awaiting_playback_restart = false;
