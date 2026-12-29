@@ -782,7 +782,7 @@ pub const App = struct {
         if (!self.seek_latched and self.seekbar.tick(now_ms)) {
             self.control_bar.updateSeekView(self.seekbar.view());
         }
-        if (self.visibility.tick(now_ms, self.seekbar.dragging or self.control_bar.menuOpen())) self.applyControlsVisibility();
+        if (self.visibility.tick(now_ms, self.seekbar.dragging or self.control_bar.menuOpen() or self.tabInBars())) self.applyControlsVisibility();
         self.toast.tick(now_ms);
         self.syncWelcome(now_ms);
         if (self.overlay) |overlay| {
@@ -1049,12 +1049,22 @@ pub const App = struct {
             root.addCssClass("onda-controls-hidden");
             root.setCanTarget(0);
             root.setCanFocus(0);
-            // The welcome screen keeps its own keyboard focus.
-            if (!self.settings_visible and (!self.welcome.shown or self.focusWithin(root))) {
+            // The welcome screen and the playlist keep their own keyboard focus.
+            const in_playlist = if (self.playlist_panel.root) |panel| self.playlist_visible and self.focusWithin(panel) else false;
+            if (!self.settings_visible and !in_playlist and (!self.welcome.shown or self.focusWithin(root))) {
                 const area = self.surface.area.as(gtk.Widget);
                 if (area.hasFocus() == 0) _ = area.grabFocus();
             }
         }
+    }
+
+    fn tabInBars(self: *App) bool {
+        if (!self.input.tab_browsing) return false;
+        const header = if (self.top_bar.header) |bar| bar.as(gtk.Widget) else null;
+        for ([_]?*gtk.Widget{ header, self.control_bar.root }) |bar| {
+            if (self.focusWithin(bar orelse continue)) return true;
+        }
+        return false;
     }
 
     fn focusWithin(self: *App, ancestor: *gtk.Widget) bool {
