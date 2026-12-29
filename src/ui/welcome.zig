@@ -19,6 +19,8 @@ pub const Handlers = struct {
     open_file: *const fn (context: *anyopaque) void,
     /// The tide has gone out and the seek line can take over.
     settled: *const fn (context: *anyopaque) void,
+    /// `hidesVideo` changed while the line moves.
+    video_hidden_changed: *const fn (context: *anyopaque) void,
 };
 
 /// Shown while nothing plays. The seek line stands at high tide with the app
@@ -120,6 +122,11 @@ pub const Welcome = struct {
         return self.shown or self.level > 0;
     }
 
+    /// Whether the welcome screen is more solid than the video behind it.
+    pub fn hidesVideo(self: *const Welcome) bool {
+        return self.level >= 0.5;
+    }
+
     pub fn setShown(self: *Welcome, shown: bool, animate: bool) void {
         if (self.shutting_down or self.shown == shown) return;
         const area = self.area orelse return;
@@ -166,8 +173,10 @@ pub const Welcome = struct {
 
     fn onTick(widget: *gtk.Widget, clock: *gdk.FrameClock, data: ?*anyopaque) callconv(.c) c_int {
         const self: *Welcome = @ptrCast(@alignCast(data orelse return 0));
+        const hid_video = self.hidesVideo();
         self.level = waterline.ease(self.level, self.target(), seek_line.frameSeconds(clock, &self.last_frame_us), 9);
         widget.queueDraw();
+        if (self.hidesVideo() != hid_video) self.handlers.video_hidden_changed(self.handlers.context);
         if (self.level != self.target()) return 1;
         self.tick_id = 0;
         self.last_frame_us = null;

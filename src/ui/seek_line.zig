@@ -98,6 +98,7 @@ pub const SeekLine = struct {
     }
 
     pub fn setColors(self: *SeekLine, colors: Colors) void {
+        if (std.meta.eql(self.colors, @as(?Colors, colors))) return;
         self.colors = colors;
         self.redraw();
     }
@@ -230,23 +231,13 @@ pub const SeekLine = struct {
         const active = self.position != null and (self.hover != null or self.dragging);
         const thickness: f64 = if (active) 5 else 3;
         const radius: f64 = if (active) 9 else 7;
-        const shadow = overlay_style.shadowStrength(self.opacity);
-        if (shadow > 0) {
-            setSource(cr, colors.container, shadow * 0.2);
-            for ([_]f64{ 1, 2, 3 }) |spread| {
-                self.fillLine(cr, 0, w, head, thickness + 2 * spread);
-                if (self.position == null) continue;
-                cr.arc(head, headroom + self.wave.offset(head, head), radius + spread, 0, std.math.tau);
-                cr.fill();
-            }
-        }
-        setSource(cr, colors.muted(0.3), 1);
+        setSource(cr, colors.muted(@floatCast(overlay_style.trackAmount(0.3, self.opacity))), 1);
         self.fillLine(cr, head, w, head, thickness);
         if (self.position == null) return;
 
         if (self.hover) |hover| {
             if (hover * w > head) {
-                setSource(cr, colors.muted(0.62), 1);
+                setSource(cr, colors.muted(@floatCast(overlay_style.trackAmount(0.62, self.opacity))), 1);
                 self.fillLine(cr, head, hover * w, head, thickness);
             }
         }

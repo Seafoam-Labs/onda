@@ -32,6 +32,7 @@ const mpris = @import("mpris.zig");
 const player = @import("player/player.zig");
 const control_bar = @import("ui/control_bar.zig");
 const input = @import("ui/input.zig");
+const fades = @import("ui/fades.zig");
 const overlay_style = @import("ui/overlay_style.zig");
 const playlist_panel = @import("ui/playlist_panel.zig");
 const settings_screen = @import("ui/settings_screen.zig");
@@ -77,6 +78,7 @@ pub const App = struct {
     playlist_panel: playlist_panel.PlaylistPanel = .{},
     playlist_visible: bool = false,
     welcome: welcome.Welcome = .{},
+    fades: fades.Fades = .{},
     welcome_after_ms: i64 = 0,
     playback_started: bool = false,
     subtitle_offset: i64 = 0,
@@ -379,6 +381,7 @@ pub const App = struct {
             self.control_bar.shutdown();
             self.playlist_panel.shutdown();
             self.welcome.shutdown();
+            self.fades.shutdown();
             self.status_overlay.shutdown();
             self.toast.shutdown();
             self.input.shutdown();
@@ -474,24 +477,60 @@ pub const App = struct {
     /// Hands the palette, motion and opacity settings to the parts Onda draws itself.
     fn syncChromeAppearance(self: *App) void {
         if (self.window == null) return;
-        const palette: pearl.theme.Palette = if (self.appearance_palette) |*stored|
+        const palette = self.currentPalette();
+        const colors = seek_line.Colors.fromPalette(palette);
+        self.overlay_style.setPalette(self.allocator, palette);
+        self.control_bar.setWaveEnabled(self.preferences.interface.seek_wave and !self.appearance_reduced_motion);
+        self.syncOpacity();
+        self.welcome.setColors(colors);
+        self.welcome.setReducedMotion(self.appearance_reduced_motion);
+        self.syncSampleColors();
+    }
+
+    fn currentPalette(self: *const App) pearl.theme.Palette {
+        return if (self.appearance_palette) |*stored|
             stored.toPearl()
         else switch (self.appearance) {
             .dark => pearl.theme.dark,
             .light => pearl.theme.light,
         };
-        const colors = seek_line.Colors.fromPalette(palette);
-        self.control_bar.setColors(colors);
-        self.control_bar.setWaveEnabled(self.preferences.interface.seek_wave and !self.appearance_reduced_motion);
-        self.syncOpacity();
-        self.welcome.setColors(colors);
-        self.welcome.setReducedMotion(self.appearance_reduced_motion);
-        self.settings_screen.setColors(colors);
+    }
+
+    /// The settings screen's sample follows the slider before the value is saved.
+    fn syncSampleColors(self: *App) void {
+        const palette = self.currentPalette();
+        const over_video = overlay_style.needsOverVideo(palette, self.overlay_style.sample_opacity);
+        const shown = if (over_video) overlay_style.overVideo(palette) else palette;
+        self.settings_screen.setSampleColors(seek_line.Colors.fromPalette(shown), over_video);
+    }
+
+    /// Docked bars and the welcome screen have their own background instead of the video.
+    fn syncOverVideo(self: *App) void {
+        const palette = self.currentPalette();
+        const percent = self.preferences.interface.controls_opacity;
+        const docked = self.barsDocked();
+        const over_video = overlay_style.needsOverVideo(palette, percent) and !self.welcome.hidesVideo();
+        const bars = over_video and !docked;
+        const header = if (self.top_bar.header) |bar| bar.as(gtk.Widget) else null;
+        const bubble = if (self.control_bar.seek_bubble) |label| label.as(gtk.Widget) else null;
+        for ([_]?*gtk.Widget{ header, self.control_bar.root, bubble }) |widget| {
+            if (widget) |bar| overlay_style.setOverVideo(bar, bars);
+        }
+        if (self.playlist_panel.root) |panel| overlay_style.setOverVideo(panel, over_video);
+        if (self.fades.root) |root| overlay_style.setOverVideo(root, over_video);
+        const faded = overlay_style.fadeStrength(percent) > 0;
+        const bars_faded = faded and !docked and !self.welcome.hidesVideo();
+        self.fades.setShown(.top, bars_faded and self.top_bar.shown);
+        self.fades.setShown(.bottom, bars_faded and self.control_bar.line.shown);
+        self.fades.setShown(.side, faded and self.playlist_visible and !self.settings_visible);
+        const shown = if (bars) overlay_style.overVideo(palette) else palette;
+        self.control_bar.setColors(seek_line.Colors.fromPalette(shown));
     }
 
     fn syncOpacity(self: *App) void {
         const percent = self.preferences.interface.controls_opacity;
         self.overlay_style.setOpacity(percent);
+        self.syncOverVideo();
         const docked = self.barsDocked();
         const strip_opacity = if (docked) 1 else @as(f64, @floatFromInt(percent)) / 100;
         self.control_bar.setOpacity(strip_opacity);
@@ -631,6 +670,7 @@ pub const App = struct {
             .context = @ptrCast(self),
             .open_file = onOpenFileAction,
             .settled = onWelcomeSettled,
+            .video_hidden_changed = onWelcomeVideoHiddenChanged,
         });
         const bar_widget = self.control_bar.init(self.allocator, self.controlBarHandlers());
         const bar_motion = gtk.EventControllerMotion.new();
@@ -639,6 +679,9 @@ pub const App = struct {
         _ = gtk.EventControllerMotion.signals.motion.connect(bar_motion, *App, onControlsMotion, self, .{});
         _ = gtk.EventControllerMotion.signals.leave.connect(bar_motion, *App, onControlsLeave, self, .{});
         bar_widget.addController(bar_motion.as(gtk.EventController));
+        const fades_widget = self.fades.init();
+        overlay.addOverlay(fades_widget);
+        overlay.setMeasureOverlay(fades_widget, 0);
         const panel_widget = self.playlist_panel.init(self.allocator, self.playlistPanelHandlers());
         const panel_motion = gtk.EventControllerMotion.new();
         panel_motion.as(gtk.EventController).setPropagationPhase(.capture);
@@ -804,8 +847,10 @@ pub const App = struct {
         const height: f64 = @floatFromInt(self.surface.area.as(gtk.Widget).getHeight());
         const covered = self.control_bar.line.shown and !self.barsDocked() and !self.settings_visible;
         const kind = if (covered) self.cache.tracks.shownSubtitle() else null;
-        self.setSubtitleOffset(if (kind == .plain) waterline.subtitleOffset(control_bar.strip_height, height) else 0);
-        self.setSubtitleShift(if (kind == .styled or kind == .image) waterline.subtitleShift(control_bar.strip_height, height) else 0);
+        const faded = overlay_style.fadeStrength(self.preferences.interface.controls_opacity) > 0;
+        const strip: f64 = @floatFromInt(if (faded) overlay_style.fade_reach else control_bar.strip_height);
+        self.setSubtitleOffset(if (kind == .plain) waterline.subtitleOffset(strip, height) else 0);
+        self.setSubtitleShift(if (kind == .styled or kind == .image) waterline.subtitleShift(strip, height) else 0);
     }
 
     /// The user can set the offset too, so this adds to their value instead of replacing it.
@@ -872,9 +917,15 @@ pub const App = struct {
         self.applyControlsVisibility();
     }
 
+    fn onWelcomeVideoHiddenChanged(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        self.syncOverVideo();
+    }
+
     fn onWelcomeSettled(context: *anyopaque) void {
         const self = actionApp(context) orelse return;
         self.control_bar.setSubmerged(false);
+        self.syncOverVideo();
     }
 
     fn syncTitle(self: *App) void {
@@ -1309,6 +1360,7 @@ pub const App = struct {
     fn onSettingsOpacityChanged(context: *anyopaque, percent: u8) void {
         const self = actionApp(context) orelse return;
         self.overlay_style.setSampleOpacity(percent);
+        self.syncSampleColors();
     }
 
     fn onSettingsToggle(context: *anyopaque) void {
@@ -1905,6 +1957,7 @@ pub const App = struct {
                 self.panel_hovered = false;
                 self.refreshPointerOverControls();
             }
+            self.syncOverVideo();
         }
         self.top_bar.setPlaylistOpen(visible and !self.settings_visible);
         if (visible and !self.settings_visible) {
@@ -2087,6 +2140,7 @@ pub const App = struct {
             self.seek_restarted = false;
         }
         if (id == mpv.MPV_EVENT_PLAYBACK_RESTART) {
+            if (self.ui_initialized) self.surface.drawMissedFrame();
             if (self.seek_latched) self.seek_restarted = true;
             if (self.awaiting_playback_restart) {
                 self.awaiting_playback_restart = false;
