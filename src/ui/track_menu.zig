@@ -17,6 +17,9 @@ const off_marker: usize = 1;
 /// Clears the seek line above the button.
 const menu_offset = -22;
 const check_icon = "pearl-emblem-ok-symbolic";
+const menu_width: c_int = 220;
+/// Room for about ten rows before the popover starts scrolling.
+const max_content_height: c_int = 320;
 
 fn encodeId(id: ?i64) ?*anyopaque {
     if (id) |value| {
@@ -56,7 +59,16 @@ pub const TrackMenu = struct {
         const content = pearl.widgets.column(2);
         const content_widget = content.as(gtk.Widget);
         content_widget.addCssClass("onda-track-menu");
-        content_widget.setSizeRequest(220, -1);
+        content_widget.setSizeRequest(menu_width, -1);
+
+        const scroll = gtk.ScrolledWindow.new();
+        scroll.setPolicy(.never, .automatic);
+        scroll.setOverlayScrolling(0);
+        scroll.setPropagateNaturalWidth(1);
+        scroll.setPropagateNaturalHeight(1);
+        scroll.setMaxContentWidth(menu_width);
+        scroll.setMaxContentHeight(max_content_height);
+        scroll.setChild(content_widget);
 
         const popover = gtk.Popover.new();
         popover.as(gtk.Widget).setParent(button.as(gtk.Widget));
@@ -65,7 +77,7 @@ pub const TrackMenu = struct {
         popover.setPosition(.top);
         popover.setOffset(0, menu_offset);
         popover.setAutohide(1);
-        popover.setChild(content_widget);
+        popover.setChild(scroll.as(gtk.Widget));
         _ = gtk.Popover.signals.closed.connect(popover, *TrackMenu, onClosed, self, .{});
 
         self.button = button;
