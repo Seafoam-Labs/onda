@@ -38,6 +38,8 @@ pub const ControlBar = struct {
     root: ?*gtk.Widget = null,
     line: seek_line.SeekLine = .{},
     seek_scale: ?*gtk.Scale = null,
+    seek_text: [36]u8 = undefined,
+    seek_text_len: usize = 0,
     seek_hit: ?*gtk.Widget = null,
     seek_elapsed_label: ?*gtk.Label = null,
     seek_duration_label: ?*gtk.Label = null,
@@ -434,7 +436,22 @@ pub const ControlBar = struct {
             };
             label.setText(text.ptr);
         }
+        self.syncSeekText();
         self.updateSeekTarget();
+    }
+
+    /// Screen readers get the shown time instead of the fraction.
+    fn syncSeekText(self: *ControlBar) void {
+        const scale = (self.seek_scale orelse return).as(gtk.Accessible);
+        const elapsed = std.mem.span((self.seek_elapsed_label orelse return).getText());
+        const duration = std.mem.span((self.seek_duration_label orelse return).getText());
+        var buffer: [36]u8 = undefined;
+        const text = formatZ(&buffer, "{s}{s}", .{ elapsed, duration }) orelse return;
+        if (std.mem.eql(u8, text, self.seek_text[0..self.seek_text_len])) return;
+        @memcpy(self.seek_text[0..text.len], text);
+        self.seek_text_len = text.len;
+        if (text.len == 0) return scale.resetProperty(.value_text);
+        scale.updateProperty(.value_text, text.ptr, @as(c_int, -1));
     }
 
     fn seekFraction(self: *ControlBar, x: f64) ?f64 {

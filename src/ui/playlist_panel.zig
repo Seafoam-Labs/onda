@@ -513,6 +513,7 @@ pub const PlaylistPanel = struct {
         parts.title.setText(text);
         parts.title.as(gtk.Widget).setTooltipText(text);
         item.setAccessibleLabel(text);
+        parts.remove.as(gtk.Accessible).updateProperty(.description, text, @as(c_int, -1));
     }
 
     fn onRowStateChanged(holder: *gtk.Widget, _: gtk.StateFlags, _: ?*anyopaque) callconv(.c) void {

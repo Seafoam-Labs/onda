@@ -8,6 +8,8 @@ const glib = @import("glib2");
 const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const mpv = @import("mpv");
+const pearl = @import("pearl");
+const i18n = @import("../bootstrap/i18n.zig");
 const player = @import("../player/player.zig");
 
 extern var epoxy_eglGetProcAddress: *const fn (name: [*:0]const u8) callconv(.c) ?*anyopaque;
@@ -43,6 +45,9 @@ pub const Surface = struct {
         self.area.setAllowedApis(.{ .gl = true, .gles = true });
         self.area.setAutoRender(0);
         const widget = self.area.as(gtk.Widget);
+        // The default role takes no name.
+        widget.as(gobject.Object).set("accessible-role", @as(c_int, @backingInt(gtk.AccessibleRole.group)), @as(?*anyopaque, null));
+        pearl.widgets.name(widget, i18n.tr("Video").ptr);
         widget.setHexpand(1);
         widget.setVexpand(1);
         _ = gtk.Widget.signals.realize.connect(widget, *Surface, widgetRealize, self, .{});
