@@ -15,6 +15,12 @@ pub const priority: c_uint = gtk.STYLE_PROVIDER_PRIORITY_USER + 2;
 /// `--onda-menu-opacity` for menus, which some compositors blend much brighter.
 /// The settings screen's sample has the unsaved values.
 const stylesheet =
+    \\.onda-window {
+    \\  background: transparent;
+    \\}
+    \\.onda-window.onda-window-opaque {
+    \\  background: var(--pearl-surface);
+    \\}
     \\.onda-overlay {
     \\  --onda-opacity: 1;
     \\  --onda-text-opacity: 1;
@@ -311,10 +317,10 @@ const stylesheet =
     \\  color: var(--pearl-primary);
     \\}
     \\.onda-track-popover {
-    \\  --onda-menu-opacity: 1;
+    \\  --onda-opacity: 1;
     \\}
     \\.onda-track-popover > contents {
-    \\  background: alpha(var(--pearl-container), var(--onda-menu-opacity));
+    \\  background: alpha(var(--pearl-container), var(--onda-opacity));
     \\}
     \\.onda-track-popover scrolledwindow,
     \\.onda-track-popover scrolledwindow > viewport,
@@ -673,21 +679,17 @@ pub const OverlayStyle = struct {
     fn opacityCss(buffer: []u8, percent: u8, sample_percent: u8) ![:0]const u8 {
         // GTK before 4.22 ignores backdrop-filter. It has no effect on a widget that
         // is fading, so the settings screen's children fade and the top bar only slides.
-        // The popover is its own surface, so it sets its opacity on the popover
-        // itself rather than inheriting it from .onda-overlay through the button.
-        // Compositors blend that surface in linear light, which makes the dark menu
-        // lighter than the bars at the same alpha; bend the curve so it matches
-        // their visible darkness while still following the controls opacity.
+        // The popover is its own surface, so it takes the controls opacity itself
+        // rather than inheriting it from .onda-overlay through the button.
         const opacity = @as(f64, @floatFromInt(percent)) / 100;
-        const menu_opacity = 1 - std.math.pow(f64, 1 - opacity, 1.8);
         return std.mem.printSentinel(
             buffer,
             ".onda-overlay {{ {f} }}\n" ++
-                ".onda-track-popover {{ --onda-menu-opacity: {d:.3}; }}\n" ++
+                ".onda-track-popover {{ --onda-opacity: {d:.2}; }}\n" ++
                 ".onda-opacity-sample {{ {f} }}\n{s}",
             .{
                 Values{ .percent = percent },
-                menu_opacity,
+                opacity,
                 Values{ .percent = sample_percent },
                 if (percent < 100)
                     // Muted text is too faint over the video.
@@ -736,12 +738,12 @@ test "opacity rules fit the buffer" {
     var buffer: [1024]u8 = undefined;
     const solid = try OverlayStyle.opacityCss(&buffer, 100, 100);
     try std.testing.expect(std.mem.startsWith(u8, solid, ".onda-overlay { --onda-opacity: 1.00; --onda-text-opacity: 1.000; --onda-layer-opacity: 1.000; --onda-menu-opacity: 1.000; --onda-blur: none; --onda-bar-blur: none; --onda-fade: 0; --onda-track: 0.24; }"));
-    try std.testing.expect(std.mem.indexOf(u8, solid, ".onda-track-popover { --onda-menu-opacity: 1.000; }") != null);
+    try std.testing.expect(std.mem.indexOf(u8, solid, ".onda-track-popover { --onda-opacity: 1.00; }") != null);
     const clear = try OverlayStyle.opacityCss(&buffer, 0, 1);
     try std.testing.expect(std.mem.startsWith(u8, clear, ".onda-overlay { --onda-opacity: 0.00; --onda-text-opacity: 0.500; --onda-layer-opacity: 0.250; --onda-menu-opacity: 0.900; --onda-blur: blur(24px); --onda-bar-blur: blur(0px); --onda-fade: 0.650; --onda-track: 0.540;"));
-    try std.testing.expect(std.mem.indexOf(u8, clear, ".onda-track-popover { --onda-menu-opacity: 0.000; }") != null);
+    try std.testing.expect(std.mem.indexOf(u8, clear, ".onda-track-popover { --onda-opacity: 0.00; }") != null);
     const medium = try OverlayStyle.opacityCss(&buffer, 80, 80);
-    try std.testing.expect(std.mem.indexOf(u8, medium, ".onda-track-popover { --onda-menu-opacity: 0.945; }") != null);
+    try std.testing.expect(std.mem.indexOf(u8, medium, ".onda-track-popover { --onda-opacity: 0.80; }") != null);
 }
 
 test "only a light palette at low opacity changes over video" {
