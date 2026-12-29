@@ -996,7 +996,7 @@ msgid ""
 "needed."
 msgstr ""
 
-#: src/ui/opacity_sample.zig src/ui/settings_screen.zig
+#: src/ui/opacity_sample.zig src/ui/settings_screen.zig src/ui/surface.zig
 msgid "Video"
 msgstr ""
 

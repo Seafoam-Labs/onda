@@ -194,6 +194,9 @@ pub const Input = struct {
     /// Set by Tab and cleared by a click, so Enter and Space press a button
     /// only when it was reached from the keyboard.
     tab_focus: bool = false,
+    /// Set by Tab until a click or a button press: the user is still looking for a
+    /// button, so the controls should not hide.
+    tab_browsing: bool = false,
 
     pub fn init(self: *Input, allocator: std.mem.Allocator, owner: *player.Player, window: *gtk.Window, area: *gtk.GLArea) void {
         self.* = .{
@@ -297,6 +300,7 @@ pub const Input = struct {
 
     fn onWindowPressed(_: *gtk.GestureClick, _: c_int, _: f64, _: f64, self: *Input) callconv(.c) void {
         self.tab_focus = false;
+        self.tab_browsing = false;
     }
 
     fn buttonHasTabFocus(self: *Input) bool {
@@ -451,13 +455,17 @@ pub const Input = struct {
         if (!self.key_forwarding_enabled) return 0;
         if (focusTraversalKey(keyval, state)) {
             self.tab_focus = true;
+            self.tab_browsing = true;
             return 0;
         }
         if (isModifierKey(keyval)) return 1;
         for (self.held.items) |held| {
             if (matchesKey(held, keyval, keycode)) return 1;
         }
-        if (buttonKey(keyval, state) and self.buttonHasTabFocus()) return 0;
+        if (buttonKey(keyval, state) and self.buttonHasTabFocus()) {
+            self.tab_browsing = false;
+            return 0;
+        }
         var name_buf: [64]u8 = undefined;
         const name = keyName(&name_buf, keyval, state) orelse return 1;
         if (self.held.items.len >= 16) return 1;
