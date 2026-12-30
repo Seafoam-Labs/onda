@@ -13,10 +13,14 @@ pub const Handlers = struct {
 };
 
 const item_data_key: [:0]const u8 = "onda-track-id";
+const open_class = "onda-track-popover-open";
 const off_marker: usize = 1;
 /// Clears the seek line above the button.
 const menu_offset = -22;
 const check_icon = "pearl-emblem-ok-symbolic";
+const menu_width: c_int = 220;
+/// Room for about ten rows before the popover starts scrolling.
+const max_content_height: c_int = 320;
 
 fn encodeId(id: ?i64) ?*anyopaque {
     if (id) |value| {
@@ -56,7 +60,16 @@ pub const TrackMenu = struct {
         const content = pearl.widgets.column(2);
         const content_widget = content.as(gtk.Widget);
         content_widget.addCssClass("onda-track-menu");
-        content_widget.setSizeRequest(220, -1);
+        content_widget.setSizeRequest(menu_width, -1);
+
+        const scroll = gtk.ScrolledWindow.new();
+        scroll.setPolicy(.never, .automatic);
+        scroll.setOverlayScrolling(0);
+        scroll.setPropagateNaturalWidth(1);
+        scroll.setPropagateNaturalHeight(1);
+        scroll.setMaxContentWidth(menu_width);
+        scroll.setMaxContentHeight(max_content_height);
+        scroll.setChild(content_widget);
 
         const popover = gtk.Popover.new();
         popover.as(gtk.Widget).setParent(button.as(gtk.Widget));
@@ -65,7 +78,7 @@ pub const TrackMenu = struct {
         popover.setPosition(.top);
         popover.setOffset(0, menu_offset);
         popover.setAutohide(1);
-        popover.setChild(content_widget);
+        popover.setChild(scroll.as(gtk.Widget));
         _ = gtk.Popover.signals.closed.connect(popover, *TrackMenu, onClosed, self, .{});
 
         self.button = button;
@@ -146,8 +159,9 @@ pub const TrackMenu = struct {
         content.append(item.button.as(gtk.Widget));
     }
 
-    fn onClosed(_: *gtk.Popover, self: *TrackMenu) callconv(.c) void {
+    fn onClosed(popover: *gtk.Popover, self: *TrackMenu) callconv(.c) void {
         self.open = false;
+        popover.as(gtk.Widget).removeCssClass(open_class);
     }
 
     fn onButtonClicked(_: *gtk.Button, self: *TrackMenu) callconv(.c) void {
@@ -158,7 +172,16 @@ pub const TrackMenu = struct {
             return;
         }
         self.open = true;
+        const widget = popover.as(gtk.Widget);
+        widget.removeCssClass(open_class);
         popover.popup();
+        if (!self.reducedMotion()) widget.addCssClass(open_class);
+    }
+
+    fn reducedMotion(self: *const TrackMenu) bool {
+        const button = self.button orelse return false;
+        const root = button.as(gtk.Widget).getRoot() orelse return false;
+        return root.as(gtk.Widget).hasCssClass("pearl-reduced-motion") != 0;
     }
 
     fn onItemClicked(button: *gtk.Button, self: *TrackMenu) callconv(.c) void {
