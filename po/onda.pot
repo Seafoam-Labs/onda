@@ -113,10 +113,6 @@ msgstr ""
 msgid "Always precise"
 msgstr ""
 
-#: src/ui/settings_screen.zig
-msgid "Always visible"
-msgstr ""
-
 #: src/app.zig
 msgid "An option managed by Settings cannot also appear in custom options."
 msgstr ""
@@ -179,16 +175,8 @@ msgstr ""
 msgid "Auto (safe)"
 msgstr ""
 
-#: src/ui/settings_screen.zig
-msgid "Auto-hide"
-msgstr ""
-
 #: src/ui/opacity_sample.zig
 msgid "Auto-hide cursor"
-msgstr ""
-
-#: src/ui/settings_screen.zig
-msgid "Auto-hide in fullscreen only"
 msgstr ""
 
 #: src/ui/settings_screen.zig
@@ -364,12 +352,6 @@ msgstr ""
 
 #: src/ui/top_bar.zig
 msgid "Hide playlist"
-msgstr ""
-
-#: src/ui/settings_screen.zig
-msgid ""
-"Hide the top and bottom bars after inactivity, or keep the video between "
-"them."
 msgstr ""
 
 #: src/ui/settings_screen.zig
@@ -627,10 +609,6 @@ msgstr ""
 
 #: src/ui/opacity_sample.zig src/ui/settings_screen.zig
 msgid "Player"
-msgstr ""
-
-#: src/ui/settings_screen.zig
-msgid "Player bars"
 msgstr ""
 
 #: src/app.zig

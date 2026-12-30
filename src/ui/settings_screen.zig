@@ -14,7 +14,6 @@ const opacity_sample = @import("opacity_sample.zig");
 const seek_line = @import("seek_line.zig");
 
 const theme_modes = [_]appearance.ThemeMode{ .follow_pearl, .light, .dark, .native_gtk };
-const controls_hide_modes = [_]settings.ControlsHide{ .always, .fullscreen_only, .never };
 
 pub const Handlers = struct {
     context: *anyopaque,
@@ -236,7 +235,6 @@ pub const SettingsScreen = struct {
     theme_dropdown: ?*gtk.DropDown = null,
     language_dropdown: ?*gtk.DropDown = null,
     language_choices: []i18n.LanguageOption = &.{},
-    controls_hide_dropdown: ?*gtk.DropDown = null,
     seek_wave_switch: ?*gtk.Switch = null,
     window_buttons_switch: ?*gtk.Switch = null,
     window_buttons_row: ?*gtk.Widget = null,
@@ -712,23 +710,6 @@ pub const SettingsScreen = struct {
             i18n.tr("How the window, bars and cursor behave."),
         );
 
-        const controls_labels = [_][:0]const u8{
-            i18n.tr("Auto-hide"),
-            i18n.tr("Auto-hide in fullscreen only"),
-            i18n.tr("Always visible"),
-        };
-        const controls_dropdown = buildMenuDropDown(&controls_labels);
-        controls_dropdown.as(gtk.Widget).setHalign(.end);
-        controls_dropdown.as(gtk.Widget).setValign(.center);
-        pearl.widgets.name(controls_dropdown.as(gtk.Widget), i18n.tr("Player bars").ptr);
-        pearl.widgets.formRow(
-            controls_card,
-            i18n.tr("Player bars"),
-            i18n.tr("Hide the top and bottom bars after inactivity, or keep the video between them."),
-            controls_dropdown.as(gtk.Widget),
-        );
-        self.controls_hide_dropdown = controls_dropdown;
-
         const window_buttons = gtk.Switch.new();
         self.window_buttons_switch = window_buttons;
         self.window_buttons_row = pearl.widgets.formLine(
@@ -956,9 +937,6 @@ pub const SettingsScreen = struct {
         }
         if (self.language_dropdown) |dropdown| {
             dropdown.setSelected(@intCast(languageOptionIndex(self.language_choices, prefs.interface.language)));
-        }
-        if (self.controls_hide_dropdown) |dropdown| {
-            dropdown.setSelected(@intCast(controlsHideIndex(prefs.interface.controls_hide)));
         }
         if (self.seek_wave_switch) |toggle| toggle.setActive(@intFromBool(prefs.interface.seek_wave));
         if (self.window_buttons_switch) |toggle| toggle.setActive(@intFromBool(prefs.interface.window_buttons));
@@ -1201,13 +1179,6 @@ pub const SettingsScreen = struct {
                 if (out.language) |old| self.allocator.free(old);
                 out.language = if (code.len > 0) try self.allocator.dupeSentinel(u8, code, 0) else null;
             }
-        }
-        if (self.controls_hide_dropdown) |dropdown| {
-            const selected = dropdown.getSelected();
-            out.controls_hide = if (@as(usize, @intCast(selected)) < controls_hide_modes.len)
-                controls_hide_modes[@intCast(selected)]
-            else
-                .always;
         }
         if (self.seek_wave_switch) |toggle| out.seek_wave = toggle.getActive() != 0;
         if (self.window_buttons_switch) |toggle| out.window_buttons = toggle.getActive() != 0;
@@ -1560,13 +1531,6 @@ fn buildMenuDropDown(labels: []const [:0]const u8) *gtk.DropDown {
 
 fn themeModeIndex(mode: appearance.ThemeMode) usize {
     for (theme_modes, 0..) |candidate, index| {
-        if (candidate == mode) return index;
-    }
-    return 0;
-}
-
-fn controlsHideIndex(mode: settings.ControlsHide) usize {
-    for (controls_hide_modes, 0..) |candidate, index| {
         if (candidate == mode) return index;
     }
     return 0;

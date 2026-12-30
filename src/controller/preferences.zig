@@ -188,6 +188,7 @@ const FileSubtitles = struct {
 
 const FileInterface = struct {
     theme: ?[]const u8 = null,
+    /// No longer used, but older files can still have it.
     controls_hide: ?[]const u8 = null,
     seek_wave: ?bool = null,
     window_buttons: ?bool = null,
@@ -321,9 +322,6 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) ParseError!Prefere
             if (file_interface.theme) |text| {
                 result.interface.theme = appearance.parseThemeMode(text) orelse return error.InvalidSettingValue;
             }
-            if (file_interface.controls_hide) |text| {
-                result.interface.controls_hide = settings.parseControlsHide(text) orelse return error.InvalidSettingValue;
-            }
             result.interface.seek_wave = file_interface.seek_wave orelse true;
             result.interface.window_buttons = file_interface.window_buttons orelse false;
             result.interface.controls_opacity = file_interface.controls_opacity orelse 100;
@@ -395,7 +393,6 @@ pub fn serialize(allocator: std.mem.Allocator, prefs: *const Preferences) ParseE
     };
     const out_interface: ?FileInterface = if (prefs.interface.isEmpty()) null else .{
         .theme = if (prefs.interface.theme != .follow_pearl) appearance.themeModeText(prefs.interface.theme) else null,
-        .controls_hide = if (prefs.interface.controls_hide != .always) prefs.interface.controls_hide.text() else null,
         .seek_wave = if (prefs.interface.seek_wave) null else false,
         .window_buttons = if (prefs.interface.window_buttons) true else null,
         .controls_opacity = if (prefs.interface.controls_opacity != 100) prefs.interface.controls_opacity else null,
@@ -800,7 +797,6 @@ test "preferences round-trip interface preferences and reject invalid values" {
     var prefs: Preferences = .{};
     defer prefs.deinit(allocator);
     prefs.interface.theme = .native_gtk;
-    prefs.interface.controls_hide = .fullscreen_only;
     prefs.interface.seek_wave = false;
     prefs.interface.window_buttons = true;
     try prefs.interface.setValue(allocator, .interface_cursor_autohide, .{ .choice = "2000" });
@@ -812,13 +808,11 @@ test "preferences round-trip interface preferences and reject invalid values" {
     try std.testing.expect(std.mem.indexOf(u8, bytes, "\"interface\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "\"theme\": \"native_gtk\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "\"version\": 3") != null);
-    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"controls_hide\": \"fullscreen_only\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "null") == null);
 
     var parsed = try parse(allocator, bytes);
     defer parsed.deinit(allocator);
     try std.testing.expectEqual(appearance.ThemeMode.native_gtk, parsed.interface.theme);
-    try std.testing.expectEqual(settings.ControlsHide.fullscreen_only, parsed.interface.controls_hide);
     try std.testing.expect(!parsed.interface.seek_wave);
     try std.testing.expect(parsed.interface.window_buttons);
 
@@ -837,13 +831,18 @@ test "preferences round-trip interface preferences and reject invalid values" {
     var defaults = try parse(allocator, "{\"version\":2,\"interface\":{}}");
     defer defaults.deinit(allocator);
     try std.testing.expectEqual(appearance.ThemeMode.follow_pearl, defaults.interface.theme);
-    try std.testing.expectEqual(settings.ControlsHide.always, defaults.interface.controls_hide);
     try std.testing.expect(defaults.interface.seek_wave);
     try std.testing.expectEqual(@as(u8, 100), defaults.interface.controls_opacity);
     try std.testing.expect(defaults.interface.isEmpty());
 
+    var dropped = try parse(allocator, "{\"version\":2,\"interface\":{\"theme\":\"dark\",\"controls_hide\":\"never\"}}");
+    defer dropped.deinit(allocator);
+    try std.testing.expectEqual(appearance.ThemeMode.dark, dropped.interface.theme);
+    const saved = try serialize(allocator, &dropped);
+    defer allocator.free(saved);
+    try std.testing.expect(std.mem.indexOf(u8, saved, "controls_hide") == null);
+
     try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"interface\":{\"theme\":\"system\"}}"));
-    try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"interface\":{\"controls_hide\":\"sometimes\"}}"));
     try std.testing.expectError(error.InvalidSettingValue, parse(allocator, "{\"version\":2,\"interface\":{\"cursor_autohide\":\"1500\"}}"));
     try std.testing.expectError(error.ConflictingOption, parse(allocator, "{\"version\":2,\"interface\":{\"start_fullscreen\":true},\"mpv_options\":[{\"name\":\"fullscreen\",\"value\":\"no\"}]}"));
     try std.testing.expectError(error.InvalidJson, parse(allocator, "{\"version\":1,\"interface\":{\"theme\":\"dark\"}}"));

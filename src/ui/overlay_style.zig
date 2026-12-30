@@ -41,12 +41,6 @@ const stylesheet =
     \\  transform: translateY(-72px);
     \\  opacity: 0;
     \\}
-    \\.onda-overlay.onda-docked > .onda-top-bar,
-    \\.onda-overlay.onda-docked > .onda-control-bar {
-    \\  --onda-cover: 1;
-    \\  --onda-shade: 0;
-    \\  --onda-track: 0.24;
-    \\}
     \\.onda-top-bar .onda-top-bar-title {
     \\  font-weight: 600;
     \\  margin-left: 6px;

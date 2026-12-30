@@ -505,20 +505,18 @@ pub const App = struct {
         self.settings_screen.setSampleColors(seek_line.Colors.fromPalette(shown), over_video);
     }
 
-    /// Docked bars and the welcome screen have their own background instead of the video.
+    /// The welcome screen has its own background instead of the video.
     fn syncOverVideo(self: *App) void {
         const palette = self.currentPalette();
         const percent = self.preferences.interface.controls_opacity;
-        const docked = self.barsDocked();
         const over_video = overlay_style.needsOverVideo(palette, percent) and !self.welcome.hidesVideo();
-        const bars = over_video and !docked;
         const header = if (self.top_bar.header) |bar| bar.as(gtk.Widget) else null;
         const bubble = if (self.control_bar.seek_bubble) |label| label.as(gtk.Widget) else null;
         for ([_]?*gtk.Widget{ header, self.control_bar.root, bubble }) |widget| {
-            if (widget) |bar| overlay_style.setOverVideo(bar, bars);
+            if (widget) |bar| overlay_style.setOverVideo(bar, over_video);
         }
         if (self.playlist_panel.root) |panel| overlay_style.setOverVideo(panel, over_video);
-        const shown = if (bars) overlay_style.overVideo(palette) else palette;
+        const shown = if (over_video) overlay_style.overVideo(palette) else palette;
         self.control_bar.setColors(seek_line.Colors.fromPalette(shown));
     }
 
@@ -526,44 +524,25 @@ pub const App = struct {
         const percent = self.preferences.interface.controls_opacity;
         self.overlay_style.setOpacity(percent);
         self.syncOverVideo();
-        const docked = self.barsDocked();
-        const strip_opacity = if (docked) 1 else @as(f64, @floatFromInt(percent)) / 100;
+        const strip_opacity = @as(f64, @floatFromInt(percent)) / 100;
         self.control_bar.setOpacity(strip_opacity);
         self.welcome.setStripOpacity(strip_opacity);
         // Compositors may blend in linear light, which changes how see-through controls look.
         if (self.offload) |offload| offload.setEnabled(if (percent >= 100) .enabled else .disabled);
-        const translucent = percent < 100 and !docked;
+        const translucent = percent < 100;
         self.playlist_panel.setInsets(
             .{ .size = self.top_bar.height(), .ends_there = translucent and self.top_bar.shown },
             .{ .size = control_bar.strip_height, .ends_there = translucent and self.control_bar.line.shown },
         );
     }
 
-    /// Whether the bars never hide, so the video sits between them.
-    fn barsDocked(self: *const App) bool {
-        return switch (self.preferences.interface.controls_hide) {
-            .always => false,
-            .fullscreen_only => !self.isFullscreen(),
-            .never => true,
-        };
-    }
-
     fn isFullscreen(self: *const App) bool {
         return if (self.window) |window| window.isFullscreen() != 0 else self.cache.fullscreen;
     }
 
-    /// Places the video under the bars or between them.
     fn syncBars(self: *App) void {
         self.syncWindowButtons();
-        const height = self.top_bar.height();
-        self.toast.setTopMargin(24 + height);
-        const docked = self.barsDocked();
-        if (self.offload) |offload| {
-            offload.as(gtk.Widget).setMarginTop(if (docked) height else 0);
-            offload.as(gtk.Widget).setMarginBottom(if (docked) control_bar.strip_height else 0);
-        }
-        const overlay = if (self.overlay) |overlay| overlay.as(gtk.Widget) else return;
-        if (docked) overlay.addCssClass("onda-docked") else overlay.removeCssClass("onda-docked");
+        self.toast.setTopMargin(24 + self.top_bar.height());
     }
 
     fn onThemeChanged(context: *anyopaque) void {
@@ -837,7 +816,7 @@ pub const App = struct {
         // mpv redraws for this, which would hold up the first frame.
         if (!self.playback_started or self.awaiting_playback_restart) return;
         const height: f64 = @floatFromInt(self.surface.area.as(gtk.Widget).getHeight());
-        const covered = self.control_bar.line.shown and !self.barsDocked() and !self.settings_visible;
+        const covered = self.control_bar.line.shown and !self.settings_visible;
         const kind = if (covered) self.cache.tracks.shownSubtitle() else null;
         const strip: f64 = control_bar.strip_height;
         self.setSubtitleOffset(if (kind == .plain) waterline.subtitleOffset(strip, height) else 0);
@@ -1102,7 +1081,7 @@ pub const App = struct {
     fn applyControlsVisibility(self: *App) void {
         const root = self.control_bar.root orelse return;
         self.syncBars();
-        const awake = !self.settings_visible and (self.barsDocked() or self.visibility.visible or self.welcome.shown);
+        const awake = !self.settings_visible and (self.visibility.visible or self.welcome.shown);
         self.top_bar.setShown(awake);
         // With an empty playlist the controls have nothing to act on.
         const visible = awake and !(self.welcome.shown and self.welcome.queued != true);
@@ -2408,11 +2387,6 @@ pub const App = struct {
         self.applyControlsVisibility();
     }
 
-    /// Height the bars take from the video.
-    fn dockedHeight(self: *App) c_int {
-        return if (self.barsDocked()) self.top_bar.height() + control_bar.strip_height else 0;
-    }
-
     /// GTK drops a size that is set in fullscreen, or after it before the window has
     /// its new layout. Such a size waits until then.
     fn sizeHasToWait(self: *const App) bool {
@@ -2457,7 +2431,7 @@ pub const App = struct {
         const video_width = self.player.getPropertyInt64("dwidth") catch return orelse return;
         const video_height = self.player.getPropertyInt64("dheight") catch return orelse return;
         const size = window_bridge.scaledSize(video_width, video_height, scale) orelse return;
-        window.setDefaultSize(size.width, size.height + self.dockedHeight());
+        window.setDefaultSize(size.width, size.height);
         self.applied_window_scale = scale;
     }
 
@@ -2490,7 +2464,7 @@ pub const App = struct {
             self.minimumWindowSize();
         const target = window_sizing.atLeast(.{
             .width = base.width,
-            .height = base.height + self.dockedHeight(),
+            .height = base.height,
         }, minimum);
         window.setDefaultSize(target.width, target.height);
         self.applied_video_width = video_width;

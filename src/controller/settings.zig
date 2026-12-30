@@ -216,27 +216,6 @@ pub fn parseCursorAutohide(text: []const u8) ?CursorAutohide {
     return null;
 }
 
-pub const ControlsHide = enum {
-    always,
-    fullscreen_only,
-    never,
-
-    pub fn text(self: ControlsHide) [:0]const u8 {
-        return switch (self) {
-            .always => "always",
-            .fullscreen_only => "fullscreen_only",
-            .never => "never",
-        };
-    }
-};
-
-pub fn parseControlsHide(text: []const u8) ?ControlsHide {
-    if (std.mem.eql(u8, text, "always")) return .always;
-    if (std.mem.eql(u8, text, "fullscreen_only")) return .fullscreen_only;
-    if (std.mem.eql(u8, text, "never")) return .never;
-    return null;
-}
-
 pub fn validLanguageList(text: []const u8) bool {
     if (text.len == 0 or text.len > max_language_list) return false;
     if (!std.unicode.utf8ValidateSlice(text)) return false;
@@ -1003,7 +982,6 @@ pub const Subtitles = struct {
 
 pub const Interface = struct {
     theme: appearance.ThemeMode = .follow_pearl,
-    controls_hide: ControlsHide = .always,
     seek_wave: bool = true,
     /// Shows them even when the compositor asks apps to leave them out.
     window_buttons: bool = false,
@@ -1020,7 +998,6 @@ pub const Interface = struct {
 
     pub fn isEmpty(self: *const Interface) bool {
         return self.theme == .follow_pearl and
-            self.controls_hide == .always and
             self.seek_wave and
             !self.window_buttons and
             self.controls_opacity == 100 and
@@ -1633,7 +1610,6 @@ test "interface catalog maps mpv options and keeps app preferences separate" {
     var interface: Interface = .{};
     try std.testing.expect(interface.isEmpty());
     interface.theme = .native_gtk;
-    interface.controls_hide = .fullscreen_only;
     try std.testing.expect(!interface.isEmpty());
     try std.testing.expect(!(Interface{ .seek_wave = false }).isEmpty());
     try std.testing.expect(!(Interface{ .window_buttons = true }).isEmpty());
@@ -1667,9 +1643,7 @@ test "interface catalog validates cursor choices" {
     var interface: Interface = .{};
     try std.testing.expectError(error.InvalidValue, interface.setValue(allocator, .interface_cursor_autohide, .{ .choice = "1500" }));
     try std.testing.expectError(error.InvalidValue, interface.setValue(allocator, .interface_cursor_autohide_fs_only, .{ .choice = "yes" }));
-    try std.testing.expectEqual(ControlsHide.fullscreen_only, parseControlsHide("fullscreen_only").?);
     try std.testing.expectEqual(CursorAutohide.ms3000, parseCursorAutohide("3000").?);
-    try std.testing.expect(parseControlsHide("sometimes") == null);
     try std.testing.expect(parseCursorAutohide("1500") == null);
 }
 
