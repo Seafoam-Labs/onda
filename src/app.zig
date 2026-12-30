@@ -374,7 +374,7 @@ pub const App = struct {
             self.file_chooser = null;
         }
         if (self.ui_initialized) {
-            self.setSubtitleShift(0);
+            self.restoreSubtitlePos();
             self.savePosition();
             self.settings_screen.shutdown();
             self.top_bar.shutdown();
@@ -856,8 +856,7 @@ pub const App = struct {
     /// The user can set the offset too, so this adds to their value instead of replacing it.
     fn setSubtitleOffset(self: *App, offset: i64) void {
         if (offset == self.subtitle_offset) return;
-        const current = (self.player.getPropertyInt64("sub-margin-y-offset") catch null) orelse return;
-        self.player.setPropertyInt64("sub-margin-y-offset", current - self.subtitle_offset + offset) catch |err| {
+        self.player.addToProperty("sub-margin-y-offset", @floatFromInt(offset - self.subtitle_offset)) catch |err| {
             std.log.warn("could not move subtitles: {s}", .{@errorName(err)});
             return;
         };
@@ -867,18 +866,30 @@ pub const App = struct {
     /// Adds to the user's value as well.
     fn setSubtitleShift(self: *App, wanted: f64) void {
         if (wanted == self.subtitle_shift) return;
-        const current = (self.player.getPropertyDouble("sub-pos") catch null) orelse return;
+        // Read only at the start, as reading waits for mpv.
+        const current = if (self.subtitle_shift != 0) self.subtitle_pos else self.readSubtitlePos() orelse return;
         const own = current + self.subtitle_shift;
         const shift = @min(wanted, own);
         if (shift == self.subtitle_shift) return;
         self.keepShiftOutOfResume(shift != 0);
-        self.player.setPropertyDouble("sub-pos", own - shift) catch |err| {
+        self.player.addToProperty("sub-pos", self.subtitle_shift - shift) catch |err| {
             std.log.warn("could not move subtitles: {s}", .{@errorName(err)});
             self.keepShiftOutOfResume(self.subtitle_shift != 0);
             return;
         };
         self.subtitle_shift = shift;
         self.subtitle_pos = own - shift;
+    }
+
+    fn readSubtitlePos(self: *App) ?f64 {
+        self.player.finishCommands();
+        return self.player.getPropertyDouble("sub-pos") catch null;
+    }
+
+    /// For when mpv can read or save the position next.
+    fn restoreSubtitlePos(self: *App) void {
+        self.setSubtitleShift(0);
+        self.player.finishCommands();
     }
 
     /// mpv saves `sub-pos` with the position to resume a file from.
@@ -898,7 +909,7 @@ pub const App = struct {
     /// A resumed file can bring its own `sub-pos`, which replaces the shifted one.
     fn adoptResumedSubtitlePos(self: *App) void {
         if (self.subtitle_shift == 0) return;
-        const current = (self.player.getPropertyDouble("sub-pos") catch null) orelse return;
+        const current = self.readSubtitlePos() orelse return;
         if (@abs(current - self.subtitle_pos) < 0.001) return;
         self.keepShiftOutOfResume(false);
         self.subtitle_shift = 0;
@@ -1234,7 +1245,7 @@ pub const App = struct {
         if (self.shutting_down) return;
         switch (action) {
             .quit => {
-                self.setSubtitleShift(0);
+                self.restoreSubtitlePos();
                 self.runCommand(&.{"quit"});
             },
             .open => self.openFileChooser(.open),
@@ -1396,7 +1407,7 @@ pub const App = struct {
         self.top_bar.setPlaylistOpen(self.playlist_visible and !visible);
         if (visible) {
             self.setSubtitleOffset(0);
-            self.setSubtitleShift(0);
+            self.restoreSubtitlePos();
             self.reloadSettingsScreen();
             self.controls_hovered = false;
             self.panel_hovered = false;
@@ -2100,7 +2111,7 @@ pub const App = struct {
             .append_play => "append+play",
         };
         // mpv can save the position of the file that this replaces.
-        if (action_kind == .replace) self.setSubtitleShift(0);
+        if (action_kind == .replace) self.restoreSubtitlePos();
         self.player.command(&.{ "loadfile", file, action }) catch |err| {
             std.log.err("loadfile failed for {s}: {s}", .{ file, @errorName(err) });
             self.showToastFormatted(i18n.tr("Load failed: {error}"), @errorName(err));
@@ -2131,6 +2142,10 @@ pub const App = struct {
             return;
         }
         if (self.shutting_down) return;
+        if (id == mpv.MPV_EVENT_COMMAND_REPLY) {
+            player.check(event.*.@"error") catch |err| std.log.err("mpv command failed: {s}", .{@errorName(err)});
+            return;
+        }
 
         const change = events.propertyChange(event);
         const relevant_mpris_event = id == mpv.MPV_EVENT_START_FILE or id == mpv.MPV_EVENT_END_FILE or id == mpv.MPV_EVENT_IDLE;

@@ -318,18 +318,6 @@ pub const Player = struct {
         try check(mpv.mpv_set_property(handle, name.ptr, @intCast(mpv.MPV_FORMAT_FLAG), @ptrCast(&raw)));
     }
 
-    pub fn setPropertyInt64(self: *Player, name: [:0]const u8, value: i64) MpvError!void {
-        const handle = try self.activeHandle();
-        var raw: i64 = value;
-        try check(mpv.mpv_set_property(handle, name.ptr, @intCast(mpv.MPV_FORMAT_INT64), @ptrCast(&raw)));
-    }
-
-    pub fn setPropertyDouble(self: *Player, name: [:0]const u8, value: f64) MpvError!void {
-        const handle = try self.activeHandle();
-        var raw: f64 = value;
-        try check(mpv.mpv_set_property(handle, name.ptr, @intCast(mpv.MPV_FORMAT_DOUBLE), @ptrCast(&raw)));
-    }
-
     pub fn setPropertyString(self: *Player, name: [:0]const u8, value: [:0]const u8) MpvError!void {
         const handle = try self.activeHandle();
         try check(mpv.mpv_set_property_string(handle, name.ptr, value.ptr));
@@ -371,14 +359,40 @@ pub const Player = struct {
 
     pub fn command(self: *Player, args: []const [:0]const u8) MpvError!void {
         const handle = try self.activeHandle();
-        if (args.len == 0) return error.InvalidParameter;
-
-        const argv = try self.allocator.alloc([*c]const u8, args.len + 1);
+        const argv = try self.commandArgs(args);
         defer self.allocator.free(argv);
+        try check(mpv.mpv_command(handle, argv.ptr));
+    }
+
+    /// Does not wait for mpv, which can itself be waiting for the calling thread to
+    /// draw a frame. A command that fails later is logged when mpv replies.
+    pub fn commandAsync(self: *Player, args: []const [:0]const u8) MpvError!void {
+        const handle = try self.activeHandle();
+        const argv = try self.commandArgs(args);
+        defer self.allocator.free(argv);
+        try check(mpv.mpv_command_async(handle, 0, argv.ptr));
+    }
+
+    fn commandArgs(self: *Player, args: []const [:0]const u8) MpvError![][*c]const u8 {
+        if (args.len == 0) return error.InvalidParameter;
+        const argv = try self.allocator.alloc([*c]const u8, args.len + 1);
         for (args, 0..) |arg, i| argv[i] = arg.ptr;
         argv[args.len] = null;
+        return argv;
+    }
 
-        try check(mpv.mpv_command(handle, argv.ptr));
+    /// Waits for every command sent without waiting. mpv answers a later read or
+    /// blocking command first, even when those were sent before it.
+    pub fn finishCommands(self: *Player) void {
+        const handle = self.activeHandle() catch return;
+        mpv.mpv_wait_async_requests(handle);
+    }
+
+    /// Adds to a number without waiting for mpv.
+    pub fn addToProperty(self: *Player, name: [:0]const u8, amount: f64) MpvError!void {
+        var buffer: [32]u8 = undefined;
+        const text = formatZ(&buffer, "{d}", .{amount}) orelse return error.InvalidParameter;
+        try self.commandAsync(&.{ "add", name, text });
     }
 
     pub fn drain(self: *Player) void {

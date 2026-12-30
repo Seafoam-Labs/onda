@@ -531,7 +531,7 @@ pub const Input = struct {
     }
 
     fn runInputCommand(self: *Input, args: []const [:0]const u8) void {
-        self.player.command(args) catch |err| {
+        self.player.commandAsync(args) catch |err| {
             std.log.err("input command failed: {s}", .{@errorName(err)});
         };
     }
