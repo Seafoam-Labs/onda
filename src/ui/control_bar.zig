@@ -16,6 +16,7 @@ const track_menu = @import("track_menu.zig");
 
 pub const strip_height = seek_line.strip_height;
 const bubble_gap: c_int = 16;
+const volume_text_duration_ms: i64 = 2000;
 
 pub const Handlers = struct {
     context: *anyopaque,
@@ -48,6 +49,9 @@ pub const ControlBar = struct {
     seek_bubble: ?*gtk.Label = null,
     play_pause_icon: ?*gtk.Image = null,
     volume_icon: ?*gtk.Image = null,
+    /// Shows the volume for a moment after it changes.
+    volume_label: ?*gtk.Label = null,
+    volume_text_until_ms: ?i64 = null,
     volume_scale: ?*gtk.Scale = null,
     stop_button: ?*gtk.Widget = null,
     /// Too narrow for every control: Stop and the volume slider are hidden.
@@ -153,8 +157,19 @@ pub const ControlBar = struct {
         time.append(duration.as(gtk.Widget));
         controls.append(time.as(gtk.Widget));
 
-        const spacer = gtk.Box.new(.horizontal, 0);
+        const spacer = gtk.Overlay.new();
+        spacer.setChild(gtk.Box.new(.horizontal, 0).as(gtk.Widget));
         spacer.as(gtk.Widget).setHexpand(1);
+        const volume_label = pearl.widgets.label("", "pearl-secondary");
+        volume_label.setWrap(0);
+        const volume_label_widget = volume_label.as(gtk.Widget);
+        volume_label_widget.addCssClass("onda-volume-text");
+        volume_label_widget.setHexpand(0);
+        volume_label_widget.setHalign(.end);
+        volume_label_widget.setValign(.center);
+        volume_label_widget.setCanTarget(0);
+        // Not measured, so that nothing moves or hides when it shows.
+        spacer.addOverlay(volume_label_widget);
         controls.append(spacer.as(gtk.Widget));
 
         const volume_row = pearl.widgets.row(4);
@@ -221,6 +236,7 @@ pub const ControlBar = struct {
         self.seek_duration_label = duration;
         self.seek_bubble = bubble;
         self.volume_scale = volume;
+        self.volume_label = volume_label;
         return root_widget;
     }
 
@@ -262,6 +278,30 @@ pub const ControlBar = struct {
                 icon.setFromIconName(pearl.widgets.volumeSymbol(muted, percent));
             }
         }
+    }
+
+    pub fn showVolumeText(self: *ControlBar, volume: f64, now_ms: i64) void {
+        if (self.shutting_down) return;
+        const label = self.volume_label orelse return;
+        var buffer: [32]u8 = undefined;
+        const text = formatZ(&buffer, "{d:.0}%", .{volume}) orelse return;
+        label.setText(text.ptr);
+        // A narrow bar has no room for both.
+        if (self.seek_duration_label) |duration| {
+            const widget = label.as(gtk.Widget);
+            const room = if (widget.getParent()) |spacer| spacer.getWidth() else 0;
+            duration.as(gtk.Widget).setOpacity(if (measuredSize(widget).width > room) 0 else 1);
+        }
+        self.volume_text_until_ms = now_ms + volume_text_duration_ms;
+    }
+
+    pub fn tick(self: *ControlBar, now_ms: i64) void {
+        if (self.shutting_down) return;
+        const until = self.volume_text_until_ms orelse return;
+        if (now_ms < until) return;
+        self.volume_text_until_ms = null;
+        if (self.volume_label) |label| label.setText("");
+        if (self.seek_duration_label) |label| label.as(gtk.Widget).setOpacity(1);
     }
 
     pub fn setFullscreen(self: *ControlBar, fullscreen: bool) void {

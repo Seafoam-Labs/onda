@@ -10,7 +10,6 @@ pub const TrackChange = struct {
 
 pub const Event = union(enum) {
     volume: f64,
-    mute: bool,
     pause: bool,
     speed: f64,
     track: TrackChange,
@@ -19,7 +18,6 @@ pub const Event = union(enum) {
 pub const Snapshot = struct {
     pause: bool = false,
     volume: ?f64 = null,
-    mute: bool = false,
     speed: ?f64 = null,
     loading: bool = false,
     idle_active: bool = false,
@@ -32,7 +30,6 @@ pub const Feedback = struct {
     initialized: bool = false,
     pause: bool = false,
     volume: ?f64 = null,
-    mute: bool = false,
     speed: ?f64 = null,
     audio_selected: ?i64 = null,
     sub_selected: ?i64 = null,
@@ -42,7 +39,6 @@ pub const Feedback = struct {
         self.initialized = true;
         self.pause = snapshot.pause;
         self.volume = snapshot.volume;
-        self.mute = snapshot.mute;
         self.speed = snapshot.speed;
         self.audio_selected = snapshot.audio_selected;
         self.sub_selected = snapshot.sub_selected;
@@ -88,12 +84,6 @@ pub const Feedback = struct {
             if (changed) return .{ .volume = snapshot.volume.? };
             return null;
         }
-        if (std.mem.eql(u8, name, "mute")) {
-            const changed = snapshot.mute != self.mute;
-            self.mute = snapshot.mute;
-            if (changed) return .{ .mute = snapshot.mute };
-            return null;
-        }
         if (std.mem.eql(u8, name, "speed")) {
             const changed = floatChanged(self.speed, snapshot.speed);
             self.speed = snapshot.speed;
@@ -118,7 +108,6 @@ fn testSnapshot() Snapshot {
     return .{
         .pause = false,
         .volume = 100,
-        .mute = false,
         .speed = 1,
         .audio_selected = 1,
         .sub_selected = null,
@@ -135,8 +124,6 @@ test "feedback emits events only for changed player properties" {
     const volume = feedback.observeProperty("volume", snapshot).?;
     try std.testing.expectEqual(@as(f64, 55), volume.volume);
 
-    snapshot.mute = true;
-    try std.testing.expect(feedback.observeProperty("mute", snapshot).?.mute);
     snapshot.pause = true;
     try std.testing.expect(feedback.observeProperty("pause", snapshot).?.pause);
     snapshot.speed = 1.5;

@@ -799,6 +799,7 @@ pub const App = struct {
         }
         if (self.visibility.tick(now_ms, self.seekbar.dragging or self.control_bar.menuOpen() or self.tabInBars())) self.applyControlsVisibility();
         self.toast.tick(now_ms);
+        self.control_bar.tick(now_ms);
         self.syncWelcome(now_ms);
         if (self.overlay) |overlay| {
             const widget = overlay.as(gtk.Widget);
@@ -2522,7 +2523,6 @@ pub const App = struct {
         return .{
             .pause = self.cache.pause,
             .volume = self.cache.volume,
-            .mute = self.cache.mute,
             .speed = self.cache.speed,
             .loading = self.cache.loading,
             .idle_active = self.cache.idle_active,
@@ -2544,12 +2544,7 @@ pub const App = struct {
         var value_buffer: [64]u8 = undefined;
         var label_buffer: [128]u8 = undefined;
         switch (event) {
-            .volume => |volume| {
-                const value = formatZ(&value_buffer, "{d:.0}", .{volume}) orelse return;
-                const text = i18n.format(&text_buffer, "Volume: {value}%", &.{.{ .name = "value", .value = value }}) catch return;
-                self.toast.show(text, now_ms);
-            },
-            .mute => |muted| self.toast.show(if (muted) i18n.tr("Muted") else i18n.tr("Unmuted"), now_ms),
+            .volume => |volume| self.control_bar.showVolumeText(volume, now_ms),
             .pause => |paused| self.toast.show(if (paused) i18n.tr("Paused") else i18n.tr("Playing"), now_ms),
             .speed => |speed| {
                 const value = formatZ(&value_buffer, "{d:.2}", .{speed}) orelse return;

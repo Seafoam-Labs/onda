@@ -452,10 +452,6 @@ msgstr "Interpolação de movimento"
 msgid "Mute"
 msgstr "Silenciar"
 
-#: src/app.zig
-msgid "Muted"
-msgstr "Sem som"
-
 #: src/ui/settings_screen.zig
 msgid "Never"
 msgstr "Nunca"
@@ -977,10 +973,6 @@ msgid "Unknown"
 msgstr "Desconhecido"
 
 #: src/app.zig
-msgid "Unmuted"
-msgstr "Com som"
-
-#: src/app.zig
 msgid "Unsupported file dropped"
 msgstr "Arquivo não suportado foi descartado"
 
@@ -1037,10 +1029,6 @@ msgstr "As configurações de vídeo contêm um valor inválido."
 #: src/ui/control_bar.zig
 msgid "Volume"
 msgstr "Volume"
-
-#: src/app.zig
-msgid "Volume: {value}%"
-msgstr "Volume: {value}%"
 
 #: src/ui/settings_screen.zig
 msgid "Window and controls"
