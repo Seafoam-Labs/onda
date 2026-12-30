@@ -26,6 +26,7 @@ pub const Handlers = struct {
     mute: *const fn (context: *anyopaque) void,
     fullscreen: *const fn (context: *anyopaque) void,
     track_selected: *const fn (context: *anyopaque, kind: tracks.Kind, id: ?i64) void,
+    menu_toggled: *const fn (context: *anyopaque) void,
     volume_changed: *const fn (context: *anyopaque, value: f64) void,
     seek_pressed: *const fn (context: *anyopaque, fraction: f64) bool,
     seek_dragged: *const fn (context: *anyopaque, fraction: f64) void,
@@ -181,6 +182,7 @@ pub const ControlBar = struct {
         const track_menu_handlers = track_menu.Handlers{
             .context = @ptrCast(self),
             .select = onTrackSelected,
+            .toggled = onMenuToggled,
         };
         const audio_button = self.audio_menu.init(.audio, "pearl-audio-headphones-symbolic", i18n.tr("Audio track").ptr, track_menu_handlers);
         controls.append(audio_button.as(gtk.Widget));
@@ -282,6 +284,19 @@ pub const ControlBar = struct {
 
     pub fn menuOpen(self: *const ControlBar) bool {
         return self.audio_menu.isOpen() or self.subtitle_menu.isOpen();
+    }
+
+    pub fn fitMenus(self: *ControlBar, height: c_int) void {
+        self.audio_menu.fit(height);
+        self.subtitle_menu.fit(height);
+    }
+
+    pub fn menuPanels(self: *const ControlBar) [2]?*gtk.Widget {
+        return .{ self.audio_menu.panel, self.subtitle_menu.panel };
+    }
+
+    pub fn menuContains(self: *const ControlBar, widget: *gtk.Widget) bool {
+        return self.audio_menu.contains(widget) or self.subtitle_menu.contains(widget);
     }
 
     /// Keep the bar and fullscreen button targetable while making the other
@@ -583,6 +598,15 @@ pub const ControlBar = struct {
         const self: *ControlBar = @ptrCast(@alignCast(context));
         if (self.shutting_down) return;
         self.handlers.track_selected(self.handlers.context, kind, id);
+    }
+
+    fn onMenuToggled(context: *anyopaque, kind: tracks.Kind, open: bool) void {
+        const self: *ControlBar = @ptrCast(@alignCast(context));
+        if (open) switch (kind) {
+            .audio => self.subtitle_menu.close(),
+            .sub => self.audio_menu.close(),
+        };
+        self.handlers.menu_toggled(self.handlers.context);
     }
 
     fn onVolumeChanged(range: *gtk.Range, self: *ControlBar) callconv(.c) void {

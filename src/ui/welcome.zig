@@ -229,8 +229,7 @@ pub const Welcome = struct {
         seek_line.setSource(cr, colors.surface, self.level);
         cr.fill();
         cr.rectangle(0, line, w, h - line);
-        seek_line.setSource(cr, colors.container, 1 - (1 - self.strip_opacity) * (1 - self.level));
-        cr.fill();
+        seek_line.fillStrip(cr, colors, 1 - (1 - self.strip_opacity) * (1 - self.level));
 
         const curl = line >= curl_height + 24;
         const foot = if (curl) w / 2 - 60 * curl_scale else w / 2;

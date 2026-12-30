@@ -114,10 +114,6 @@ msgstr "Sempre pausar no final"
 msgid "Always precise"
 msgstr "Sempre precisa"
 
-#: src/ui/settings_screen.zig
-msgid "Always visible"
-msgstr "Sempre visível"
-
 #: src/app.zig
 msgid "An option managed by Settings cannot also appear in custom options."
 msgstr ""
@@ -184,17 +180,9 @@ msgstr "Automático (cópia)"
 msgid "Auto (safe)"
 msgstr "Automático (seguro)"
 
-#: src/ui/settings_screen.zig
-msgid "Auto-hide"
-msgstr "Ocultar automaticamente"
-
 #: src/ui/opacity_sample.zig
 msgid "Auto-hide cursor"
 msgstr "Ocultar cursor automaticamente"
-
-#: src/ui/settings_screen.zig
-msgid "Auto-hide in fullscreen only"
-msgstr "Ocultar automaticamente apenas em tela cheia"
 
 #: src/ui/settings_screen.zig
 msgid "Auto-hide the mouse cursor after the selected delay."
@@ -376,14 +364,6 @@ msgstr "Ocultar cursor apenas em tela cheia"
 #: src/ui/top_bar.zig
 msgid "Hide playlist"
 msgstr "Ocultar lista de reprodução"
-
-#: src/ui/settings_screen.zig
-msgid ""
-"Hide the top and bottom bars after inactivity, or keep the video between "
-"them."
-msgstr ""
-"Ocultar as barras superior e inferior após inatividade ou manter o vídeo "
-"entre elas."
 
 #: src/ui/settings_screen.zig
 msgid "How the window, bars and cursor behave."
@@ -651,10 +631,6 @@ msgstr "As configurações de reprodução contêm um valor inválido."
 #: src/ui/opacity_sample.zig src/ui/settings_screen.zig
 msgid "Player"
 msgstr "Reprodutor"
-
-#: src/ui/settings_screen.zig
-msgid "Player bars"
-msgstr "Barras do reprodutor"
 
 #: src/app.zig
 msgid "Playing"

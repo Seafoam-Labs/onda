@@ -32,7 +32,6 @@ const mpris = @import("mpris.zig");
 const player = @import("player/player.zig");
 const control_bar = @import("ui/control_bar.zig");
 const input = @import("ui/input.zig");
-const fades = @import("ui/fades.zig");
 const overlay_style = @import("ui/overlay_style.zig");
 const playlist_panel = @import("ui/playlist_panel.zig");
 const settings_screen = @import("ui/settings_screen.zig");
@@ -78,10 +77,11 @@ pub const App = struct {
     playlist_panel: playlist_panel.PlaylistPanel = .{},
     playlist_visible: bool = false,
     welcome: welcome.Welcome = .{},
-    fades: fades.Fades = .{},
     welcome_after_ms: i64 = 0,
     playback_started: bool = false,
     subtitle_offset: i64 = 0,
+    /// Which of `subtitle_visibility` the settings screen turned off.
+    hidden_subtitles: [subtitle_visibility.len]bool = @splat(false),
     subtitle_shift: f64 = 0,
     subtitle_pos: f64 = 0,
     resume_options: ?[:0]u8 = null,
@@ -374,14 +374,14 @@ pub const App = struct {
             self.file_chooser = null;
         }
         if (self.ui_initialized) {
-            self.setSubtitleShift(0);
+            self.restoreSubtitlePos();
+            self.hideSubtitles(false);
             self.savePosition();
             self.settings_screen.shutdown();
             self.top_bar.shutdown();
             self.control_bar.shutdown();
             self.playlist_panel.shutdown();
             self.welcome.shutdown();
-            self.fades.shutdown();
             self.status_overlay.shutdown();
             self.toast.shutdown();
             self.input.shutdown();
@@ -484,6 +484,7 @@ pub const App = struct {
         self.syncOpacity();
         self.welcome.setColors(colors);
         self.welcome.setReducedMotion(self.appearance_reduced_motion);
+        self.settings_screen.setReducedMotion(self.appearance_reduced_motion);
         self.syncSampleColors();
     }
 
@@ -504,26 +505,18 @@ pub const App = struct {
         self.settings_screen.setSampleColors(seek_line.Colors.fromPalette(shown), over_video);
     }
 
-    /// Docked bars and the welcome screen have their own background instead of the video.
+    /// The welcome screen has its own background instead of the video.
     fn syncOverVideo(self: *App) void {
         const palette = self.currentPalette();
         const percent = self.preferences.interface.controls_opacity;
-        const docked = self.barsDocked();
         const over_video = overlay_style.needsOverVideo(palette, percent) and !self.welcome.hidesVideo();
-        const bars = over_video and !docked;
         const header = if (self.top_bar.header) |bar| bar.as(gtk.Widget) else null;
         const bubble = if (self.control_bar.seek_bubble) |label| label.as(gtk.Widget) else null;
-        for ([_]?*gtk.Widget{ header, self.control_bar.root, bubble }) |widget| {
-            if (widget) |bar| overlay_style.setOverVideo(bar, bars);
+        for ([_]?*gtk.Widget{ header, self.control_bar.root, bubble } ++ self.control_bar.menuPanels()) |widget| {
+            if (widget) |bar| overlay_style.setOverVideo(bar, over_video);
         }
         if (self.playlist_panel.root) |panel| overlay_style.setOverVideo(panel, over_video);
-        if (self.fades.root) |root| overlay_style.setOverVideo(root, over_video);
-        const faded = overlay_style.fadeStrength(percent) > 0;
-        const bars_faded = faded and !docked and !self.welcome.hidesVideo();
-        self.fades.setShown(.top, bars_faded and self.top_bar.shown);
-        self.fades.setShown(.bottom, bars_faded and self.control_bar.line.shown);
-        self.fades.setShown(.side, faded and self.playlist_visible and !self.settings_visible);
-        const shown = if (bars) overlay_style.overVideo(palette) else palette;
+        const shown = if (over_video) overlay_style.overVideo(palette) else palette;
         self.control_bar.setColors(seek_line.Colors.fromPalette(shown));
     }
 
@@ -531,44 +524,25 @@ pub const App = struct {
         const percent = self.preferences.interface.controls_opacity;
         self.overlay_style.setOpacity(percent);
         self.syncOverVideo();
-        const docked = self.barsDocked();
-        const strip_opacity = if (docked) 1 else @as(f64, @floatFromInt(percent)) / 100;
+        const strip_opacity = @as(f64, @floatFromInt(percent)) / 100;
         self.control_bar.setOpacity(strip_opacity);
         self.welcome.setStripOpacity(strip_opacity);
         // Compositors may blend in linear light, which changes how see-through controls look.
         if (self.offload) |offload| offload.setEnabled(if (percent >= 100) .enabled else .disabled);
-        const translucent = percent < 100 and !docked;
+        const translucent = percent < 100;
         self.playlist_panel.setInsets(
             .{ .size = self.top_bar.height(), .ends_there = translucent and self.top_bar.shown },
             .{ .size = control_bar.strip_height, .ends_there = translucent and self.control_bar.line.shown },
         );
     }
 
-    /// Whether the bars never hide, so the video sits between them.
-    fn barsDocked(self: *const App) bool {
-        return switch (self.preferences.interface.controls_hide) {
-            .always => false,
-            .fullscreen_only => !self.isFullscreen(),
-            .never => true,
-        };
-    }
-
     fn isFullscreen(self: *const App) bool {
         return if (self.window) |window| window.isFullscreen() != 0 else self.cache.fullscreen;
     }
 
-    /// Places the video under the bars or between them.
     fn syncBars(self: *App) void {
         self.syncWindowButtons();
-        const height = self.top_bar.height();
-        self.toast.setTopMargin(24 + height);
-        const docked = self.barsDocked();
-        if (self.offload) |offload| {
-            offload.as(gtk.Widget).setMarginTop(if (docked) height else 0);
-            offload.as(gtk.Widget).setMarginBottom(if (docked) control_bar.strip_height else 0);
-        }
-        const overlay = if (self.overlay) |overlay| overlay.as(gtk.Widget) else return;
-        if (docked) overlay.addCssClass("onda-docked") else overlay.removeCssClass("onda-docked");
+        self.toast.setTopMargin(24 + self.top_bar.height());
     }
 
     fn onThemeChanged(context: *anyopaque) void {
@@ -679,9 +653,6 @@ pub const App = struct {
         _ = gtk.EventControllerMotion.signals.motion.connect(bar_motion, *App, onControlsMotion, self, .{});
         _ = gtk.EventControllerMotion.signals.leave.connect(bar_motion, *App, onControlsLeave, self, .{});
         bar_widget.addController(bar_motion.as(gtk.EventController));
-        const fades_widget = self.fades.init();
-        overlay.addOverlay(fades_widget);
-        overlay.setMeasureOverlay(fades_widget, 0);
         const panel_widget = self.playlist_panel.init(self.allocator, self.playlistPanelHandlers());
         const panel_motion = gtk.EventControllerMotion.new();
         panel_motion.as(gtk.EventController).setPropagationPhase(.capture);
@@ -693,6 +664,7 @@ pub const App = struct {
         overlay.setMeasureOverlay(panel_widget, 0);
         overlay.addOverlay(bar_widget);
         if (self.control_bar.seek_bubble) |bubble| overlay.addOverlay(bubble.as(gtk.Widget));
+        for (self.control_bar.menuPanels()) |panel| overlay.addOverlay(panel.?);
         var initial_effective = settings_model.loadEffective(self.allocator, &self.player, .{
             .start_paused = self.preferences.playback.start_paused,
             .start_fullscreen = self.preferences.interface.start_fullscreen,
@@ -831,6 +803,7 @@ pub const App = struct {
         if (self.overlay) |overlay| {
             const widget = overlay.as(gtk.Widget);
             self.control_bar.fitWidth(widget.getWidth());
+            self.control_bar.fitMenus(widget.getHeight());
             self.settings_screen.fit(widget.getWidth(), widget.getHeight());
         }
         self.syncSubtitleShift();
@@ -845,10 +818,9 @@ pub const App = struct {
         // mpv redraws for this, which would hold up the first frame.
         if (!self.playback_started or self.awaiting_playback_restart) return;
         const height: f64 = @floatFromInt(self.surface.area.as(gtk.Widget).getHeight());
-        const covered = self.control_bar.line.shown and !self.barsDocked() and !self.settings_visible;
+        const covered = self.control_bar.line.shown and !self.settings_visible;
         const kind = if (covered) self.cache.tracks.shownSubtitle() else null;
-        const faded = overlay_style.fadeStrength(self.preferences.interface.controls_opacity) > 0;
-        const strip: f64 = @floatFromInt(if (faded) overlay_style.fade_reach else control_bar.strip_height);
+        const strip: f64 = control_bar.strip_height;
         self.setSubtitleOffset(if (kind == .plain) waterline.subtitleOffset(strip, height) else 0);
         self.setSubtitleShift(if (kind == .styled or kind == .image) waterline.subtitleShift(strip, height) else 0);
     }
@@ -856,29 +828,55 @@ pub const App = struct {
     /// The user can set the offset too, so this adds to their value instead of replacing it.
     fn setSubtitleOffset(self: *App, offset: i64) void {
         if (offset == self.subtitle_offset) return;
-        const current = (self.player.getPropertyInt64("sub-margin-y-offset") catch null) orelse return;
-        self.player.setPropertyInt64("sub-margin-y-offset", current - self.subtitle_offset + offset) catch |err| {
+        self.player.addToProperty("sub-margin-y-offset", @floatFromInt(offset - self.subtitle_offset)) catch |err| {
             std.log.warn("could not move subtitles: {s}", .{@errorName(err)});
             return;
         };
         self.subtitle_offset = offset;
     }
 
+    const subtitle_visibility = [_][:0]const u8{ "sub-visibility", "secondary-sub-visibility" };
+
+    /// Subtitles would show through the settings screen, behind its text.
+    fn hideSubtitles(self: *App, hide: bool) void {
+        for (subtitle_visibility, &self.hidden_subtitles) |name, *hidden| {
+            if (hidden.* == hide) continue;
+            if (hide and !((self.player.getPropertyFlag(name) catch null) orelse false)) continue;
+            self.player.setPropertyFlag(name, !hide) catch |err| {
+                std.log.warn("could not change subtitle visibility: {s}", .{@errorName(err)});
+                continue;
+            };
+            hidden.* = hide;
+        }
+    }
+
     /// Adds to the user's value as well.
     fn setSubtitleShift(self: *App, wanted: f64) void {
         if (wanted == self.subtitle_shift) return;
-        const current = (self.player.getPropertyDouble("sub-pos") catch null) orelse return;
+        // Read only at the start, as reading waits for mpv.
+        const current = if (self.subtitle_shift != 0) self.subtitle_pos else self.readSubtitlePos() orelse return;
         const own = current + self.subtitle_shift;
         const shift = @min(wanted, own);
         if (shift == self.subtitle_shift) return;
         self.keepShiftOutOfResume(shift != 0);
-        self.player.setPropertyDouble("sub-pos", own - shift) catch |err| {
+        self.player.addToProperty("sub-pos", self.subtitle_shift - shift) catch |err| {
             std.log.warn("could not move subtitles: {s}", .{@errorName(err)});
             self.keepShiftOutOfResume(self.subtitle_shift != 0);
             return;
         };
         self.subtitle_shift = shift;
         self.subtitle_pos = own - shift;
+    }
+
+    fn readSubtitlePos(self: *App) ?f64 {
+        self.player.finishCommands();
+        return self.player.getPropertyDouble("sub-pos") catch null;
+    }
+
+    /// For when mpv can read or save the position next.
+    fn restoreSubtitlePos(self: *App) void {
+        self.setSubtitleShift(0);
+        self.player.finishCommands();
     }
 
     /// mpv saves `sub-pos` with the position to resume a file from.
@@ -898,7 +896,7 @@ pub const App = struct {
     /// A resumed file can bring its own `sub-pos`, which replaces the shifted one.
     fn adoptResumedSubtitlePos(self: *App) void {
         if (self.subtitle_shift == 0) return;
-        const current = (self.player.getPropertyDouble("sub-pos") catch null) orelse return;
+        const current = self.readSubtitlePos() orelse return;
         if (@abs(current - self.subtitle_pos) < 0.001) return;
         self.keepShiftOutOfResume(false);
         self.subtitle_shift = 0;
@@ -973,11 +971,21 @@ pub const App = struct {
 
     fn onOverlayPointerPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *App) callconv(.c) void {
         self.suppressed_press_fullscreen = false;
-        if (!self.control_bar.pointerSuppressed()) return;
         const overlay_widget = if (self.overlay) |overlay| overlay.as(gtk.Widget) else return;
+        if (!self.control_bar.pointerSuppressed()) {
+            if (self.control_bar.menuOpen()) self.closeMenusFrom(gesture, overlay_widget.pick(x, y, .{}));
+            return;
+        }
         const button = gesture.as(gtk.GestureSingle).getCurrentButton();
         self.suppressed_press_fullscreen = button == 1 and self.control_bar.fullscreenContains(overlay_widget, x, y);
         _ = gesture.as(gtk.Gesture).setState(.claimed);
+    }
+
+    /// A press outside an open menu closes it, and does nothing else on the video.
+    fn closeMenusFrom(self: *App, gesture: *gtk.GestureClick, target: ?*gtk.Widget) void {
+        if (target) |widget| if (self.control_bar.menuContains(widget)) return;
+        self.control_bar.closeMenus();
+        if (target == null or target == self.surface.area.as(gtk.Widget)) _ = gesture.as(gtk.Gesture).setState(.claimed);
     }
 
     fn onOverlayPointerReleased(_: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *App) callconv(.c) void {
@@ -1085,7 +1093,7 @@ pub const App = struct {
     fn applyControlsVisibility(self: *App) void {
         const root = self.control_bar.root orelse return;
         self.syncBars();
-        const awake = !self.settings_visible and (self.barsDocked() or self.visibility.visible or self.welcome.shown);
+        const awake = !self.settings_visible and (self.visibility.visible or self.welcome.shown);
         self.top_bar.setShown(awake);
         // With an empty playlist the controls have nothing to act on.
         const visible = awake and !(self.welcome.shown and self.welcome.queued != true);
@@ -1146,6 +1154,7 @@ pub const App = struct {
             .mute = onMuteAction,
             .fullscreen = onFullscreenAction,
             .track_selected = onTrackSelectedAction,
+            .menu_toggled = onMenuToggledAction,
             .volume_changed = onVolumeChangedAction,
             .seek_pressed = onSeekPressedAction,
             .seek_dragged = onSeekDraggedAction,
@@ -1158,6 +1167,17 @@ pub const App = struct {
         const self: *App = @ptrCast(@alignCast(context));
         if (self.shutting_down) return null;
         return self;
+    }
+
+    /// An open menu takes the keys, so the arrows move in it instead of seeking.
+    fn onMenuToggledAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        const open = self.control_bar.menuOpen();
+        self.input.setKeyForwardingEnabled(!open and !self.settings_visible);
+        if (open) return;
+        for (self.control_bar.menuPanels()) |panel| {
+            if (self.focusWithin(panel orelse continue)) _ = self.surface.area.as(gtk.Widget).grabFocus();
+        }
     }
 
     fn onPreviousAction(context: *anyopaque) void {
@@ -1234,7 +1254,8 @@ pub const App = struct {
         if (self.shutting_down) return;
         switch (action) {
             .quit => {
-                self.setSubtitleShift(0);
+                self.restoreSubtitlePos();
+                self.hideSubtitles(false);
                 self.runCommand(&.{"quit"});
             },
             .open => self.openFileChooser(.open),
@@ -1396,7 +1417,8 @@ pub const App = struct {
         self.top_bar.setPlaylistOpen(self.playlist_visible and !visible);
         if (visible) {
             self.setSubtitleOffset(0);
-            self.setSubtitleShift(0);
+            self.restoreSubtitlePos();
+            self.hideSubtitles(true);
             self.reloadSettingsScreen();
             self.controls_hovered = false;
             self.panel_hovered = false;
@@ -1413,6 +1435,7 @@ pub const App = struct {
             self.settings_screen.focusInitial();
             self.syncCursor(monotonicMs());
         } else {
+            self.hideSubtitles(false);
             if (self.settings_resume_playback) {
                 self.settings_resume_playback = false;
                 if (self.cache.pause) self.suppress_pause_feedback_events +|= 1;
@@ -1654,6 +1677,9 @@ pub const App = struct {
             return;
         };
 
+        // A saved option can set the visibility too.
+        self.hideSubtitles(false);
+        defer self.hideSubtitles(self.settings_visible);
         var applied_options: std.ArrayList(AppliedOption) = .empty;
         defer self.freeAppliedOptions(&applied_options);
         var restart_needed = false;
@@ -2100,7 +2126,11 @@ pub const App = struct {
             .append_play => "append+play",
         };
         // mpv can save the position of the file that this replaces.
-        if (action_kind == .replace) self.setSubtitleShift(0);
+        if (action_kind == .replace) {
+            self.restoreSubtitlePos();
+            self.hideSubtitles(false);
+        }
+        defer self.hideSubtitles(self.settings_visible);
         self.player.command(&.{ "loadfile", file, action }) catch |err| {
             std.log.err("loadfile failed for {s}: {s}", .{ file, @errorName(err) });
             self.showToastFormatted(i18n.tr("Load failed: {error}"), @errorName(err));
@@ -2131,6 +2161,10 @@ pub const App = struct {
             return;
         }
         if (self.shutting_down) return;
+        if (id == mpv.MPV_EVENT_COMMAND_REPLY) {
+            player.check(event.*.@"error") catch |err| std.log.err("mpv command failed: {s}", .{@errorName(err)});
+            return;
+        }
 
         const change = events.propertyChange(event);
         const relevant_mpris_event = id == mpv.MPV_EVENT_START_FILE or id == mpv.MPV_EVENT_END_FILE or id == mpv.MPV_EVENT_IDLE;
@@ -2281,15 +2315,24 @@ pub const App = struct {
     fn onWindowNotify(_: *gobject.Object, pspec: *gobject.ParamSpec, self: *App) callconv(.c) void {
         if (self.shutting_down) return;
         const name = std.mem.span(pspec.f_name orelse return);
+        if (std.mem.eql(u8, name, gtk.Window.properties.focus_widget.name)) self.closeUnfocusedMenus();
         if (!std.mem.eql(u8, name, gtk.Window.properties.fullscreened.name)) return;
         if (self.ui_initialized) self.applyControlsVisibility();
     }
 
+    /// An open menu keeps the keys from mpv, so it closes when `Tab` leaves it.
+    fn closeUnfocusedMenus(self: *App) void {
+        if (!self.control_bar.menuOpen()) return;
+        const window = self.window orelse return;
+        const focused = window.as(gtk.Root).getFocus() orelse return;
+        if (!self.control_bar.menuContains(focused)) self.control_bar.closeMenus();
+    }
+
     fn onWindowKeyPressed(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, modifiers: gdk.ModifierType, self: *App) callconv(.c) c_int {
-        if (self.shutting_down or !self.settings_visible) return 0;
+        if (self.shutting_down or !(self.settings_visible or self.control_bar.menuOpen())) return 0;
         if (keyval != gdk.KEY_Escape) return 0;
         if (modifiers.control_mask or modifiers.alt_mask or modifiers.meta_mask or modifiers.super_mask) return 0;
-        self.setSettingsVisible(false);
+        if (self.settings_visible) self.setSettingsVisible(false) else self.control_bar.closeMenus();
         return 1;
     }
 
@@ -2377,11 +2420,6 @@ pub const App = struct {
         self.applyControlsVisibility();
     }
 
-    /// Height the bars take from the video.
-    fn dockedHeight(self: *App) c_int {
-        return if (self.barsDocked()) self.top_bar.height() + control_bar.strip_height else 0;
-    }
-
     /// GTK drops a size that is set in fullscreen, or after it before the window has
     /// its new layout. Such a size waits until then.
     fn sizeHasToWait(self: *const App) bool {
@@ -2426,7 +2464,7 @@ pub const App = struct {
         const video_width = self.player.getPropertyInt64("dwidth") catch return orelse return;
         const video_height = self.player.getPropertyInt64("dheight") catch return orelse return;
         const size = window_bridge.scaledSize(video_width, video_height, scale) orelse return;
-        window.setDefaultSize(size.width, size.height + self.dockedHeight());
+        window.setDefaultSize(size.width, size.height);
         self.applied_window_scale = scale;
     }
 
@@ -2459,7 +2497,7 @@ pub const App = struct {
             self.minimumWindowSize();
         const target = window_sizing.atLeast(.{
             .width = base.width,
-            .height = base.height + self.dockedHeight(),
+            .height = base.height,
         }, minimum);
         window.setDefaultSize(target.width, target.height);
         self.applied_video_width = video_width;

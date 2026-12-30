@@ -8,7 +8,6 @@ const gsk = @import("gsk4");
 const gtk = @import("gtk4");
 const pearl = @import("pearl");
 const i18n = @import("../bootstrap/i18n.zig");
-const fades = @import("fades.zig");
 const overlay_style = @import("overlay_style.zig");
 const seek_line = @import("seek_line.zig");
 
@@ -20,9 +19,11 @@ const position: f64 = 0.35;
 pub const OpacitySample = struct {
     pair: ?*gtk.Box = null,
     player: ?*gtk.Overlay = null,
-    fades: fades.Fades = .{},
     scenery: [2]?*gtk.DrawingArea = @splat(null),
     line: seek_line.SeekLine = .{},
+    /// Hidden settings stay mapped, so the wave needs both to run.
+    settings_shown: bool = false,
+    mapped: bool = false,
 
     pub fn init(self: *OpacitySample) *gtk.Widget {
         self.* = .{};
@@ -35,14 +36,13 @@ pub const OpacitySample = struct {
         widget.setCanFocus(0);
         const player = self.addPicture(pair, 0, i18n.tr("Player"));
         self.player = player;
-        player.addOverlay(self.fades.init());
-        self.fades.setShown(.top, true);
-        self.fades.setShown(.bottom, true);
         player.addOverlay(buildTopBar());
         player.addOverlay(self.buildStrip());
         const settings = self.addPicture(pair, 1, i18n.tr("Settings"));
         settings.addOverlay(buildSettings());
         hideFromAccessibility(widget);
+        _ = gtk.Widget.signals.map.connect(widget, *OpacitySample, onMap, self, .{});
+        _ = gtk.Widget.signals.unmap.connect(widget, *OpacitySample, onUnmap, self, .{});
         return widget;
     }
 
@@ -215,13 +215,15 @@ pub const OpacitySample = struct {
         widget.addCssClass("pearl-media-card");
         widget.setValign(.end);
         strip.setChild(self.line.init().as(gtk.Widget));
+        self.line.setShown(false);
+        self.line.setPlaying(true);
         self.line.setPosition(position, null, false);
 
         const row = pearl.widgets.row(4);
         row.as(gtk.Widget).addCssClass("onda-control-row");
         row.as(gtk.Widget).setValign(.end);
         row.as(gtk.Widget).setSizeRequest(-1, seek_line.strip_height);
-        appendButtons(row, &.{ "pearl-media-skip-backward-symbolic", "pearl-media-playback-start-symbolic", "pearl-media-skip-forward-symbolic" });
+        appendButtons(row, &.{ "pearl-media-skip-backward-symbolic", "pearl-media-playback-pause-symbolic", "pearl-media-skip-forward-symbolic" });
         const time = pearl.widgets.label("0:42 / 2:00", "onda-time");
         time.as(gtk.Widget).setHexpand(1);
         row.append(time.as(gtk.Widget));
@@ -251,7 +253,25 @@ pub const OpacitySample = struct {
         }
         self.pair = null;
         self.player = null;
-        self.fades.shutdown();
+    }
+
+    fn onMap(_: *gtk.Widget, self: *OpacitySample) callconv(.c) void {
+        self.mapped = true;
+        self.line.setShown(self.settings_shown);
+    }
+
+    fn onUnmap(_: *gtk.Widget, self: *OpacitySample) callconv(.c) void {
+        self.mapped = false;
+        self.line.setShown(false);
+    }
+
+    pub fn setSettingsShown(self: *OpacitySample, shown: bool) void {
+        self.settings_shown = shown;
+        self.line.setShown(shown and self.mapped);
+    }
+
+    pub fn setWaveEnabled(self: *OpacitySample, enabled: bool) void {
+        self.line.setWaveEnabled(enabled);
     }
 
     pub fn setColors(self: *OpacitySample, colors: seek_line.Colors, over_video: bool) void {
@@ -272,12 +292,15 @@ pub const OpacitySample = struct {
         const horizon = @round(h * 0.6);
         const sun = @round(w * 0.7);
 
-        fillGradient(cr, 0, horizon, w, &.{ .{ 0.12, 0.17, 0.37 }, .{ 0.49, 0.29, 0.53 }, .{ 0.96, 0.60, 0.41 } });
+        fillGradient(cr, 0, horizon, w, &.{ .{ 0.33, 0.58, 0.90 }, .{ 0.79, 0.66, 0.83 }, .{ 1.0, 0.76, 0.54 } });
+        // Cross the edge of the top bar, to show how much of them it covers.
+        drawCloud(cr, w * 0.36, 62, 1);
+        drawCloud(cr, w * 0.62, 58, 0.7);
         cr.setSourceRgb(1.0, 0.91, 0.70);
         cr.arc(sun, horizon - 6, 34, 0, std.math.tau);
         cr.fill();
 
-        cr.setSourceRgb(0.36, 0.25, 0.44);
+        cr.setSourceRgb(0.44, 0.34, 0.56);
         cr.moveTo(0, horizon);
         cr.lineTo(0, horizon - 58);
         cr.curveTo(w * 0.12, horizon - 92, w * 0.22, horizon - 40, w * 0.33, horizon - 30);
@@ -285,13 +308,24 @@ pub const OpacitySample = struct {
         cr.closePath();
         cr.fill();
 
-        fillGradient(cr, horizon, h, w, &.{ .{ 0.72, 0.41, 0.46 }, .{ 0.30, 0.24, 0.45 }, .{ 0.13, 0.16, 0.34 } });
-        cr.setSourceRgb(1.0, 0.82, 0.60);
+        fillGradient(cr, horizon, h, w, &.{ .{ 0.96, 0.66, 0.56 }, .{ 0.52, 0.58, 0.80 }, .{ 0.24, 0.55, 0.78 } });
+        cr.setSourceRgb(1.0, 0.91, 0.70);
         var row: f64 = 0;
         while (horizon + 6 + row * 9 < h) : (row += 1) {
-            const half = 40 - row * 2 + @mod(row, 2) * 10;
+            const half = 44 - row + @mod(row, 2) * 10;
             cr.rectangle(sun - half, horizon + 6 + row * 9, half * 2, 2);
         }
+        cr.fill();
+    }
+
+    /// `y` is its flat lower edge.
+    fn drawCloud(cr: *cairo.Context, x: f64, y: f64, size: f64) void {
+        cr.setSourceRgb(1.0, 0.96, 0.95);
+        for ([_][3]f64{ .{ -46, 14, 14 }, .{ -18, 24, 24 }, .{ 16, 18, 18 }, .{ 44, 11, 11 } }) |puff| {
+            cr.newSubPath();
+            cr.arc(x + puff[0] * size, y - puff[1] * size, puff[2] * size, 0, std.math.tau);
+        }
+        cr.rectangle(x - 46 * size, y - 14 * size, 90 * size, 14 * size);
         cr.fill();
     }
 

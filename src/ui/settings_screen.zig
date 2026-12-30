@@ -3,6 +3,7 @@
 const std = @import("std");
 const gdk = @import("gdk4");
 const gio = @import("gio2");
+const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const pearl = @import("pearl");
 const i18n = @import("../bootstrap/i18n.zig");
@@ -13,7 +14,6 @@ const opacity_sample = @import("opacity_sample.zig");
 const seek_line = @import("seek_line.zig");
 
 const theme_modes = [_]appearance.ThemeMode{ .follow_pearl, .light, .dark, .native_gtk };
-const controls_hide_modes = [_]settings.ControlsHide{ .always, .fullscreen_only, .never };
 
 pub const Handlers = struct {
     context: *anyopaque,
@@ -235,7 +235,6 @@ pub const SettingsScreen = struct {
     theme_dropdown: ?*gtk.DropDown = null,
     language_dropdown: ?*gtk.DropDown = null,
     language_choices: []i18n.LanguageOption = &.{},
-    controls_hide_dropdown: ?*gtk.DropDown = null,
     seek_wave_switch: ?*gtk.Switch = null,
     window_buttons_switch: ?*gtk.Switch = null,
     window_buttons_row: ?*gtk.Widget = null,
@@ -243,6 +242,7 @@ pub const SettingsScreen = struct {
     opacity_label: ?*gtk.Label = null,
     opacity_loading: bool = false,
     opacity_sample: opacity_sample.OpacitySample = .{},
+    reduced_motion: bool = false,
     /// The title and the group names, which a narrow window has no room for.
     sidebar_labels: [3]?*gtk.Widget = @splat(null),
     size: Size = .regular,
@@ -710,23 +710,6 @@ pub const SettingsScreen = struct {
             i18n.tr("How the window, bars and cursor behave."),
         );
 
-        const controls_labels = [_][:0]const u8{
-            i18n.tr("Auto-hide"),
-            i18n.tr("Auto-hide in fullscreen only"),
-            i18n.tr("Always visible"),
-        };
-        const controls_dropdown = buildMenuDropDown(&controls_labels);
-        controls_dropdown.as(gtk.Widget).setHalign(.end);
-        controls_dropdown.as(gtk.Widget).setValign(.center);
-        pearl.widgets.name(controls_dropdown.as(gtk.Widget), i18n.tr("Player bars").ptr);
-        pearl.widgets.formRow(
-            controls_card,
-            i18n.tr("Player bars"),
-            i18n.tr("Hide the top and bottom bars after inactivity, or keep the video between them."),
-            controls_dropdown.as(gtk.Widget),
-        );
-        self.controls_hide_dropdown = controls_dropdown;
-
         const window_buttons = gtk.Switch.new();
         self.window_buttons_switch = window_buttons;
         self.window_buttons_row = pearl.widgets.formLine(
@@ -748,6 +731,7 @@ pub const SettingsScreen = struct {
             seek_wave_widget,
         );
         self.seek_wave_switch = seek_wave;
+        _ = gobject.Object.signals.notify.connect(seek_wave.as(gobject.Object), *SettingsScreen, onSeekWaveChanged, self, .{ .detail = "active" });
         for ([_]settings.SettingId{
             .interface_start_fullscreen,
             .interface_cursor_autohide_fs_only,
@@ -954,9 +938,6 @@ pub const SettingsScreen = struct {
         if (self.language_dropdown) |dropdown| {
             dropdown.setSelected(@intCast(languageOptionIndex(self.language_choices, prefs.interface.language)));
         }
-        if (self.controls_hide_dropdown) |dropdown| {
-            dropdown.setSelected(@intCast(controlsHideIndex(prefs.interface.controls_hide)));
-        }
         if (self.seek_wave_switch) |toggle| toggle.setActive(@intFromBool(prefs.interface.seek_wave));
         if (self.window_buttons_switch) |toggle| toggle.setActive(@intFromBool(prefs.interface.window_buttons));
         if (self.opacity_scale) |scale| {
@@ -1059,6 +1040,7 @@ pub const SettingsScreen = struct {
     pub fn setVisible(self: *SettingsScreen, visible: bool) void {
         const root = self.root orelse return;
         self.visible = visible;
+        self.opacity_sample.setSettingsShown(visible);
         if (visible) {
             root.removeCssClass("onda-settings-hidden");
             root.setCanTarget(1);
@@ -1076,6 +1058,17 @@ pub const SettingsScreen = struct {
 
     pub fn setSampleColors(self: *SettingsScreen, colors: seek_line.Colors, over_video: bool) void {
         self.opacity_sample.setColors(colors, over_video);
+    }
+
+    pub fn setReducedMotion(self: *SettingsScreen, reduced: bool) void {
+        self.reduced_motion = reduced;
+        self.syncSampleWave();
+    }
+
+    /// Follows the switch before it is saved, like the opacity.
+    fn syncSampleWave(self: *SettingsScreen) void {
+        const toggle = self.seek_wave_switch orelse return;
+        self.opacity_sample.setWaveEnabled(toggle.getActive() != 0 and !self.reduced_motion);
     }
 
     pub fn isVisible(self: *const SettingsScreen) bool {
@@ -1186,13 +1179,6 @@ pub const SettingsScreen = struct {
                 if (out.language) |old| self.allocator.free(old);
                 out.language = if (code.len > 0) try self.allocator.dupeSentinel(u8, code, 0) else null;
             }
-        }
-        if (self.controls_hide_dropdown) |dropdown| {
-            const selected = dropdown.getSelected();
-            out.controls_hide = if (@as(usize, @intCast(selected)) < controls_hide_modes.len)
-                controls_hide_modes[@intCast(selected)]
-            else
-                .always;
         }
         if (self.seek_wave_switch) |toggle| out.seek_wave = toggle.getActive() != 0;
         if (self.window_buttons_switch) |toggle| out.window_buttons = toggle.getActive() != 0;
@@ -1353,6 +1339,10 @@ pub const SettingsScreen = struct {
         if (resetSettingRow(self.audio_rows.items, reset)) return;
         if (resetSettingRow(self.subtitles_rows.items, reset)) return;
         _ = resetSettingRow(self.interface_rows.items, reset);
+    }
+
+    fn onSeekWaveChanged(_: *gobject.Object, _: *gobject.ParamSpec, self: *SettingsScreen) callconv(.c) void {
+        if (!self.shutting_down) self.syncSampleWave();
     }
 
     fn onOpacityChanged(range: *gtk.Range, self: *SettingsScreen) callconv(.c) void {
@@ -1541,13 +1531,6 @@ fn buildMenuDropDown(labels: []const [:0]const u8) *gtk.DropDown {
 
 fn themeModeIndex(mode: appearance.ThemeMode) usize {
     for (theme_modes, 0..) |candidate, index| {
-        if (candidate == mode) return index;
-    }
-    return 0;
-}
-
-fn controlsHideIndex(mode: settings.ControlsHide) usize {
-    for (controls_hide_modes, 0..) |candidate, index| {
         if (candidate == mode) return index;
     }
     return 0;
