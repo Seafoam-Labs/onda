@@ -80,6 +80,8 @@ pub const App = struct {
     welcome_after_ms: i64 = 0,
     playback_started: bool = false,
     subtitle_offset: i64 = 0,
+    /// Which of `subtitle_visibility` the settings screen turned off.
+    hidden_subtitles: [subtitle_visibility.len]bool = @splat(false),
     subtitle_shift: f64 = 0,
     subtitle_pos: f64 = 0,
     resume_options: ?[:0]u8 = null,
@@ -373,6 +375,7 @@ pub const App = struct {
         }
         if (self.ui_initialized) {
             self.restoreSubtitlePos();
+            self.hideSubtitles(false);
             self.savePosition();
             self.settings_screen.shutdown();
             self.top_bar.shutdown();
@@ -851,6 +854,21 @@ pub const App = struct {
         self.subtitle_offset = offset;
     }
 
+    const subtitle_visibility = [_][:0]const u8{ "sub-visibility", "secondary-sub-visibility" };
+
+    /// Subtitles would show through the settings screen, behind its text.
+    fn hideSubtitles(self: *App, hide: bool) void {
+        for (subtitle_visibility, &self.hidden_subtitles) |name, *hidden| {
+            if (hidden.* == hide) continue;
+            if (hide and !((self.player.getPropertyFlag(name) catch null) orelse false)) continue;
+            self.player.setPropertyFlag(name, !hide) catch |err| {
+                std.log.warn("could not change subtitle visibility: {s}", .{@errorName(err)});
+                continue;
+            };
+            hidden.* = hide;
+        }
+    }
+
     /// Adds to the user's value as well.
     fn setSubtitleShift(self: *App, wanted: f64) void {
         if (wanted == self.subtitle_shift) return;
@@ -1234,6 +1252,7 @@ pub const App = struct {
         switch (action) {
             .quit => {
                 self.restoreSubtitlePos();
+                self.hideSubtitles(false);
                 self.runCommand(&.{"quit"});
             },
             .open => self.openFileChooser(.open),
@@ -1396,6 +1415,7 @@ pub const App = struct {
         if (visible) {
             self.setSubtitleOffset(0);
             self.restoreSubtitlePos();
+            self.hideSubtitles(true);
             self.reloadSettingsScreen();
             self.controls_hovered = false;
             self.panel_hovered = false;
@@ -1412,6 +1432,7 @@ pub const App = struct {
             self.settings_screen.focusInitial();
             self.syncCursor(monotonicMs());
         } else {
+            self.hideSubtitles(false);
             if (self.settings_resume_playback) {
                 self.settings_resume_playback = false;
                 if (self.cache.pause) self.suppress_pause_feedback_events +|= 1;
@@ -1653,6 +1674,9 @@ pub const App = struct {
             return;
         };
 
+        // A saved option can set the visibility too.
+        self.hideSubtitles(false);
+        defer self.hideSubtitles(self.settings_visible);
         var applied_options: std.ArrayList(AppliedOption) = .empty;
         defer self.freeAppliedOptions(&applied_options);
         var restart_needed = false;
@@ -2099,7 +2123,11 @@ pub const App = struct {
             .append_play => "append+play",
         };
         // mpv can save the position of the file that this replaces.
-        if (action_kind == .replace) self.restoreSubtitlePos();
+        if (action_kind == .replace) {
+            self.restoreSubtitlePos();
+            self.hideSubtitles(false);
+        }
+        defer self.hideSubtitles(self.settings_visible);
         self.player.command(&.{ "loadfile", file, action }) catch |err| {
             std.log.err("loadfile failed for {s}: {s}", .{ file, @errorName(err) });
             self.showToastFormatted(i18n.tr("Load failed: {error}"), @errorName(err));
