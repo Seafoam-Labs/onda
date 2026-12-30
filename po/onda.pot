@@ -435,10 +435,6 @@ msgstr ""
 msgid "Mute"
 msgstr ""
 
-#: src/app.zig
-msgid "Muted"
-msgstr ""
-
 #: src/ui/settings_screen.zig
 msgid "Never"
 msgstr ""
@@ -940,10 +936,6 @@ msgid "Unknown"
 msgstr ""
 
 #: src/app.zig
-msgid "Unmuted"
-msgstr ""
-
-#: src/app.zig
 msgid "Unsupported file dropped"
 msgstr ""
 
@@ -992,10 +984,6 @@ msgstr ""
 
 #: src/ui/control_bar.zig
 msgid "Volume"
-msgstr ""
-
-#: src/app.zig
-msgid "Volume: {value}%"
 msgstr ""
 
 #: src/ui/settings_screen.zig

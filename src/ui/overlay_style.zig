@@ -137,6 +137,9 @@ const stylesheet =
     \\.onda-volume {
     \\  margin-right: 8px;
     \\}
+    \\.onda-volume-text {
+    \\  font-variant-numeric: tabular-nums;
+    \\}
     \\.onda-volume scale {
     \\  padding: 8px 0;
     \\}
