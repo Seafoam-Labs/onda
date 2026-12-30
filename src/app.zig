@@ -631,7 +631,6 @@ pub const App = struct {
         window.setTitle(app_name);
         window.setDefaultSize(800, 450);
         self.style.apply(window.as(gtk.Widget));
-        window.as(gtk.Widget).addCssClass("onda-window");
         if (self.appearance_reduced_motion) window.as(gtk.Widget).addCssClass("pearl-reduced-motion");
         self.compositor_decorates = window_controls.compositorDecorates(window.as(gtk.Widget).getDisplay());
         if (!self.compositor_decorates) {
@@ -1392,13 +1391,6 @@ pub const App = struct {
         if (self.shutting_down or !self.ui_initialized) return;
         if (self.settings_visible == visible) return;
         self.settings_visible = visible;
-        if (self.window) |window| {
-            if (visible) {
-                window.as(gtk.Widget).addCssClass("onda-window-opaque");
-            } else {
-                window.as(gtk.Widget).removeCssClass("onda-window-opaque");
-            }
-        }
         self.settings_screen.setVisible(visible);
         self.input.setKeyForwardingEnabled(!visible);
         self.top_bar.setPlaylistOpen(self.playlist_visible and !visible);
