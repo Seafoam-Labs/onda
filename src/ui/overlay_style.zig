@@ -354,6 +354,9 @@ const stylesheet =
     \\.onda-settings-screen spinbutton {
     \\  border-radius: 8px;
     \\}
+    \\.onda-settings-screen .onda-control-row button {
+    \\  border-radius: 999px;
+    \\}
     \\.onda-settings-sidebar {
     \\  min-width: 252px;
     \\}

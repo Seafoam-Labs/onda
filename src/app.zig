@@ -481,6 +481,7 @@ pub const App = struct {
         self.syncOpacity();
         self.welcome.setColors(colors);
         self.welcome.setReducedMotion(self.appearance_reduced_motion);
+        self.settings_screen.setReducedMotion(self.appearance_reduced_motion);
         self.syncSampleColors();
     }
 

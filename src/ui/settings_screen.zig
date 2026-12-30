@@ -3,6 +3,7 @@
 const std = @import("std");
 const gdk = @import("gdk4");
 const gio = @import("gio2");
+const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const pearl = @import("pearl");
 const i18n = @import("../bootstrap/i18n.zig");
@@ -243,6 +244,7 @@ pub const SettingsScreen = struct {
     opacity_label: ?*gtk.Label = null,
     opacity_loading: bool = false,
     opacity_sample: opacity_sample.OpacitySample = .{},
+    reduced_motion: bool = false,
     /// The title and the group names, which a narrow window has no room for.
     sidebar_labels: [3]?*gtk.Widget = @splat(null),
     size: Size = .regular,
@@ -748,6 +750,7 @@ pub const SettingsScreen = struct {
             seek_wave_widget,
         );
         self.seek_wave_switch = seek_wave;
+        _ = gobject.Object.signals.notify.connect(seek_wave.as(gobject.Object), *SettingsScreen, onSeekWaveChanged, self, .{ .detail = "active" });
         for ([_]settings.SettingId{
             .interface_start_fullscreen,
             .interface_cursor_autohide_fs_only,
@@ -1059,6 +1062,7 @@ pub const SettingsScreen = struct {
     pub fn setVisible(self: *SettingsScreen, visible: bool) void {
         const root = self.root orelse return;
         self.visible = visible;
+        self.opacity_sample.setSettingsShown(visible);
         if (visible) {
             root.removeCssClass("onda-settings-hidden");
             root.setCanTarget(1);
@@ -1076,6 +1080,17 @@ pub const SettingsScreen = struct {
 
     pub fn setSampleColors(self: *SettingsScreen, colors: seek_line.Colors, over_video: bool) void {
         self.opacity_sample.setColors(colors, over_video);
+    }
+
+    pub fn setReducedMotion(self: *SettingsScreen, reduced: bool) void {
+        self.reduced_motion = reduced;
+        self.syncSampleWave();
+    }
+
+    /// Follows the switch before it is saved, like the opacity.
+    fn syncSampleWave(self: *SettingsScreen) void {
+        const toggle = self.seek_wave_switch orelse return;
+        self.opacity_sample.setWaveEnabled(toggle.getActive() != 0 and !self.reduced_motion);
     }
 
     pub fn isVisible(self: *const SettingsScreen) bool {
@@ -1353,6 +1368,10 @@ pub const SettingsScreen = struct {
         if (resetSettingRow(self.audio_rows.items, reset)) return;
         if (resetSettingRow(self.subtitles_rows.items, reset)) return;
         _ = resetSettingRow(self.interface_rows.items, reset);
+    }
+
+    fn onSeekWaveChanged(_: *gobject.Object, _: *gobject.ParamSpec, self: *SettingsScreen) callconv(.c) void {
+        if (!self.shutting_down) self.syncSampleWave();
     }
 
     fn onOpacityChanged(range: *gtk.Range, self: *SettingsScreen) callconv(.c) void {
