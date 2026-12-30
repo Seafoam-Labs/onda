@@ -42,12 +42,7 @@ pub const Colors = struct {
 
     /// The text color faded into the strip.
     pub fn muted(self: Colors, amount: f32) gdk.RGBA {
-        return .{
-            .f_red = self.container.f_red + (self.text.f_red - self.container.f_red) * amount,
-            .f_green = self.container.f_green + (self.text.f_green - self.container.f_green) * amount,
-            .f_blue = self.container.f_blue + (self.text.f_blue - self.container.f_blue) * amount,
-            .f_alpha = 1,
-        };
+        return mix(self.container, self.text, amount);
     }
 };
 
@@ -61,6 +56,23 @@ pub fn frameSeconds(clock: *gdk.FrameClock, last_us: *?i64) f64 {
     defer last_us.* = now;
     const last = last_us.* orelse return 0;
     return @min(0.05, @as(f64, @floatFromInt(@max(0, now - last))) / 1_000_000);
+}
+
+fn mix(from: gdk.RGBA, to: gdk.RGBA, amount: f32) gdk.RGBA {
+    return .{
+        .f_red = from.f_red + (to.f_red - from.f_red) * amount,
+        .f_green = from.f_green + (to.f_green - from.f_green) * amount,
+        .f_blue = from.f_blue + (to.f_blue - from.f_blue) * amount,
+        .f_alpha = 1,
+    };
+}
+
+/// Fills the path with the strip's background, in one color because the wave
+/// redraws it on every frame. The top bar and the playlist do the same in CSS.
+pub fn fillStrip(cr: *cairo.Context, colors: Colors, opacity: f64) void {
+    const amount: f32 = @floatCast(overlay_style.shade(opacity));
+    setSource(cr, mix(colors.container, colors.surface, amount), overlay_style.coverage(opacity));
+    cr.fill();
 }
 
 /// Draws the control strip with the seek position as its top edge.
@@ -225,8 +237,7 @@ pub const SeekLine = struct {
         self.trace(cr, 0, w, head);
         cr.lineTo(w, h);
         cr.closePath();
-        setSource(cr, colors.container, self.opacity);
-        cr.fill();
+        fillStrip(cr, colors, self.opacity);
 
         const active = self.position != null and (self.hover != null or self.dragging);
         const thickness: f64 = if (active) 5 else 3;

@@ -32,7 +32,6 @@ const mpris = @import("mpris.zig");
 const player = @import("player/player.zig");
 const control_bar = @import("ui/control_bar.zig");
 const input = @import("ui/input.zig");
-const fades = @import("ui/fades.zig");
 const overlay_style = @import("ui/overlay_style.zig");
 const playlist_panel = @import("ui/playlist_panel.zig");
 const settings_screen = @import("ui/settings_screen.zig");
@@ -78,7 +77,6 @@ pub const App = struct {
     playlist_panel: playlist_panel.PlaylistPanel = .{},
     playlist_visible: bool = false,
     welcome: welcome.Welcome = .{},
-    fades: fades.Fades = .{},
     welcome_after_ms: i64 = 0,
     playback_started: bool = false,
     subtitle_offset: i64 = 0,
@@ -381,7 +379,6 @@ pub const App = struct {
             self.control_bar.shutdown();
             self.playlist_panel.shutdown();
             self.welcome.shutdown();
-            self.fades.shutdown();
             self.status_overlay.shutdown();
             self.toast.shutdown();
             self.input.shutdown();
@@ -517,12 +514,6 @@ pub const App = struct {
             if (widget) |bar| overlay_style.setOverVideo(bar, bars);
         }
         if (self.playlist_panel.root) |panel| overlay_style.setOverVideo(panel, over_video);
-        if (self.fades.root) |root| overlay_style.setOverVideo(root, over_video);
-        const faded = overlay_style.fadeStrength(percent) > 0;
-        const bars_faded = faded and !docked and !self.welcome.hidesVideo();
-        self.fades.setShown(.top, bars_faded and self.top_bar.shown);
-        self.fades.setShown(.bottom, bars_faded and self.control_bar.line.shown);
-        self.fades.setShown(.side, faded and self.playlist_visible and !self.settings_visible);
         const shown = if (bars) overlay_style.overVideo(palette) else palette;
         self.control_bar.setColors(seek_line.Colors.fromPalette(shown));
     }
@@ -679,9 +670,6 @@ pub const App = struct {
         _ = gtk.EventControllerMotion.signals.motion.connect(bar_motion, *App, onControlsMotion, self, .{});
         _ = gtk.EventControllerMotion.signals.leave.connect(bar_motion, *App, onControlsLeave, self, .{});
         bar_widget.addController(bar_motion.as(gtk.EventController));
-        const fades_widget = self.fades.init();
-        overlay.addOverlay(fades_widget);
-        overlay.setMeasureOverlay(fades_widget, 0);
         const panel_widget = self.playlist_panel.init(self.allocator, self.playlistPanelHandlers());
         const panel_motion = gtk.EventControllerMotion.new();
         panel_motion.as(gtk.EventController).setPropagationPhase(.capture);
@@ -847,8 +835,7 @@ pub const App = struct {
         const height: f64 = @floatFromInt(self.surface.area.as(gtk.Widget).getHeight());
         const covered = self.control_bar.line.shown and !self.barsDocked() and !self.settings_visible;
         const kind = if (covered) self.cache.tracks.shownSubtitle() else null;
-        const faded = overlay_style.fadeStrength(self.preferences.interface.controls_opacity) > 0;
-        const strip: f64 = @floatFromInt(if (faded) overlay_style.fade_reach else control_bar.strip_height);
+        const strip: f64 = control_bar.strip_height;
         self.setSubtitleOffset(if (kind == .plain) waterline.subtitleOffset(strip, height) else 0);
         self.setSubtitleShift(if (kind == .styled or kind == .image) waterline.subtitleShift(strip, height) else 0);
     }

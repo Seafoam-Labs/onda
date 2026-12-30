@@ -8,7 +8,6 @@ const gsk = @import("gsk4");
 const gtk = @import("gtk4");
 const pearl = @import("pearl");
 const i18n = @import("../bootstrap/i18n.zig");
-const fades = @import("fades.zig");
 const overlay_style = @import("overlay_style.zig");
 const seek_line = @import("seek_line.zig");
 
@@ -20,7 +19,6 @@ const position: f64 = 0.35;
 pub const OpacitySample = struct {
     pair: ?*gtk.Box = null,
     player: ?*gtk.Overlay = null,
-    fades: fades.Fades = .{},
     scenery: [2]?*gtk.DrawingArea = @splat(null),
     line: seek_line.SeekLine = .{},
 
@@ -35,9 +33,6 @@ pub const OpacitySample = struct {
         widget.setCanFocus(0);
         const player = self.addPicture(pair, 0, i18n.tr("Player"));
         self.player = player;
-        player.addOverlay(self.fades.init());
-        self.fades.setShown(.top, true);
-        self.fades.setShown(.bottom, true);
         player.addOverlay(buildTopBar());
         player.addOverlay(self.buildStrip());
         const settings = self.addPicture(pair, 1, i18n.tr("Settings"));
@@ -251,7 +246,6 @@ pub const OpacitySample = struct {
         }
         self.pair = null;
         self.player = null;
-        self.fades.shutdown();
     }
 
     pub fn setColors(self: *OpacitySample, colors: seek_line.Colors, over_video: bool) void {
