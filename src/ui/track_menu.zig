@@ -13,6 +13,7 @@ pub const Handlers = struct {
 };
 
 const item_data_key: [:0]const u8 = "onda-track-id";
+const open_class = "onda-track-popover-open";
 const off_marker: usize = 1;
 /// Clears the seek line above the button.
 const menu_offset = -22;
@@ -158,8 +159,9 @@ pub const TrackMenu = struct {
         content.append(item.button.as(gtk.Widget));
     }
 
-    fn onClosed(_: *gtk.Popover, self: *TrackMenu) callconv(.c) void {
+    fn onClosed(popover: *gtk.Popover, self: *TrackMenu) callconv(.c) void {
         self.open = false;
+        popover.as(gtk.Widget).removeCssClass(open_class);
     }
 
     fn onButtonClicked(_: *gtk.Button, self: *TrackMenu) callconv(.c) void {
@@ -170,7 +172,16 @@ pub const TrackMenu = struct {
             return;
         }
         self.open = true;
+        const widget = popover.as(gtk.Widget);
+        widget.removeCssClass(open_class);
         popover.popup();
+        if (!self.reducedMotion()) widget.addCssClass(open_class);
+    }
+
+    fn reducedMotion(self: *const TrackMenu) bool {
+        const button = self.button orelse return false;
+        const root = button.as(gtk.Widget).getRoot() orelse return false;
+        return root.as(gtk.Widget).hasCssClass("pearl-reduced-motion") != 0;
     }
 
     fn onItemClicked(button: *gtk.Button, self: *TrackMenu) callconv(.c) void {

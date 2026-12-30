@@ -313,6 +313,19 @@ const stylesheet =
     \\.onda-track-popover {
     \\  --onda-menu-opacity: 1;
     \\}
+    \\@keyframes onda-track-popover-in {
+    \\  from {
+    \\    opacity: 0;
+    \\    transform: translateY(8px);
+    \\  }
+    \\  to {
+    \\    opacity: 1;
+    \\    transform: translateY(0px);
+    \\  }
+    \\}
+    \\.onda-track-popover.onda-track-popover-open > contents {
+    \\  animation: onda-track-popover-in 180ms cubic-bezier(0.25, 1, 0.5, 1);
+    \\}
     \\.onda-track-popover > contents {
     \\  background: alpha(var(--pearl-container), var(--onda-menu-opacity));
     \\}
