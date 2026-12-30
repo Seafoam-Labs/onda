@@ -512,7 +512,7 @@ pub const App = struct {
         const over_video = overlay_style.needsOverVideo(palette, percent) and !self.welcome.hidesVideo();
         const header = if (self.top_bar.header) |bar| bar.as(gtk.Widget) else null;
         const bubble = if (self.control_bar.seek_bubble) |label| label.as(gtk.Widget) else null;
-        for ([_]?*gtk.Widget{ header, self.control_bar.root, bubble }) |widget| {
+        for ([_]?*gtk.Widget{ header, self.control_bar.root, bubble } ++ self.control_bar.menuPanels()) |widget| {
             if (widget) |bar| overlay_style.setOverVideo(bar, over_video);
         }
         if (self.playlist_panel.root) |panel| overlay_style.setOverVideo(panel, over_video);
@@ -664,6 +664,7 @@ pub const App = struct {
         overlay.setMeasureOverlay(panel_widget, 0);
         overlay.addOverlay(bar_widget);
         if (self.control_bar.seek_bubble) |bubble| overlay.addOverlay(bubble.as(gtk.Widget));
+        for (self.control_bar.menuPanels()) |panel| overlay.addOverlay(panel.?);
         var initial_effective = settings_model.loadEffective(self.allocator, &self.player, .{
             .start_paused = self.preferences.playback.start_paused,
             .start_fullscreen = self.preferences.interface.start_fullscreen,
@@ -802,6 +803,7 @@ pub const App = struct {
         if (self.overlay) |overlay| {
             const widget = overlay.as(gtk.Widget);
             self.control_bar.fitWidth(widget.getWidth());
+            self.control_bar.fitMenus(widget.getHeight());
             self.settings_screen.fit(widget.getWidth(), widget.getHeight());
         }
         self.syncSubtitleShift();
@@ -969,11 +971,21 @@ pub const App = struct {
 
     fn onOverlayPointerPressed(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *App) callconv(.c) void {
         self.suppressed_press_fullscreen = false;
-        if (!self.control_bar.pointerSuppressed()) return;
         const overlay_widget = if (self.overlay) |overlay| overlay.as(gtk.Widget) else return;
+        if (!self.control_bar.pointerSuppressed()) {
+            if (self.control_bar.menuOpen()) self.closeMenusFrom(gesture, overlay_widget.pick(x, y, .{}));
+            return;
+        }
         const button = gesture.as(gtk.GestureSingle).getCurrentButton();
         self.suppressed_press_fullscreen = button == 1 and self.control_bar.fullscreenContains(overlay_widget, x, y);
         _ = gesture.as(gtk.Gesture).setState(.claimed);
+    }
+
+    /// A press outside an open menu closes it, and does nothing else on the video.
+    fn closeMenusFrom(self: *App, gesture: *gtk.GestureClick, target: ?*gtk.Widget) void {
+        if (target) |widget| if (self.control_bar.menuContains(widget)) return;
+        self.control_bar.closeMenus();
+        if (target == null or target == self.surface.area.as(gtk.Widget)) _ = gesture.as(gtk.Gesture).setState(.claimed);
     }
 
     fn onOverlayPointerReleased(_: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *App) callconv(.c) void {
@@ -1142,6 +1154,7 @@ pub const App = struct {
             .mute = onMuteAction,
             .fullscreen = onFullscreenAction,
             .track_selected = onTrackSelectedAction,
+            .menu_toggled = onMenuToggledAction,
             .volume_changed = onVolumeChangedAction,
             .seek_pressed = onSeekPressedAction,
             .seek_dragged = onSeekDraggedAction,
@@ -1154,6 +1167,17 @@ pub const App = struct {
         const self: *App = @ptrCast(@alignCast(context));
         if (self.shutting_down) return null;
         return self;
+    }
+
+    /// An open menu takes the keys, so the arrows move in it instead of seeking.
+    fn onMenuToggledAction(context: *anyopaque) void {
+        const self = actionApp(context) orelse return;
+        const open = self.control_bar.menuOpen();
+        self.input.setKeyForwardingEnabled(!open and !self.settings_visible);
+        if (open) return;
+        for (self.control_bar.menuPanels()) |panel| {
+            if (self.focusWithin(panel orelse continue)) _ = self.surface.area.as(gtk.Widget).grabFocus();
+        }
     }
 
     fn onPreviousAction(context: *anyopaque) void {
@@ -2291,15 +2315,24 @@ pub const App = struct {
     fn onWindowNotify(_: *gobject.Object, pspec: *gobject.ParamSpec, self: *App) callconv(.c) void {
         if (self.shutting_down) return;
         const name = std.mem.span(pspec.f_name orelse return);
+        if (std.mem.eql(u8, name, gtk.Window.properties.focus_widget.name)) self.closeUnfocusedMenus();
         if (!std.mem.eql(u8, name, gtk.Window.properties.fullscreened.name)) return;
         if (self.ui_initialized) self.applyControlsVisibility();
     }
 
+    /// An open menu keeps the keys from mpv, so it closes when `Tab` leaves it.
+    fn closeUnfocusedMenus(self: *App) void {
+        if (!self.control_bar.menuOpen()) return;
+        const window = self.window orelse return;
+        const focused = window.as(gtk.Root).getFocus() orelse return;
+        if (!self.control_bar.menuContains(focused)) self.control_bar.closeMenus();
+    }
+
     fn onWindowKeyPressed(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, modifiers: gdk.ModifierType, self: *App) callconv(.c) c_int {
-        if (self.shutting_down or !self.settings_visible) return 0;
+        if (self.shutting_down or !(self.settings_visible or self.control_bar.menuOpen())) return 0;
         if (keyval != gdk.KEY_Escape) return 0;
         if (modifiers.control_mask or modifiers.alt_mask or modifiers.meta_mask or modifiers.super_mask) return 0;
-        self.setSettingsVisible(false);
+        if (self.settings_visible) self.setSettingsVisible(false) else self.control_bar.closeMenus();
         return 1;
     }
 

@@ -275,37 +275,62 @@ const stylesheet =
     \\.onda-track-menu .pearl-menu-item image {
     \\  color: var(--pearl-primary);
     \\}
-    \\.onda-track-popover {
-    \\  --onda-menu-opacity: 1;
+    \\.onda-track-panel {
+    \\  --onda-button: 57px;
+    \\  transform-origin: 50% calc(100% + 43px);
+    \\  transform: scale(1, 0.04);
+    \\  opacity: 0;
+    \\  transition: transform 210ms cubic-bezier(0.5, 0, 0.85, 0.5), opacity 70ms linear 140ms;
     \\}
-    \\@keyframes onda-track-popover-in {
-    \\  from {
-    \\    opacity: 0;
-    \\    transform: translateY(8px);
-    \\  }
-    \\  to {
-    \\    opacity: 1;
-    \\    transform: translateY(0px);
-    \\  }
+    \\.onda-track-panel.onda-audio {
+    \\  --onda-button: 95px;
     \\}
-    \\.onda-track-popover.onda-track-popover-open > contents {
-    \\  animation: onda-track-popover-in 180ms cubic-bezier(0.25, 1, 0.5, 1);
+    \\.onda-track-card {
+    \\  background: alpha(mix(var(--pearl-container), var(--pearl-surface), var(--onda-shade)), var(--onda-cover));
+    \\  color: var(--pearl-text);
+    \\  border: 1px solid alpha(var(--pearl-outline), 0.3);
+    \\  border-radius: 16px;
+    \\  box-shadow: 0 6px 18px alpha(black, 0.28), 0 1px 3px alpha(black, 0.18);
+    \\  padding: 8px;
+    \\  transform-origin: calc(100% - var(--onda-button)) 50%;
+    \\  transform: scale(0.12, 1);
+    \\  transition: transform 170ms cubic-bezier(0.4, 0, 0.6, 1);
     \\}
-    \\.onda-track-popover > contents {
-    \\  background: alpha(var(--pearl-container), var(--onda-menu-opacity));
+    \\.onda-track-panel.onda-track-menu-open {
+    \\  transform: scale(1, 1);
+    \\  opacity: 1;
+    \\  transition: transform 260ms cubic-bezier(0.2, 1.1, 0.4, 1), opacity 60ms linear;
     \\}
-    \\.onda-track-popover scrolledwindow,
-    \\.onda-track-popover scrolledwindow > viewport,
-    \\.onda-track-popover .onda-track-menu {
+    \\.onda-track-menu-open > .onda-track-card {
+    \\  transform: scale(1, 1);
+    \\  transition: transform 320ms cubic-bezier(0.25, 1, 0.4, 1);
+    \\}
+    \\.onda-track-panel scrolledwindow,
+    \\.onda-track-panel scrolledwindow > viewport,
+    \\.onda-track-panel .onda-track-menu {
     \\  background: transparent;
     \\}
-    \\.onda-track-popover .pearl-menu-item {
+    \\.onda-track-panel scrollbar trough {
+    \\  background: transparent;
+    \\  min-width: 4px;
+    \\  margin: 0 0 0 6px;
+    \\}
+    \\.onda-track-panel scrollbar slider {
+    \\  min-width: 4px;
+    \\  margin: 0;
+    \\}
+    \\.onda-track-panel .pearl-menu-item {
+    \\  padding-right: 14px;
+    \\  outline-offset: -2px;
     \\  background: transparent;
     \\  border-color: transparent;
     \\  box-shadow: none;
     \\  color: var(--pearl-text);
     \\}
-    \\.onda-track-popover .pearl-menu-item:hover {
+    \\.onda-track-panel .pearl-menu-item.onda-track-selected {
+    \\  background: alpha(var(--pearl-primary), 0.16);
+    \\}
+    \\.onda-track-panel .pearl-menu-item:hover {
     \\  background: alpha(var(--pearl-text), 0.1);
     \\}
     \\.onda-overlay .pearl-state {
@@ -538,6 +563,8 @@ const stylesheet =
     \\.pearl-reduced-motion .onda-top-bar,
     \\.pearl-reduced-motion .onda-control-bar,
     \\.pearl-reduced-motion .onda-playlist-panel,
+    \\.pearl-reduced-motion .onda-track-panel,
+    \\.pearl-reduced-motion .onda-track-card,
     \\.pearl-reduced-motion .onda-settings-shell {
     \\  transition: none;
     \\  animation: none;
@@ -650,21 +677,12 @@ pub const OverlayStyle = struct {
     }
 
     fn opacityCss(buffer: []u8, percent: u8, sample_percent: u8) ![:0]const u8 {
-        // The popover is its own surface, so it sets its opacity on the popover
-        // itself rather than inheriting it from .onda-overlay through the button.
-        // Compositors blend that surface in linear light, which makes the dark menu
-        // lighter than the bars at the same alpha; bend the curve so it matches
-        // their visible darkness while still following the controls opacity.
-        const opacity = @as(f64, @floatFromInt(percent)) / 100;
-        const menu_opacity = 1 - std.math.pow(f64, 1 - opacity, 1.8);
         return std.mem.printSentinel(
             buffer,
             ".onda-overlay {{ {f} }}\n" ++
-                ".onda-track-popover {{ --onda-menu-opacity: {d:.3}; }}\n" ++
                 ".onda-opacity-sample {{ {f} }}\n{s}",
             .{
                 Values{ .percent = percent },
-                menu_opacity,
                 Values{ .percent = sample_percent },
                 if (percent < 100)
                     // Muted text is too faint over the video.
@@ -710,12 +728,8 @@ test "opacity rules fit the buffer" {
     var buffer: [1024]u8 = undefined;
     const solid = try OverlayStyle.opacityCss(&buffer, 100, 100);
     try std.testing.expect(std.mem.startsWith(u8, solid, ".onda-overlay { --onda-opacity: 1.00; --onda-text-opacity: 1.000; --onda-settings-opacity: 1.000; --onda-menu-opacity: 1.000; --onda-cover: 1.000; --onda-shade: 0.000; --onda-track: 0.240; }"));
-    try std.testing.expect(std.mem.indexOf(u8, solid, ".onda-track-popover { --onda-menu-opacity: 1.000; }") != null);
     const clear = try OverlayStyle.opacityCss(&buffer, 0, 1);
     try std.testing.expect(std.mem.startsWith(u8, clear, ".onda-overlay { --onda-opacity: 0.00; --onda-text-opacity: 0.500; --onda-settings-opacity: 0.850; --onda-menu-opacity: 0.900; --onda-cover: 0.550; --onda-shade: 1.000; --onda-track: 0.540;"));
-    try std.testing.expect(std.mem.indexOf(u8, clear, ".onda-track-popover { --onda-menu-opacity: 0.000; }") != null);
-    const medium = try OverlayStyle.opacityCss(&buffer, 80, 80);
-    try std.testing.expect(std.mem.indexOf(u8, medium, ".onda-track-popover { --onda-menu-opacity: 0.945; }") != null);
 }
 
 test "only a light palette at low opacity changes over video" {
