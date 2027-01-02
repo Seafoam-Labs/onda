@@ -108,6 +108,7 @@ fn settingTitle(id: settings.SettingId) [:0]const u8 {
         .video_hwdec => i18n.tr("Hardware decoding"),
         .video_deinterlace => i18n.tr("Deinterlace"),
         .video_rotate => i18n.tr("Rotate video"),
+        .video_sync => i18n.tr("Video sync"),
         .video_interpolation => i18n.tr("Motion interpolation"),
         .video_brightness => i18n.tr("Brightness"),
         .video_contrast => i18n.tr("Contrast"),
@@ -142,6 +143,7 @@ fn settingDescription(id: settings.SettingId) [:0]const u8 {
         .video_hwdec => i18n.tr("Use hardware video decoding when available; falls back to software if needed."),
         .video_deinterlace => i18n.tr("Deinterlace interlaced video content."),
         .video_rotate => i18n.tr("Rotate the video output."),
+        .video_sync => i18n.tr("Time video to audio or the display. Audio is safer for variable refresh displays."),
         .video_interpolation => i18n.tr("Enable frame interpolation for smoother motion."),
         .video_brightness => i18n.tr("Adjust video brightness (-100 to 100)."),
         .video_contrast => i18n.tr("Adjust video contrast (-100 to 100)."),
@@ -196,6 +198,12 @@ fn choiceLabel(id: settings.SettingId, value: []const u8) [:0]const u8 {
             if (std.mem.eql(u8, value, "90")) return i18n.tr("90°");
             if (std.mem.eql(u8, value, "180")) return i18n.tr("180°");
             if (std.mem.eql(u8, value, "270")) return i18n.tr("270°");
+        },
+        .video_sync => {
+            if (std.mem.eql(u8, value, "audio")) return i18n.tr("Audio");
+            if (std.mem.eql(u8, value, "display-resample")) return i18n.tr("Display, resample audio");
+            if (std.mem.eql(u8, value, "display-vdrop")) return i18n.tr("Display, drop frames");
+            if (std.mem.eql(u8, value, "display-tempo")) return i18n.tr("Display, adjust tempo");
         },
         .audio_channels => {
             if (std.mem.eql(u8, value, "auto-safe")) return i18n.tr("Auto (safe)");
@@ -542,7 +550,7 @@ pub const SettingsScreen = struct {
 
     fn buildVideoPage(self: *SettingsScreen, body: *gtk.Box) void {
         const decoding = [_]settings.SettingId{ .video_hwdec, .video_deinterlace };
-        const transform = [_]settings.SettingId{ .video_rotate, .video_interpolation };
+        const transform = [_]settings.SettingId{ .video_rotate, .video_sync, .video_interpolation };
         const picture = [_]settings.SettingId{
             .video_brightness,
             .video_contrast,

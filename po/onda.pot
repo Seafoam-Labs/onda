@@ -280,6 +280,18 @@ msgstr ""
 msgid "Deinterlace interlaced video content."
 msgstr ""
 
+#: src/ui/settings_screen.zig
+msgid "Display, adjust tempo"
+msgstr ""
+
+#: src/ui/settings_screen.zig
+msgid "Display, drop frames"
+msgstr ""
+
+#: src/ui/settings_screen.zig
+msgid "Display, resample audio"
+msgstr ""
+
 #: src/app.zig
 msgid "Each option may only be listed once."
 msgstr ""
@@ -896,6 +908,12 @@ msgid ""
 msgstr ""
 
 #: src/ui/settings_screen.zig
+msgid ""
+"Time video to audio or the display. Audio is safer for variable refresh "
+"displays."
+msgstr ""
+
+#: src/ui/settings_screen.zig
 msgid "Timing"
 msgstr ""
 
@@ -980,6 +998,10 @@ msgstr ""
 
 #: src/app.zig
 msgid "Video settings contain an invalid value."
+msgstr ""
+
+#: src/ui/settings_screen.zig
+msgid "Video sync"
 msgstr ""
 
 #: src/ui/control_bar.zig
