@@ -146,6 +146,8 @@ pub const App = struct {
     pending: pending.Pending = .{},
     ui_initialized: bool = false,
     shutting_down: bool = false,
+    idle_inhibit_cookie: c_uint = 0,
+    idle_inhibit_unavailable: bool = false,
     remote: bool = false,
     signal_source_id: c_uint = 0,
 
@@ -369,6 +371,7 @@ pub const App = struct {
     fn beginTeardown(self: *App) void {
         if (self.shutting_down) return;
         self.shutting_down = true;
+        self.syncIdleInhibit();
         self.mpris.deinit();
         self.theme_observer.deinit();
         if (self.seek_tick_source != 0) {
@@ -1140,6 +1143,37 @@ pub const App = struct {
         return focused.isAncestor(ancestor) != 0;
     }
 
+    fn playbackWantsAwake(self: *const App) bool {
+        return !self.shutting_down and
+            self.cache.filename != null and
+            !self.cache.pause and
+            !self.cache.idle_active and
+            !self.cache.eof_reached;
+    }
+
+    fn syncIdleInhibit(self: *App) void {
+        if (self.playbackWantsAwake()) {
+            if (self.idle_inhibit_cookie == 0 and !self.idle_inhibit_unavailable) {
+                self.idle_inhibit_cookie = gtk.Application.inhibit(
+                    self.gtk_app,
+                    self.window,
+                    .{ .idle = true },
+                    i18n.tr("Playing video").ptr,
+                );
+                if (self.idle_inhibit_cookie == 0) {
+                    self.idle_inhibit_unavailable = true;
+                    std.log.info("could not inhibit the session idle timer", .{});
+                }
+            }
+        } else {
+            if (self.idle_inhibit_cookie != 0) {
+                gtk.Application.uninhibit(self.gtk_app, self.idle_inhibit_cookie);
+                self.idle_inhibit_cookie = 0;
+            }
+            self.idle_inhibit_unavailable = false;
+        }
+    }
+
     fn updateControls(self: *App) void {
         if (!self.ui_initialized) return;
         if (!self.seek_latched) {
@@ -1151,6 +1185,7 @@ pub const App = struct {
         self.surface.setActive(!self.cache.pause and !self.cache.idle_active and !self.cache.eof_reached);
         self.control_bar.setVolume(self.cache.volume, self.cache.mute);
         self.control_bar.setFullscreen(self.cache.fullscreen);
+        self.syncIdleInhibit();
     }
 
     fn controlBarHandlers(self: *App) control_bar.Handlers {

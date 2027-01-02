@@ -623,6 +623,10 @@ msgstr ""
 msgid "Playing"
 msgstr ""
 
+#: src/app.zig
+msgid "Playing video"
+msgstr ""
+
 #: src/ui/playlist_panel.zig
 msgid "Playlist"
 msgstr ""
