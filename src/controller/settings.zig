@@ -23,6 +23,7 @@ pub const SettingId = enum {
     video_hwdec,
     video_deinterlace,
     video_rotate,
+    video_sync,
     video_interpolation,
     video_brightness,
     video_contrast,
@@ -134,6 +135,22 @@ pub const Deinterlace = enum {
             .no => "no",
             .auto => "auto",
             .yes => "yes",
+        };
+    }
+};
+
+pub const VideoSync = enum {
+    audio,
+    @"display-resample",
+    @"display-vdrop",
+    @"display-tempo",
+
+    pub fn text(self: VideoSync) [:0]const u8 {
+        return switch (self) {
+            .audio => "audio",
+            .@"display-resample" => "display-resample",
+            .@"display-vdrop" => "display-vdrop",
+            .@"display-tempo" => "display-tempo",
         };
     }
 };
@@ -256,6 +273,14 @@ pub fn parseDeinterlace(text: []const u8) ?Deinterlace {
     return null;
 }
 
+pub fn parseVideoSync(text: []const u8) ?VideoSync {
+    if (std.mem.eql(u8, text, "audio")) return .audio;
+    if (std.mem.eql(u8, text, "display-resample")) return .@"display-resample";
+    if (std.mem.eql(u8, text, "display-vdrop")) return .@"display-vdrop";
+    if (std.mem.eql(u8, text, "display-tempo")) return .@"display-tempo";
+    return null;
+}
+
 pub fn parseVideoRotate(text: []const u8) ?u16 {
     if (std.mem.eql(u8, text, "0")) return 0;
     if (std.mem.eql(u8, text, "90")) return 90;
@@ -326,6 +351,13 @@ const video_rotate_choices = [_]Choice{
     .{ .value = "90" },
     .{ .value = "180" },
     .{ .value = "270" },
+};
+
+const video_sync_choices = [_]Choice{
+    .{ .value = "audio" },
+    .{ .value = "display-resample" },
+    .{ .value = "display-vdrop" },
+    .{ .value = "display-tempo" },
 };
 
 const audio_channels_choices = [_]Choice{
@@ -458,6 +490,13 @@ pub const video_specs = [_]OptionSpec{
         .max_value = 100,
         .step = 1,
         .default = .{ .number = 0 },
+    },
+    .{
+        .id = .video_sync,
+        .mpv_name = "video-sync",
+        .kind = .choice,
+        .choices = &video_sync_choices,
+        .default = .{ .choice = "display-resample" },
     },
 };
 
@@ -698,6 +737,7 @@ pub const Video = struct {
     gamma: ?f64 = null,
     saturation: ?f64 = null,
     hue: ?f64 = null,
+    sync: ?VideoSync = null,
 
     pub fn isEmpty(self: *const Video) bool {
         return self.hwdec == null and
@@ -708,7 +748,8 @@ pub const Video = struct {
             self.contrast == null and
             self.gamma == null and
             self.saturation == null and
-            self.hue == null;
+            self.hue == null and
+            self.sync == null;
     }
 
     pub fn getValue(self: *const Video, id: SettingId) ?Value {
@@ -722,6 +763,7 @@ pub const Video = struct {
             .video_gamma => if (self.gamma) |value| .{ .number = value } else null,
             .video_saturation => if (self.saturation) |value| .{ .number = value } else null,
             .video_hue => if (self.hue) |value| .{ .number = value } else null,
+            .video_sync => if (self.sync) |value| .{ .choice = value.text() } else null,
             else => null,
         };
     }
@@ -737,6 +779,9 @@ pub const Video = struct {
             },
             .video_rotate => {
                 self.rotate = parseVideoRotate(try choiceText(value)) orelse return error.InvalidValue;
+            },
+            .video_sync => {
+                self.sync = parseVideoSync(try choiceText(value)) orelse return error.InvalidValue;
             },
             .video_interpolation => {
                 self.interpolation = try flagValue(value);
@@ -787,6 +832,9 @@ pub const Video = struct {
         }
         if (self.hue) |value| {
             try appendOption(allocator, out, "hue", .{ .number = value });
+        }
+        if (self.sync) |value| {
+            try appendOption(allocator, out, "video-sync", .{ .choice = value.text() });
         }
     }
 
@@ -1284,7 +1332,7 @@ fn loadChoiceSpec(
             .playback_keep_open, .playback_hr_seek => {
                 result.playback.setValue(allocator, spec.id, value) catch {};
             },
-            .video_hwdec, .video_deinterlace, .video_rotate => {
+            .video_hwdec, .video_deinterlace, .video_rotate, .video_sync => {
                 result.video.setValue(allocator, spec.id, value) catch {};
             },
             .audio_channels => {
@@ -1472,11 +1520,12 @@ test "video catalog maps typed values and numbers to mpv options" {
     try video.setValue(allocator, .video_gamma, .{ .number = 0 });
     try video.setValue(allocator, .video_saturation, .{ .number = 10 });
     try video.setValue(allocator, .video_hue, .{ .number = -5 });
+    try video.setValue(allocator, .video_sync, .{ .choice = "display-vdrop" });
 
     var options: std.ArrayList(MpvOption) = .empty;
     defer deinitMpvOptions(allocator, &options);
     try video.appendOptions(allocator, &options);
-    try std.testing.expectEqual(@as(usize, 9), options.items.len);
+    try std.testing.expectEqual(@as(usize, 10), options.items.len);
     try std.testing.expectEqualStrings("hwdec", options.items[0].name);
     try std.testing.expectEqualStrings("auto-safe", options.items[0].value);
     try std.testing.expectEqualStrings("deinterlace", options.items[1].name);
@@ -1491,10 +1540,14 @@ test "video catalog maps typed values and numbers to mpv options" {
     try std.testing.expectEqualStrings("12.5", options.items[5].value);
     try std.testing.expectEqualStrings("hue", options.items[8].name);
     try std.testing.expectEqualStrings("-5", options.items[8].value);
+    try std.testing.expectEqualStrings("video-sync", options.items[9].name);
+    try std.testing.expectEqualStrings("display-vdrop", options.items[9].value);
     try std.testing.expect(video.definesOption("video-rotate"));
+    try std.testing.expect(video.definesOption("video-sync"));
     try std.testing.expect(video.definesOption("brightness"));
     try std.testing.expect(!video.definesOption("keep-open"));
     try std.testing.expect(valueEql(.{ .number = 0 }, defaultValueForOption("brightness").?));
+    try std.testing.expect(valueEql(.{ .choice = "display-resample" }, defaultValueForOption("video-sync").?));
 }
 
 test "audio catalog maps values, text and numbers to mpv options" {
@@ -1665,6 +1718,7 @@ test "video catalog validates values and ranges" {
     try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_hwdec, .{ .choice = "nvdec" }));
     try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_deinterlace, .{ .choice = "sometimes" }));
     try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_rotate, .{ .choice = "45" }));
+    try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_sync, .{ .choice = "sometimes" }));
     try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_interpolation, .{ .number = 1 }));
     try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_brightness, .{ .number = 101 }));
     try std.testing.expectError(error.InvalidValue, video.setValue(allocator, .video_brightness, .{ .number = -101 }));

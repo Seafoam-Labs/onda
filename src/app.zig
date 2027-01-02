@@ -98,6 +98,14 @@ pub const App = struct {
     window_surface: ?*gdk.Surface = null,
     window_capabilities_handler: c_ulong = 0,
     window_layout_handler: c_ulong = 0,
+    window_enter_monitor_handler: c_ulong = 0,
+    window_leave_monitor_handler: c_ulong = 0,
+    monitor: ?*gdk.Monitor = null,
+    monitor_invalidate_handler: c_ulong = 0,
+    /// The rate this app wrote to display-fps-override, and whether the
+    /// value came from the user instead. The user's value always wins.
+    display_fps_applied: ?f64 = null,
+    display_fps_from_user: bool = false,
     overlay: ?*gtk.Overlay = null,
     file_chooser: ?*gtk.FileChooserNative = null,
     file_chooser_mode: FileChooserMode = .open,
@@ -135,9 +143,19 @@ pub const App = struct {
     applied_video_width: ?i64 = null,
     applied_video_height: ?i64 = null,
     surface_ready: bool = false,
+    video_frame_presented: bool = false,
+    settling: bool = false,
+    settle_resume: bool = false,
+    settle_resume_pending: bool = false,
+    settle_reconfig_seen: bool = false,
+    settle_resize_serial: u32 = 0,
+    settle_timeout_source: c_uint = 0,
+    settle_idle_source: c_uint = 0,
     pending: pending.Pending = .{},
     ui_initialized: bool = false,
     shutting_down: bool = false,
+    idle_inhibit_cookie: c_uint = 0,
+    idle_inhibit_unavailable: bool = false,
     remote: bool = false,
     signal_source_id: c_uint = 0,
 
@@ -327,7 +345,6 @@ pub const App = struct {
 
         self.mpris.deinit();
         self.player.clearWakeupCallback();
-        if (self.ui_initialized) self.surface.clearUpdateCallback();
         self.player.invalidateIdles();
         if (self.ui_initialized) self.surface.deinit();
         self.player.terminate();
@@ -362,6 +379,8 @@ pub const App = struct {
     fn beginTeardown(self: *App) void {
         if (self.shutting_down) return;
         self.shutting_down = true;
+        self.cancelSettle();
+        self.syncIdleInhibit();
         self.mpris.deinit();
         self.theme_observer.deinit();
         if (self.seek_tick_source != 0) {
@@ -624,6 +643,8 @@ pub const App = struct {
         // The hidden bars slide out of the window, not over its shadow.
         overlay.as(gtk.Widget).setOverflow(.hidden);
         const area = self.surface.init(&self.player, .{ .context = self, .callback = onSurfaceContext });
+        self.surface.frame_handler = .{ .context = @ptrCast(self), .callback = onSurfaceFrame };
+        self.video_frame_presented = false;
         self.input.init(self.allocator, &self.player, window, area);
         self.input.setActivityHandler(.{ .context = @ptrCast(self), .callback = onInputActivity });
         self.input.setPointerActivityHandler(.{ .context = @ptrCast(self), .callback = onInputPointerActivity });
@@ -1133,6 +1154,37 @@ pub const App = struct {
         return focused.isAncestor(ancestor) != 0;
     }
 
+    fn playbackWantsAwake(self: *const App) bool {
+        return !self.shutting_down and
+            self.cache.filename != null and
+            !self.cache.pause and
+            !self.cache.idle_active and
+            !self.cache.eof_reached;
+    }
+
+    fn syncIdleInhibit(self: *App) void {
+        if (self.playbackWantsAwake()) {
+            if (self.idle_inhibit_cookie == 0 and !self.idle_inhibit_unavailable) {
+                self.idle_inhibit_cookie = gtk.Application.inhibit(
+                    self.gtk_app,
+                    self.window,
+                    .{ .idle = true },
+                    i18n.tr("Playing video").ptr,
+                );
+                if (self.idle_inhibit_cookie == 0) {
+                    self.idle_inhibit_unavailable = true;
+                    std.log.info("could not inhibit the session idle timer", .{});
+                }
+            }
+        } else {
+            if (self.idle_inhibit_cookie != 0) {
+                gtk.Application.uninhibit(self.gtk_app, self.idle_inhibit_cookie);
+                self.idle_inhibit_cookie = 0;
+            }
+            self.idle_inhibit_unavailable = false;
+        }
+    }
+
     fn updateControls(self: *App) void {
         if (!self.ui_initialized) return;
         if (!self.seek_latched) {
@@ -1141,8 +1193,13 @@ pub const App = struct {
             }
         }
         self.control_bar.setTransport(!self.cache.pause and !self.cache.idle_active);
+        self.surface.setActive(!self.cache.pause and
+            !self.cache.idle_active and
+            !self.cache.eof_reached and
+            self.cache.video_display_width != null);
         self.control_bar.setVolume(self.cache.volume, self.cache.mute);
         self.control_bar.setFullscreen(self.cache.fullscreen);
+        self.syncIdleInhibit();
     }
 
     fn controlBarHandlers(self: *App) control_bar.Handlers {
@@ -2120,6 +2177,89 @@ pub const App = struct {
         self.loadFile(file, action);
     }
 
+    fn settleEligible(self: *const App, action_kind: pending.Action) bool {
+        if (action_kind == .append) return false;
+        if (self.video_frame_presented or self.settling or self.shutting_down) return false;
+        if (self.cache.pause) return false;
+        if (self.preferences.playback.start_paused orelse false) return false;
+        return true;
+    }
+
+    fn beginSettle(self: *App) void {
+        self.player.setPropertyFlag("pause", true) catch return;
+        self.settling = true;
+        self.settle_resume = true;
+        self.settle_reconfig_seen = false;
+        self.settle_resize_serial = 0;
+        if (self.settle_timeout_source != 0) _ = glib.Source.remove(self.settle_timeout_source);
+        self.settle_timeout_source = glib.timeoutAdd(500, settleTimeout, @ptrCast(self));
+    }
+
+    fn finishSettle(self: *App) void {
+        if (!self.settling) return;
+        self.settling = false;
+        self.settle_resume_pending = false;
+        if (self.settle_timeout_source != 0) {
+            _ = glib.Source.remove(self.settle_timeout_source);
+            self.settle_timeout_source = 0;
+        }
+        if (self.settle_idle_source != 0) {
+            _ = glib.Source.remove(self.settle_idle_source);
+            self.settle_idle_source = 0;
+        }
+        if (self.settle_resume) {
+            const suppress = self.cache.pause;
+            if (suppress) self.suppress_pause_feedback_events +|= 1;
+            self.player.setPropertyFlag("pause", false) catch |err| {
+                if (suppress and self.suppress_pause_feedback_events > 0) self.suppress_pause_feedback_events -= 1;
+                std.log.warn("could not resume after settling: {s}", .{@errorName(err)});
+            };
+        }
+        self.settle_resume = false;
+        self.settle_reconfig_seen = false;
+    }
+
+    fn cancelSettle(self: *App) void {
+        self.settling = false;
+        self.settle_resume = false;
+        self.settle_resume_pending = false;
+        self.settle_reconfig_seen = false;
+        if (self.settle_timeout_source != 0) {
+            _ = glib.Source.remove(self.settle_timeout_source);
+            self.settle_timeout_source = 0;
+        }
+        if (self.settle_idle_source != 0) {
+            _ = glib.Source.remove(self.settle_idle_source);
+            self.settle_idle_source = 0;
+        }
+    }
+
+    fn onSurfaceFrame(context: ?*anyopaque) void {
+        const self: *App = @ptrCast(@alignCast(context orelse return));
+        if (self.cache.video_display_width == null) return;
+        self.video_frame_presented = true;
+        if (!self.settling or self.shutting_down or self.settle_resume_pending) return;
+        if (!self.settle_reconfig_seen) return;
+        if (!self.isFullscreen() and self.surface.resizeSerial() == self.settle_resize_serial) return;
+        self.settle_resume_pending = true;
+        self.settle_idle_source = glib.idleAdd(settleResumeIdle, @ptrCast(self));
+    }
+
+    fn settleResumeIdle(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *App = @ptrCast(@alignCast(data orelse return @intFromBool(glib.SOURCE_REMOVE)));
+        self.settle_idle_source = 0;
+        self.settle_resume_pending = false;
+        self.finishSettle();
+        return @intFromBool(glib.SOURCE_REMOVE);
+    }
+
+    fn settleTimeout(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *App = @ptrCast(@alignCast(data orelse return @intFromBool(glib.SOURCE_REMOVE)));
+        self.settle_timeout_source = 0;
+        self.finishSettle();
+        return @intFromBool(glib.SOURCE_REMOVE);
+    }
+
     fn loadFile(self: *App, file: [:0]const u8, action_kind: pending.Action) void {
         const action: [:0]const u8 = switch (action_kind) {
             .replace => "replace",
@@ -2132,9 +2272,11 @@ pub const App = struct {
             self.hideSubtitles(false);
         }
         defer self.hideSubtitles(self.settings_visible);
+        if (self.settleEligible(action_kind)) self.beginSettle();
         self.player.command(&.{ "loadfile", file, action }) catch |err| {
             std.log.err("loadfile failed for {s}: {s}", .{ file, @errorName(err) });
             self.showToastFormatted(i18n.tr("Load failed: {error}"), @errorName(err));
+            self.finishSettle();
         };
     }
 
@@ -2179,7 +2321,18 @@ pub const App = struct {
             const position = self.player.getPropertyDouble("time-pos") catch self.cache.time_pos;
             self.mpris.emitSeeked(mpris.positionMicros(position));
         }
-        if (id == mpv.MPV_EVENT_VIDEO_RECONFIG) self.applyVideoSizing();
+        if (id == mpv.MPV_EVENT_VIDEO_RECONFIG) {
+            if (self.settling) {
+                self.settle_reconfig_seen = true;
+                self.settle_resize_serial = self.surface.resizeSerial();
+            }
+            self.applyVideoSizing();
+        }
+        if (self.settling) {
+            if (change) |prop| {
+                if (std.mem.eql(u8, prop.name, "pause") and !self.cache.pause) self.finishSettle();
+            }
+        }
 
         if (id == mpv.MPV_EVENT_SEEK) {
             self.seek_restarted = false;
@@ -2214,8 +2367,14 @@ pub const App = struct {
                 self.awaiting_playback_restart = false;
                 self.feedback.endFile(self.feedbackSnapshot());
                 self.surface.setBlank(true);
+                if (id == mpv.MPV_EVENT_END_FILE or self.playback_started) self.finishSettle();
                 if (!self.context_failed) self.status_overlay.hidePending();
             } else if (id == mpv.MPV_EVENT_FILE_LOADED) {
+                if (self.settling) {
+                    const format = self.player.getPropertyString("video-format") catch null;
+                    defer if (format) |value| self.allocator.free(value);
+                    if (format == null) self.finishSettle();
+                }
                 if (!self.context_failed) self.status_overlay.hideAll();
             }
         }
@@ -2229,7 +2388,9 @@ pub const App = struct {
                     var show_feedback = true;
                     switch (feedback_event) {
                         .pause => {
-                            if (self.settings_visible) {
+                            if (self.settling) {
+                                show_feedback = false;
+                            } else if (self.settings_visible) {
                                 show_feedback = false;
                                 if (self.suppress_pause_feedback_events > 0) self.suppress_pause_feedback_events -= 1;
                             } else if (self.suppress_pause_feedback_events > 0) {
@@ -2352,6 +2513,90 @@ pub const App = struct {
             .{ .detail = "capabilities" },
         );
         self.window_layout_handler = gdk.Surface.signals.layout.connect(native_surface, *App, onWindowLayout, self, .{});
+        self.window_enter_monitor_handler = gdk.Surface.signals.enter_monitor.connect(
+            native_surface,
+            *App,
+            onWindowEnterMonitor,
+            self,
+            .{},
+        );
+        self.window_leave_monitor_handler = gdk.Surface.signals.leave_monitor.connect(
+            native_surface,
+            *App,
+            onWindowLeaveMonitor,
+            self,
+            .{},
+        );
+        self.syncDisplayFps();
+    }
+
+    fn onWindowEnterMonitor(_: *gdk.Surface, monitor: *gdk.Monitor, self: *App) callconv(.c) void {
+        self.watchMonitor(monitor);
+        self.syncDisplayFps();
+    }
+
+    fn onWindowLeaveMonitor(_: *gdk.Surface, _: *gdk.Monitor, self: *App) callconv(.c) void {
+        self.unwatchMonitor();
+    }
+
+    fn onMonitorInvalidate(_: *gdk.Monitor, self: *App) callconv(.c) void {
+        self.syncDisplayFps();
+    }
+
+    fn watchMonitor(self: *App, monitor: *gdk.Monitor) void {
+        if (self.monitor == monitor) return;
+        self.unwatchMonitor();
+        self.monitor = monitor;
+        self.monitor_invalidate_handler = gdk.Monitor.signals.invalidate.connect(
+            monitor,
+            *App,
+            onMonitorInvalidate,
+            self,
+            .{},
+        );
+    }
+
+    fn unwatchMonitor(self: *App) void {
+        if (self.monitor) |monitor| {
+            if (self.monitor_invalidate_handler != 0)
+                gobject.signalHandlerDisconnect(monitor.as(gobject.Object), self.monitor_invalidate_handler);
+        }
+        self.monitor = null;
+        self.monitor_invalidate_handler = 0;
+    }
+
+    /// mpv cannot query the display refresh through the render API, so it
+    /// otherwise assumes an unknown rate. Without this, display-sync modes
+    /// and interpolation are silently disabled and frame timings degenerate.
+    fn syncDisplayFps(self: *App) void {
+        const window = self.window orelse return;
+        const native_surface = self.window_surface orelse return;
+        if (self.display_fps_from_user) return;
+        const current = self.player.getPropertyDouble("display-fps-override") catch null;
+        if (self.display_fps_applied) |applied| {
+            if (current) |value| {
+                if (value != applied) {
+                    // Something else changed it; treat it as the user's choice.
+                    self.display_fps_from_user = true;
+                    return;
+                }
+            }
+        } else if (current) |value| {
+            if (value > 0) {
+                self.display_fps_from_user = true;
+                return;
+            }
+        }
+        const display = window.as(gtk.Widget).getDisplay();
+        const monitor = display.getMonitorAtSurface(native_surface) orelse return;
+        const milli_hz = monitor.getRefreshRate();
+        if (milli_hz <= 0) return;
+        const hz = @as(f64, @floatFromInt(milli_hz)) / 1000.0;
+        self.player.setPropertyDouble("display-fps-override", hz) catch |err| {
+            std.log.warn("could not set display-fps-override: {s}", .{@errorName(err)});
+            return;
+        };
+        self.display_fps_applied = hz;
     }
 
     fn onWindowLayout(_: *gdk.Surface, _: c_int, _: c_int, self: *App) callconv(.c) void {
@@ -2383,6 +2628,17 @@ pub const App = struct {
                 gobject.signalHandlerDisconnect(native_surface.as(gobject.Object), self.window_layout_handler);
             self.window_layout_handler = 0;
         }
+        if (self.window_enter_monitor_handler != 0) {
+            if (self.window_surface) |native_surface|
+                gobject.signalHandlerDisconnect(native_surface.as(gobject.Object), self.window_enter_monitor_handler);
+            self.window_enter_monitor_handler = 0;
+        }
+        if (self.window_leave_monitor_handler != 0) {
+            if (self.window_surface) |native_surface|
+                gobject.signalHandlerDisconnect(native_surface.as(gobject.Object), self.window_leave_monitor_handler);
+            self.window_leave_monitor_handler = 0;
+        }
+        self.unwatchMonitor();
         self.window_surface = null;
     }
 
@@ -2397,6 +2653,10 @@ pub const App = struct {
         // possibly-disposed surface during destroy.
         self.window_capabilities_handler = 0;
         self.window_layout_handler = 0;
+        self.window_enter_monitor_handler = 0;
+        self.window_leave_monitor_handler = 0;
+        self.monitor = null;
+        self.monitor_invalidate_handler = 0;
         self.window_surface = null;
         self.offload = null;
         self.window = null;

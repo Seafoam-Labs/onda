@@ -73,6 +73,11 @@ pub const option_overrides = [_]OptionOverride{
 /// Set only before mpv_initialize, so mpv.conf and Preferences can change them.
 pub const option_defaults = [_]OptionOverride{
     .{ .name = "hwdec", .value = "auto-safe" },
+    // Video timed to the display instead of to audio. On a fixed refresh
+    // output this removes the periodic hold or drop from frame rates that do
+    // not divide the refresh rate. Audio is resampled by well under 1% for
+    // common rates. A later mpv.conf can still select another mode.
+    .{ .name = "video-sync", .value = "display-resample" },
 };
 
 pub fn isReservedOption(name: []const u8) bool {
@@ -321,6 +326,12 @@ pub const Player = struct {
     pub fn setPropertyString(self: *Player, name: [:0]const u8, value: [:0]const u8) MpvError!void {
         const handle = try self.activeHandle();
         try check(mpv.mpv_set_property_string(handle, name.ptr, value.ptr));
+    }
+
+    pub fn setPropertyDouble(self: *Player, name: [:0]const u8, value: f64) MpvError!void {
+        const handle = try self.activeHandle();
+        var raw = value;
+        try check(mpv.mpv_set_property(handle, name.ptr, @intCast(mpv.MPV_FORMAT_DOUBLE), @ptrCast(&raw)));
     }
 
     fn optionExists(self: *Player, name: []const u8) bool {
