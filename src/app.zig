@@ -150,6 +150,7 @@ pub const App = struct {
     settle_reconfig_seen: bool = false,
     settle_resize_serial: u32 = 0,
     settle_timeout_source: c_uint = 0,
+    settle_idle_source: c_uint = 0,
     pending: pending.Pending = .{},
     ui_initialized: bool = false,
     shutting_down: bool = false,
@@ -1192,7 +1193,10 @@ pub const App = struct {
             }
         }
         self.control_bar.setTransport(!self.cache.pause and !self.cache.idle_active);
-        self.surface.setActive(!self.cache.pause and !self.cache.idle_active and !self.cache.eof_reached);
+        self.surface.setActive(!self.cache.pause and
+            !self.cache.idle_active and
+            !self.cache.eof_reached and
+            self.cache.video_display_width != null);
         self.control_bar.setVolume(self.cache.volume, self.cache.mute);
         self.control_bar.setFullscreen(self.cache.fullscreen);
         self.syncIdleInhibit();
@@ -2199,6 +2203,10 @@ pub const App = struct {
             _ = glib.Source.remove(self.settle_timeout_source);
             self.settle_timeout_source = 0;
         }
+        if (self.settle_idle_source != 0) {
+            _ = glib.Source.remove(self.settle_idle_source);
+            self.settle_idle_source = 0;
+        }
         if (self.settle_resume) {
             const suppress = self.cache.pause;
             if (suppress) self.suppress_pause_feedback_events +|= 1;
@@ -2220,6 +2228,10 @@ pub const App = struct {
             _ = glib.Source.remove(self.settle_timeout_source);
             self.settle_timeout_source = 0;
         }
+        if (self.settle_idle_source != 0) {
+            _ = glib.Source.remove(self.settle_idle_source);
+            self.settle_idle_source = 0;
+        }
     }
 
     fn onSurfaceFrame(context: ?*anyopaque) void {
@@ -2230,11 +2242,12 @@ pub const App = struct {
         if (!self.settle_reconfig_seen) return;
         if (!self.isFullscreen() and self.surface.resizeSerial() == self.settle_resize_serial) return;
         self.settle_resume_pending = true;
-        _ = glib.idleAdd(settleResumeIdle, @ptrCast(self));
+        self.settle_idle_source = glib.idleAdd(settleResumeIdle, @ptrCast(self));
     }
 
     fn settleResumeIdle(data: ?*anyopaque) callconv(.c) c_int {
         const self: *App = @ptrCast(@alignCast(data orelse return @intFromBool(glib.SOURCE_REMOVE)));
+        self.settle_idle_source = 0;
         self.settle_resume_pending = false;
         self.finishSettle();
         return @intFromBool(glib.SOURCE_REMOVE);
