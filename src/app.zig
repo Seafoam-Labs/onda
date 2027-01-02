@@ -98,6 +98,14 @@ pub const App = struct {
     window_surface: ?*gdk.Surface = null,
     window_capabilities_handler: c_ulong = 0,
     window_layout_handler: c_ulong = 0,
+    window_enter_monitor_handler: c_ulong = 0,
+    window_leave_monitor_handler: c_ulong = 0,
+    monitor: ?*gdk.Monitor = null,
+    monitor_invalidate_handler: c_ulong = 0,
+    /// The rate this app wrote to display-fps-override, and whether the
+    /// value came from the user instead. The user's value always wins.
+    display_fps_applied: ?f64 = null,
+    display_fps_from_user: bool = false,
     overlay: ?*gtk.Overlay = null,
     file_chooser: ?*gtk.FileChooserNative = null,
     file_chooser_mode: FileChooserMode = .open,
@@ -327,7 +335,6 @@ pub const App = struct {
 
         self.mpris.deinit();
         self.player.clearWakeupCallback();
-        if (self.ui_initialized) self.surface.clearUpdateCallback();
         self.player.invalidateIdles();
         if (self.ui_initialized) self.surface.deinit();
         self.player.terminate();
@@ -1141,6 +1148,7 @@ pub const App = struct {
             }
         }
         self.control_bar.setTransport(!self.cache.pause and !self.cache.idle_active);
+        self.surface.setActive(!self.cache.pause and !self.cache.idle_active and !self.cache.eof_reached);
         self.control_bar.setVolume(self.cache.volume, self.cache.mute);
         self.control_bar.setFullscreen(self.cache.fullscreen);
     }
@@ -2352,6 +2360,90 @@ pub const App = struct {
             .{ .detail = "capabilities" },
         );
         self.window_layout_handler = gdk.Surface.signals.layout.connect(native_surface, *App, onWindowLayout, self, .{});
+        self.window_enter_monitor_handler = gdk.Surface.signals.enter_monitor.connect(
+            native_surface,
+            *App,
+            onWindowEnterMonitor,
+            self,
+            .{},
+        );
+        self.window_leave_monitor_handler = gdk.Surface.signals.leave_monitor.connect(
+            native_surface,
+            *App,
+            onWindowLeaveMonitor,
+            self,
+            .{},
+        );
+        self.syncDisplayFps();
+    }
+
+    fn onWindowEnterMonitor(_: *gdk.Surface, monitor: *gdk.Monitor, self: *App) callconv(.c) void {
+        self.watchMonitor(monitor);
+        self.syncDisplayFps();
+    }
+
+    fn onWindowLeaveMonitor(_: *gdk.Surface, _: *gdk.Monitor, self: *App) callconv(.c) void {
+        self.unwatchMonitor();
+    }
+
+    fn onMonitorInvalidate(_: *gdk.Monitor, self: *App) callconv(.c) void {
+        self.syncDisplayFps();
+    }
+
+    fn watchMonitor(self: *App, monitor: *gdk.Monitor) void {
+        if (self.monitor == monitor) return;
+        self.unwatchMonitor();
+        self.monitor = monitor;
+        self.monitor_invalidate_handler = gdk.Monitor.signals.invalidate.connect(
+            monitor,
+            *App,
+            onMonitorInvalidate,
+            self,
+            .{},
+        );
+    }
+
+    fn unwatchMonitor(self: *App) void {
+        if (self.monitor) |monitor| {
+            if (self.monitor_invalidate_handler != 0)
+                gobject.signalHandlerDisconnect(monitor.as(gobject.Object), self.monitor_invalidate_handler);
+        }
+        self.monitor = null;
+        self.monitor_invalidate_handler = 0;
+    }
+
+    /// mpv cannot query the display refresh through the render API, so it
+    /// otherwise assumes an unknown rate. Without this, display-sync modes
+    /// and interpolation are silently disabled and frame timings degenerate.
+    fn syncDisplayFps(self: *App) void {
+        const window = self.window orelse return;
+        const native_surface = self.window_surface orelse return;
+        if (self.display_fps_from_user) return;
+        const current = self.player.getPropertyDouble("display-fps-override") catch null;
+        if (self.display_fps_applied) |applied| {
+            if (current) |value| {
+                if (value != applied) {
+                    // Something else changed it; treat it as the user's choice.
+                    self.display_fps_from_user = true;
+                    return;
+                }
+            }
+        } else if (current) |value| {
+            if (value > 0) {
+                self.display_fps_from_user = true;
+                return;
+            }
+        }
+        const display = window.as(gtk.Widget).getDisplay();
+        const monitor = display.getMonitorAtSurface(native_surface) orelse return;
+        const milli_hz = monitor.getRefreshRate();
+        if (milli_hz <= 0) return;
+        const hz = @as(f64, @floatFromInt(milli_hz)) / 1000.0;
+        self.player.setPropertyDouble("display-fps-override", hz) catch |err| {
+            std.log.warn("could not set display-fps-override: {s}", .{@errorName(err)});
+            return;
+        };
+        self.display_fps_applied = hz;
     }
 
     fn onWindowLayout(_: *gdk.Surface, _: c_int, _: c_int, self: *App) callconv(.c) void {
@@ -2383,6 +2475,17 @@ pub const App = struct {
                 gobject.signalHandlerDisconnect(native_surface.as(gobject.Object), self.window_layout_handler);
             self.window_layout_handler = 0;
         }
+        if (self.window_enter_monitor_handler != 0) {
+            if (self.window_surface) |native_surface|
+                gobject.signalHandlerDisconnect(native_surface.as(gobject.Object), self.window_enter_monitor_handler);
+            self.window_enter_monitor_handler = 0;
+        }
+        if (self.window_leave_monitor_handler != 0) {
+            if (self.window_surface) |native_surface|
+                gobject.signalHandlerDisconnect(native_surface.as(gobject.Object), self.window_leave_monitor_handler);
+            self.window_leave_monitor_handler = 0;
+        }
+        self.unwatchMonitor();
         self.window_surface = null;
     }
 
@@ -2397,6 +2500,10 @@ pub const App = struct {
         // possibly-disposed surface during destroy.
         self.window_capabilities_handler = 0;
         self.window_layout_handler = 0;
+        self.window_enter_monitor_handler = 0;
+        self.window_leave_monitor_handler = 0;
+        self.monitor = null;
+        self.monitor_invalidate_handler = 0;
         self.window_surface = null;
         self.offload = null;
         self.window = null;

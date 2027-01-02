@@ -31,7 +31,8 @@ pub const Surface = struct {
     area: *gtk.GLArea,
     context_handler: ?ContextHandler = null,
     rc: ?*mpv.mpv_render_context = null,
-    render_pending: std.atomic.Value(bool) = .init(false),
+    tick_id: c_uint = 0,
+    active: bool = false,
     shutting_down: std.atomic.Value(bool) = .init(false),
     has_frame: bool = false,
     blank: bool = false,
@@ -59,7 +60,18 @@ pub const Surface = struct {
 
     pub fn beginShutdown(self: *Surface) void {
         self.shutting_down.store(true, .release);
-        self.render_pending.store(false, .release);
+    }
+
+    fn removeTick(self: *Surface) void {
+        if (self.tick_id == 0) return;
+        gtk.Widget.removeTickCallback(self.area.as(gtk.Widget), self.tick_id);
+        self.tick_id = 0;
+    }
+
+    pub fn setActive(self: *Surface, active: bool) void {
+        if (self.active == active) return;
+        self.active = active;
+        if (active and self.rc != null and !self.shutting_down.load(.acquire)) self.area.queueRender();
     }
 
     fn makeCurrent(self: *Surface) bool {
@@ -82,17 +94,6 @@ pub const Surface = struct {
         self.area.queueRender();
     }
 
-    pub fn clearUpdateCallback(self: *Surface) void {
-        const rc = self.rc orelse return;
-        if (!self.makeCurrent()) std.log.warn("clearing render update callback without current GL context", .{});
-        mpv.mpv_render_context_set_update_callback(rc, null, null);
-    }
-
-    pub fn invalidateIdles(self: *Surface) void {
-        self.render_pending.store(false, .release);
-        _ = glib.Source.removeByUserData(@ptrCast(self));
-    }
-
     pub fn releaseRenderContext(self: *Surface) void {
         self.has_frame = false;
         const rc = self.rc orelse return;
@@ -103,8 +104,7 @@ pub const Surface = struct {
 
     pub fn deinit(self: *Surface) void {
         self.beginShutdown();
-        self.clearUpdateCallback();
-        self.invalidateIdles();
+        self.removeTick();
         self.releaseRenderContext();
     }
 
@@ -152,7 +152,6 @@ pub const Surface = struct {
             return;
         };
         self.rc = context;
-        mpv.mpv_render_context_set_update_callback(context, updateCallback, @ptrCast(self));
         self.area.queueRender();
         self.notifyContext(true, "");
     }
@@ -173,11 +172,12 @@ pub const Surface = struct {
             return;
         }
         self.createRenderContext();
+        if (self.tick_id == 0)
+            self.tick_id = gtk.Widget.addTickCallback(self.area.as(gtk.Widget), onTick, @ptrCast(self), null);
     }
 
     fn widgetUnrealize(_: *gtk.Widget, self: *Surface) callconv(.c) void {
-        self.clearUpdateCallback();
-        self.invalidateIdles();
+        self.removeTick();
         self.releaseRenderContext();
     }
 
@@ -200,7 +200,7 @@ pub const Surface = struct {
 
         const flags = mpv.mpv_render_context_update(rc);
         const update_frame: u64 = @intCast(mpv.MPV_RENDER_UPDATE_FRAME);
-        if ((flags & update_frame) == 0 and !self.has_frame) return 1;
+        if ((flags & update_frame) == 0 and !self.has_frame and !self.active) return 1;
 
         var fbo: c_int = 0;
         epoxy_glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
@@ -238,22 +238,15 @@ pub const Surface = struct {
         return 1;
     }
 
-    fn updateCallback(data: ?*anyopaque) callconv(.c) void {
-        const self: *Surface = @ptrCast(@alignCast(data orelse return));
-        if (self.shutting_down.load(.acquire)) return;
-        if (!self.render_pending.swap(true, .acq_rel)) {
-            _ = glib.idleAdd(renderIdle, @ptrCast(self));
-        }
-    }
-
-    fn renderIdle(data: ?*anyopaque) callconv(.c) c_int {
-        const self: *Surface = @ptrCast(@alignCast(data orelse return 0));
-        self.render_pending.store(false, .release);
+    fn onTick(_: *gtk.Widget, _: *gdk.FrameClock, data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Surface = @ptrCast(@alignCast(data orelse return @intFromBool(glib.SOURCE_REMOVE)));
         if (self.shutting_down.load(.acquire)) return @intFromBool(glib.SOURCE_REMOVE);
         if (self.player.shutting_down.load(.acquire)) return @intFromBool(glib.SOURCE_REMOVE);
-        if (self.rc == null) return @intFromBool(glib.SOURCE_REMOVE);
-        self.area.queueRender();
-        return @intFromBool(glib.SOURCE_REMOVE);
+        const rc = self.rc orelse return @intFromBool(glib.SOURCE_CONTINUE);
+        const flags = mpv.mpv_render_context_update(rc);
+        const update_frame: u64 = @intCast(mpv.MPV_RENDER_UPDATE_FRAME);
+        if (self.active or (flags & update_frame) != 0) self.area.queueRender();
+        return @intFromBool(glib.SOURCE_CONTINUE);
     }
 
     fn getProcAddress(_: ?*anyopaque, name: [*c]const u8) callconv(.c) ?*anyopaque {
