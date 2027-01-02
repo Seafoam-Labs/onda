@@ -7,7 +7,7 @@ msgstr ""
 "Project-Id-Version: onda 0.1.1\n"
 "Report-Msgid-Bugs-To: https://github.com/Seafoam-Labs/onda/issues\n"
 "POT-Creation-Date: 2026-12-27 21:29+0000\n"
-"PO-Revision-Date: 2026-12-27 22:03-0300\n"
+"PO-Revision-Date: 2027-01-02 11:58-0300\n"
 "Last-Translator: Vinícius Fonseca <viniqf@proton.me>\n"
 "Language-Team: Portuguese (Brazil) <viniqf@proton.me>\n"
 "Language: pt_BR\n"
@@ -286,6 +286,18 @@ msgstr "Desentrelaçamento"
 #: src/ui/settings_screen.zig
 msgid "Deinterlace interlaced video content."
 msgstr "Desentrelaçar conteúdo de vídeo entrelaçado."
+
+#: src/ui/settings_screen.zig
+msgid "Display, adjust tempo"
+msgstr "Exibir, ajustar andamento"
+
+#: src/ui/settings_screen.zig
+msgid "Display, drop frames"
+msgstr "Exibir, descartar quadros"
+
+#: src/ui/settings_screen.zig
+msgid "Display, resample audio"
+msgstr "Exibir, reamostrar áudio"
 
 #: src/app.zig
 msgid "Each option may only be listed once."
@@ -632,6 +644,10 @@ msgstr "Reprodutor"
 msgid "Playing"
 msgstr "Reproduzindo"
 
+#: src/app.zig
+msgid "Playing video"
+msgstr "Reproduzindo vídeo"
+
 #: src/ui/playlist_panel.zig
 msgid "Playlist"
 msgstr "Lista de reprodução"
@@ -933,6 +949,14 @@ msgstr ""
 "foram alteradas."
 
 #: src/ui/settings_screen.zig
+msgid ""
+"Time video to audio or the display. Audio is safer for variable refresh "
+"displays."
+msgstr ""
+"Sincronize o vídeo com o áudio ou com a tela. O áudio é mais seguro para "
+"telas com taxa de atualização variável."
+
+#: src/ui/settings_screen.zig
 msgid "Timing"
 msgstr "Sincronia"
 
@@ -1025,6 +1049,10 @@ msgstr "Saída de vídeo indisponível"
 #: src/app.zig
 msgid "Video settings contain an invalid value."
 msgstr "As configurações de vídeo contêm um valor inválido."
+
+#: src/ui/settings_screen.zig
+msgid "Video sync"
+msgstr "Sincronização de vídeo"
 
 #: src/ui/control_bar.zig
 msgid "Volume"
