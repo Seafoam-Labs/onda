@@ -143,6 +143,13 @@ pub const App = struct {
     applied_video_width: ?i64 = null,
     applied_video_height: ?i64 = null,
     surface_ready: bool = false,
+    video_frame_presented: bool = false,
+    settling: bool = false,
+    settle_resume: bool = false,
+    settle_resume_pending: bool = false,
+    settle_reconfig_seen: bool = false,
+    settle_resize_serial: u32 = 0,
+    settle_timeout_source: c_uint = 0,
     pending: pending.Pending = .{},
     ui_initialized: bool = false,
     shutting_down: bool = false,
@@ -371,6 +378,7 @@ pub const App = struct {
     fn beginTeardown(self: *App) void {
         if (self.shutting_down) return;
         self.shutting_down = true;
+        self.cancelSettle();
         self.syncIdleInhibit();
         self.mpris.deinit();
         self.theme_observer.deinit();
@@ -634,6 +642,8 @@ pub const App = struct {
         // The hidden bars slide out of the window, not over its shadow.
         overlay.as(gtk.Widget).setOverflow(.hidden);
         const area = self.surface.init(&self.player, .{ .context = self, .callback = onSurfaceContext });
+        self.surface.frame_handler = .{ .context = @ptrCast(self), .callback = onSurfaceFrame };
+        self.video_frame_presented = false;
         self.input.init(self.allocator, &self.player, window, area);
         self.input.setActivityHandler(.{ .context = @ptrCast(self), .callback = onInputActivity });
         self.input.setPointerActivityHandler(.{ .context = @ptrCast(self), .callback = onInputPointerActivity });
@@ -2163,6 +2173,80 @@ pub const App = struct {
         self.loadFile(file, action);
     }
 
+    fn settleEligible(self: *const App, action_kind: pending.Action) bool {
+        if (action_kind == .append) return false;
+        if (self.video_frame_presented or self.settling or self.shutting_down) return false;
+        if (self.cache.pause) return false;
+        if (self.preferences.playback.start_paused orelse false) return false;
+        return true;
+    }
+
+    fn beginSettle(self: *App) void {
+        self.player.setPropertyFlag("pause", true) catch return;
+        self.settling = true;
+        self.settle_resume = true;
+        self.settle_reconfig_seen = false;
+        self.settle_resize_serial = 0;
+        if (self.settle_timeout_source != 0) _ = glib.Source.remove(self.settle_timeout_source);
+        self.settle_timeout_source = glib.timeoutAdd(500, settleTimeout, @ptrCast(self));
+    }
+
+    fn finishSettle(self: *App) void {
+        if (!self.settling) return;
+        self.settling = false;
+        self.settle_resume_pending = false;
+        if (self.settle_timeout_source != 0) {
+            _ = glib.Source.remove(self.settle_timeout_source);
+            self.settle_timeout_source = 0;
+        }
+        if (self.settle_resume) {
+            const suppress = self.cache.pause;
+            if (suppress) self.suppress_pause_feedback_events +|= 1;
+            self.player.setPropertyFlag("pause", false) catch |err| {
+                if (suppress and self.suppress_pause_feedback_events > 0) self.suppress_pause_feedback_events -= 1;
+                std.log.warn("could not resume after settling: {s}", .{@errorName(err)});
+            };
+        }
+        self.settle_resume = false;
+        self.settle_reconfig_seen = false;
+    }
+
+    fn cancelSettle(self: *App) void {
+        self.settling = false;
+        self.settle_resume = false;
+        self.settle_resume_pending = false;
+        self.settle_reconfig_seen = false;
+        if (self.settle_timeout_source != 0) {
+            _ = glib.Source.remove(self.settle_timeout_source);
+            self.settle_timeout_source = 0;
+        }
+    }
+
+    fn onSurfaceFrame(context: ?*anyopaque) void {
+        const self: *App = @ptrCast(@alignCast(context orelse return));
+        if (self.cache.video_display_width == null) return;
+        self.video_frame_presented = true;
+        if (!self.settling or self.shutting_down or self.settle_resume_pending) return;
+        if (!self.settle_reconfig_seen) return;
+        if (!self.isFullscreen() and self.surface.resizeSerial() == self.settle_resize_serial) return;
+        self.settle_resume_pending = true;
+        _ = glib.idleAdd(settleResumeIdle, @ptrCast(self));
+    }
+
+    fn settleResumeIdle(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *App = @ptrCast(@alignCast(data orelse return @intFromBool(glib.SOURCE_REMOVE)));
+        self.settle_resume_pending = false;
+        self.finishSettle();
+        return @intFromBool(glib.SOURCE_REMOVE);
+    }
+
+    fn settleTimeout(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *App = @ptrCast(@alignCast(data orelse return @intFromBool(glib.SOURCE_REMOVE)));
+        self.settle_timeout_source = 0;
+        self.finishSettle();
+        return @intFromBool(glib.SOURCE_REMOVE);
+    }
+
     fn loadFile(self: *App, file: [:0]const u8, action_kind: pending.Action) void {
         const action: [:0]const u8 = switch (action_kind) {
             .replace => "replace",
@@ -2175,9 +2259,11 @@ pub const App = struct {
             self.hideSubtitles(false);
         }
         defer self.hideSubtitles(self.settings_visible);
+        if (self.settleEligible(action_kind)) self.beginSettle();
         self.player.command(&.{ "loadfile", file, action }) catch |err| {
             std.log.err("loadfile failed for {s}: {s}", .{ file, @errorName(err) });
             self.showToastFormatted(i18n.tr("Load failed: {error}"), @errorName(err));
+            self.finishSettle();
         };
     }
 
@@ -2222,7 +2308,18 @@ pub const App = struct {
             const position = self.player.getPropertyDouble("time-pos") catch self.cache.time_pos;
             self.mpris.emitSeeked(mpris.positionMicros(position));
         }
-        if (id == mpv.MPV_EVENT_VIDEO_RECONFIG) self.applyVideoSizing();
+        if (id == mpv.MPV_EVENT_VIDEO_RECONFIG) {
+            if (self.settling) {
+                self.settle_reconfig_seen = true;
+                self.settle_resize_serial = self.surface.resizeSerial();
+            }
+            self.applyVideoSizing();
+        }
+        if (self.settling) {
+            if (change) |prop| {
+                if (std.mem.eql(u8, prop.name, "pause") and !self.cache.pause) self.finishSettle();
+            }
+        }
 
         if (id == mpv.MPV_EVENT_SEEK) {
             self.seek_restarted = false;
@@ -2257,8 +2354,14 @@ pub const App = struct {
                 self.awaiting_playback_restart = false;
                 self.feedback.endFile(self.feedbackSnapshot());
                 self.surface.setBlank(true);
+                if (id == mpv.MPV_EVENT_END_FILE or self.playback_started) self.finishSettle();
                 if (!self.context_failed) self.status_overlay.hidePending();
             } else if (id == mpv.MPV_EVENT_FILE_LOADED) {
+                if (self.settling) {
+                    const format = self.player.getPropertyString("video-format") catch null;
+                    defer if (format) |value| self.allocator.free(value);
+                    if (format == null) self.finishSettle();
+                }
                 if (!self.context_failed) self.status_overlay.hideAll();
             }
         }
@@ -2272,7 +2375,9 @@ pub const App = struct {
                     var show_feedback = true;
                     switch (feedback_event) {
                         .pause => {
-                            if (self.settings_visible) {
+                            if (self.settling) {
+                                show_feedback = false;
+                            } else if (self.settings_visible) {
                                 show_feedback = false;
                                 if (self.suppress_pause_feedback_events > 0) self.suppress_pause_feedback_events -= 1;
                             } else if (self.suppress_pause_feedback_events > 0) {

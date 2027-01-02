@@ -26,16 +26,23 @@ pub const ContextHandler = struct {
     callback: *const fn (context: ?*anyopaque, ready: bool, detail: []const u8) void,
 };
 
+pub const FrameHandler = struct {
+    context: ?*anyopaque = null,
+    callback: *const fn (context: ?*anyopaque) void,
+};
+
 pub const Surface = struct {
     player: *player.Player,
     area: *gtk.GLArea,
     context_handler: ?ContextHandler = null,
+    frame_handler: ?FrameHandler = null,
     rc: ?*mpv.mpv_render_context = null,
     tick_id: c_uint = 0,
     active: bool = false,
     shutting_down: std.atomic.Value(bool) = .init(false),
     has_frame: bool = false,
     blank: bool = false,
+    resize_serial: u32 = 0,
 
     pub fn init(self: *Surface, owner: *player.Player, context_handler: ?ContextHandler) *gtk.GLArea {
         self.* = .{
@@ -183,7 +190,12 @@ pub const Surface = struct {
 
     fn areaResize(_: *gtk.GLArea, _: c_int, _: c_int, self: *Surface) callconv(.c) void {
         if (self.rc == null or self.shutting_down.load(.acquire)) return;
+        self.resize_serial +%= 1;
         self.area.queueRender();
+    }
+
+    pub fn resizeSerial(self: *const Surface) u32 {
+        return self.resize_serial;
     }
 
     fn areaRender(_: *gtk.GLArea, _: *gdk.GLContext, self: *Surface) callconv(.c) c_int {
@@ -235,6 +247,7 @@ pub const Surface = struct {
             return 1;
         }
         self.has_frame = true;
+        if (self.frame_handler) |handler| handler.callback(handler.context);
         return 1;
     }
 
